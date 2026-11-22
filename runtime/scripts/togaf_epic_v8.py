@@ -30,7 +30,7 @@ import scripts.togaf_epic_v3 as v3
 import scripts.togaf_epic_v5 as v5
 import scripts.togaf_epic_v6 as v6
 import scripts.togaf_epic_v7 as v7
-import scripts.togaf_epic_v8_parts as parts
+import scripts.togaf_epic_v8_parts as v8p  # not "parts": v7's main loop has a local named parts
 
 RUN_ID = f"togaf-epic-v8-{_dt.datetime.now().strftime('%Y%m%d%H%M%S')}"
 REPO = RUNTIME.parent
@@ -99,9 +99,9 @@ def main() -> int:
     storage = v6.harvest_storage()
     gov = v7.inventory_governance(reg, fly)
     comp = v7.inventory_compliance(controls)
-    est = parts.harvest_estate(bh / "workspaces" / args.workspace, parts.find_home_code(),
+    est = v8p.harvest_estate(bh / "workspaces" / args.workspace, v8p.find_home_code(),
                                Path(os.environ.get("ESTATE_BACKUP_ROOT", r"F:\backups")), REPO / "config" / "estate-hosts.json")
-    v8inv, v8dia, v8score = parts.v8_inventory(est), parts.v8_diagrams(est), parts.v8_scores(est)
+    v8inv, v8dia, v8score = v8p.v8_inventory(est), v8p.v8_diagrams(est), v8p.v8_scores(est)
     base._emit(f"v8 estate: {v8score['eras_with_sessions']}/{v8score['eras_defined']} eras with sessions, "
                f"machines {v8score['machines_named']}, {sum(len(v) for v in v8inv.values())} V8 sections, "
                f"source gaps: {len(est['gaps'])}")
@@ -125,11 +125,11 @@ def main() -> int:
     gates, bibliography, chapters_md = [], set(), []
     written = 0
 
-    chapters = [dict(c, _planned=False, prescribed=[], frameworks=[]) for c in parts.V8_FRONT] + \
+    chapters = [dict(c, _planned=False, prescribed=[], frameworks=[]) for c in v8p.V8_FRONT] + \
                [dict(c, _planned=True) for c in v3.TOGAF_SKELETON] + \
                [dict(c, _planned=False, prescribed=[], frameworks=[]) for c in v6.V6_CHAPTERS] + \
                [dict(c, _planned=False, prescribed=[], frameworks=[]) for c in v7.V7_CHAPTERS] + \
-               [dict(c, _planned=False, prescribed=[], frameworks=[]) for c in parts.V8_BACK]
+               [dict(c, _planned=False, prescribed=[], frameworks=[]) for c in v8p.V8_BACK]
     inv = {"usecases": ucs, "workflows": wfs, "components": comps,
            "layers": v5.inventory_layers(rob_compat), "c4": [],
            "lineage": v6.inventory_lineage(lin),

@@ -10,6 +10,7 @@ import fs from "fs";
 import path from "path";
 import { spawnSync } from "child_process";
 import { fileURLToPath } from "url";
+import { findWorkingBrowser, noBrowserMessage } from "../../scripts/longview/lib/headless_browser.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MERMAID = path.join(HERE, "vendor", "mermaid.min.js");
@@ -135,16 +136,6 @@ ${out.join("\n")}
   };
 }
 
-function findBrowser() {
-  for (const p of [
-    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe"
-  ]) if (fs.existsSync(p)) return p;
-  return null;
-}
-
 const [mdPath, pdfPath] = process.argv.slice(2);
 if (!mdPath || !pdfPath) { console.error("usage: node togaf_epic_pdf.mjs <in.md> <out.pdf> [--html out.html]"); process.exit(2); }
 const htmlFlag = process.argv.indexOf("--html");
@@ -154,8 +145,14 @@ const md = fs.readFileSync(mdPath, "utf8");
 const { html, mermaidCount } = mdToHtml(md, path.basename(mdPath));
 fs.writeFileSync(htmlPath, html);
 
-const browser = findBrowser();
-if (!browser) { console.error("no Edge/Chrome found for headless print"); process.exit(3); }
+// The first browser that actually renders (a staged Edge update returns an empty DOM).
+const { path: browser, tried: browsersTried } = findWorkingBrowser();
+if (!browser) {
+  const error = noBrowserMessage(browsersTried);
+  console.error(error);
+  console.log(JSON.stringify({ ok: false, printed: false, error, mermaid_blocks: mermaidCount }));
+  process.exit(3);
+}
 const fileUrl = "file:///" + htmlPath.replace(/\\/g, "/");
 
 // 1. VALIDATION: dump the rendered DOM and count real <svg> diagrams.

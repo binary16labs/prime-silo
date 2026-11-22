@@ -166,6 +166,14 @@ def test_v8_main_never_calls_v7_names_unqualified():
     assert not bare, bare
     assert "TOGAF_EPIC_V8_SAD_binary16.md" in src and "togaf_epic_v8_state.json" in src
     assert "TOGAF_EPIC_V7_SAD_binary16.md" not in src  # can never overwrite the champion's file
+    # no imported module alias may be re-bound inside main() (found live: v7's local `parts`
+    # shadowed the module alias → UnboundLocalError at the first estate call)
+    aliases = {a.asname or a.name.split(".")[-1] for n in tree.body if isinstance(n, ast.Import) for a in n.names}
+    main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+    bound = {t.id for n in ast.walk(main) if isinstance(n, (ast.Assign, ast.AugAssign, ast.AnnAssign))
+             for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Name)}
+    bound |= {n.target.id for n in ast.walk(main) if isinstance(n, ast.For) and isinstance(n.target, ast.Name)}
+    assert not (aliases & bound), aliases & bound
 
 
 if __name__ == "__main__":
