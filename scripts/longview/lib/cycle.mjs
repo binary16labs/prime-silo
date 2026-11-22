@@ -157,7 +157,20 @@ function carrySnapshot(p) {
  *   evidence    external-output evidence (see judgeOutputs)
  *   write       false = dry run (nothing written)
  */
-export function buildCycle({ workspace, runFiles = [], editionDir = null, cycle = null, evidence = {}, now = new Date(), write = true }) {
+function rubricRecord(file) {
+  const bytes = fs.readFileSync(file);
+  const sha = sha256Bytes(bytes);
+  let signed = false;
+  try {
+    const sig = JSON.parse(fs.readFileSync(file.replace(/.json$/, ".signature.json"), "utf8"));
+    signed = sig.signed_by === "owner" && !!String(sig.signed_quote || "").trim() && sig.rubric_sha256 === sha;
+  } catch {
+    signed = false;
+  }
+  return { file: path.basename(file), sha256: sha, signed };
+}
+
+export function buildCycle({ workspace, runFiles = [], editionDir = null, cycle = null, evidence = {}, rubricFile = null, now = new Date(), write = true }) {
   const cyclesDir = path.join(workspace, "longview", "cycles");
   const existing = listCycles(cyclesDir);
   const id = cycle || nextCycleId(cyclesDir);
@@ -225,6 +238,8 @@ export function buildCycle({ workspace, runFiles = [], editionDir = null, cycle 
     outputs,
     summary: tally,
     hashed,
+    // Y2: the judge in force for this cycle (sha of the rubric bytes; signed = owner signature matches)
+    rubric: rubricFile && fs.existsSync(rubricFile) ? rubricRecord(rubricFile) : null,
     previous,
     closed: false, // closing is Y3's nothing-lost check, never this module
     closed_by: null

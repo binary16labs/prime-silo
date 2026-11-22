@@ -1,0 +1,33 @@
+{
+  "schema": "longview.rubric/1",
+  "rubric": "LONGVIEW V8 scorecard",
+  "version": 1,
+  "status": "frozen once signed — any change is a new version with a new owner signature",
+  "rules": [
+    "Every metric is computed deterministically from files on disk (edition, inventory, quarantine, cycles, run record). No LLM judges.",
+    "A metric that cannot be measured is n/a and is reported, never counted as a pass.",
+    "Champion and challenger are compared only on the same inputs block (same inventory); different inputs refuse.",
+    "A rubric change may not ship in the same cycle as a method change (the judge never moves with the judged).",
+    "A HARD metric failing blocks promotion. Promotion is always the owner's signature; the scorecard only recommends."
+  ],
+  "metrics": [
+    {"id": "B1", "on": "book", "name": "Parts are the five eras", "measure": "ontology eras that appear as a book part heading", "bar": ">= 5 of 5", "hard": false},
+    {"id": "B2", "on": "book", "name": "Every era with sessions is cited", "measure": "eras with corpus sessions that the book cites at least once", "bar": "all of them", "hard": false},
+    {"id": "B3", "on": "book", "name": "Both machines named", "measure": "mentions of t480 and of optimus in the book text", "bar": ">= 3 each", "hard": false},
+    {"id": "B4", "on": "book", "name": "Dual brain + home setup present", "measure": "mentions of dual brain / Antigravity and of home_code / home repository", "bar": ">= 3 each", "hard": false},
+    {"id": "B5", "on": "book", "name": "Corpus coverage", "measure": "distinct carded sessions cited / carded sessions (quarantine excluded)", "bar": ">= 0.35", "hard": false},
+    {"id": "B6", "on": "book", "name": "Citation validity", "measure": "cited session ids that exist in the inventory", "bar": "100%", "hard": true},
+    {"id": "B7", "on": "book", "name": "Sections pass their gate", "measure": "sections passing the section gate / sections", "bar": ">= 0.85", "hard": false},
+    {"id": "B8", "on": "book", "name": "Sections cite something", "measure": "sections with zero citations / sections", "bar": "<= 0.03", "hard": false},
+    {"id": "S1", "on": "sad", "name": "SAD printed through its gate", "measure": "SAD PDF present and the sad phase gate verdict", "bar": "pass or warn", "hard": true},
+    {"id": "S2", "on": "sad", "name": "SAD sections pass their gate", "measure": "rows marked BELOW GATE / written rows in the quality table", "bar": "<= 0.05", "hard": false},
+    {"id": "S3", "on": "sad", "name": "Both machines named", "measure": "mentions of t480 and of optimus in the SAD text", "bar": ">= 3 each", "hard": false},
+    {"id": "S4", "on": "sad", "name": "Eras covered", "measure": "ontology eras with their own SAD section heading", "bar": ">= 5 of 5", "hard": false},
+    {"id": "S5", "on": "sad", "name": "Dual brain + home setup present", "measure": "as B4, in the SAD text", "bar": ">= 3 each", "hard": false},
+    {"id": "P1", "on": "both", "name": "No quarantined session in any output", "measure": "quarantined session ids (8-char) found in the book or SAD text or citations", "bar": "0", "hard": true},
+    {"id": "C1", "on": "cycle", "name": "Freshness", "measure": "hours from the provenance map's generation to the run start", "bar": "<= 72", "hard": false},
+    {"id": "C2", "on": "cycle", "name": "Debt does not rot", "measure": "carry items still open that were first raised 2+ cycles ago", "bar": "0", "hard": false},
+    {"id": "C3", "on": "cycle", "name": "Cost", "measure": "total phase minutes of the cycle's runs", "bar": "<= 1440 (one day)", "hard": false}
+  ],
+  "promotion_recommendation": "Recommend the challenger only if it passes every HARD metric, is no worse than the champion on any metric, and is strictly better on at least one. The owner signs the promotion."
+}

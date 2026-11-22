@@ -6,6 +6,7 @@
 //   node scripts/longview/cycle.mjs manifest --run <record.json> [--run ...] [--edition <dir>]
 //        [--cycle C<n>] [--evidence O8=pass:<ref>] [--dry-run]
 //   node scripts/longview/cycle.mjs show [C<n>]              # one-line-per-output view
+//   node scripts/longview/cycle.mjs score --edition <dir> [--run <record>] [--cycle Cn] [--against <dir>] [--save] [--json]   # Y2 scorecard
 //   node scripts/longview/cycle.mjs preflight [--for C<n>] [--only a,b] [--save] [--json]   # Y1: every check pass/fail, exit 1 on any fail
 // Carry-forward ledger (Y3, cycles/CARRY.jsonl, append-only):
 //   node scripts/longview/cycle.mjs carry check C<n>         # nothing-lost check (exit 1 if anything unaccounted)
@@ -117,6 +118,43 @@ if (cmd === "outputs") {
   if (has("json")) console.log(JSON.stringify(manifest, null, 2));
   console.log(`${wrote ? "wrote" : "dry-run, not written:"} ${p}`);
   console.log(`  summary: ${Object.entries(manifest.summary).map(([k, v]) => `${v} ${k}`).join(", ")} · hashed ${manifest.hashed.length} files · previous ${manifest.previous?.cycle ?? "none"}`);
+} else if (cmd === "score") {
+  // Y2: score an edition against the signed rubric; --against <edition> compares champion vs challenger.
+  const { scoreEdition, recommend, sameInputs } = await import("./lib/scorecard.mjs");
+  const { loadEras } = await import("./lib/eras.mjs");
+  const { projectRoot } = await import("./lib/config.mjs");
+  const rubricFile = opt("rubric") ? path.resolve(opt("rubric")) : path.join(projectRoot, "delivery", "rubrics", "longview-rubric-v1.json");
+  const { eras, why } = loadEras();
+  if (!eras.length) throw new Error(`cannot score eras: ${why}`);
+  const one = (dir) => scoreEdition({ rubricFile, workspace: ws, editionDir: abs(dir), runFiles: all("run").map(abs), cycle: opt("cycle"), eras });
+  const s = one(opt("edition"));
+  const print = (x) => {
+    console.log(`${x.status} · ${x.edition.name} (${x.edition.role}) · rubric v${x.rubric.version} ${x.rubric.signed ? "signed" : `NOT SIGNED — ${x.rubric.why}`} · ${x.tally.pass} pass · ${x.tally.fail} fail · ${x.tally.na} n/a`);
+    for (const m of x.metrics) console.log(`  ${{ pass: "✓", fail: "✗", "n/a": "·" }[m.verdict]} ${m.id}${m.hard ? "*" : " "} ${String(m.value ?? "—").padEnd(22)} ${m.detail}`);
+  };
+  const results = [s];
+  if (opt("against")) {
+    const c = one(opt("against"));
+    results.push(c);
+    const same = sameInputs(s._manifest, c._manifest);
+    print(s);
+    print(c);
+    if (!same.ok) {
+      console.error(`refused: ${same.why}`);
+      process.exitCode = 1;
+    } else {
+      const r = recommend(s, c, { signed: s.rubric.signed });
+      console.log(`recommendation: ${r.recommend ? "PROMOTE (owner signs)" : "keep the champion"} — ${r.why}`);
+    }
+  } else print(s);
+  if (has("json")) console.log(JSON.stringify(results.map(({ _manifest, ...r }) => r), null, 2));
+  if (has("save"))
+    for (const r of results) {
+      const { _manifest, ...rec } = r;
+      const p = path.join(cyclesDir, `${r.cycle || "unscored"}.score.${r.edition.name}.${rec.at.replace(/[:.]/g, "-")}.json`);
+      fs.writeFileSync(p, JSON.stringify(rec, null, 2) + "\n", { flag: "wx" });
+      console.log(`saved ${p}`);
+    }
 } else if (cmd === "preflight") {
   const { realPreflight, printPreflight } = await import("./lib/preflight_ctx.mjs");
   const only = opt("only") ? opt("only").split(",").map((s) => s.trim()) : null;
