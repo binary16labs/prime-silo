@@ -57,6 +57,7 @@ import { Progress } from "./lib/eta.mjs";
 import { runtimePython, runtimeEnv } from "./lib/runtime_py.mjs";
 import { repairMarkdown, fallbackDiagrams } from "./lib/md_fences.mjs";
 import { appendLedger, readLedger, mapVerdicts, writeStatus, readStatus } from "./lib/ledger.mjs";
+import { sadGenerator } from "./lib/edition.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const prompt = (name) => fs.readFileSync(path.join(__dirname, "prompts", `${name}.md`), "utf8");
@@ -1988,10 +1989,11 @@ function runPdfPhase() {
 // do NOT reintroduce a parallel SAD generator (that was the confusion we removed).
 function runSad() {
   const runtimeDir = path.join(projectRoot, "runtime");
-  const script = path.join("scripts", "togaf_epic_v7.py");
+  const gen = sadGenerator(); // champion → togaf_epic_v7; LONGVIEW_EDITION_ROLE=challenger → togaf_epic_v8
+  const script = path.join("scripts", gen.script);
   if (!fs.existsSync(path.join(runtimeDir, script))) {
     console.log(`[sad] canonical flow missing: runtime/${script}`);
-    appendLedger({ phase: "sad", flow: "togaf_epic_v7", exit: null, error: "canonical flow missing" });
+    appendLedger({ phase: "sad", flow: gen.flow, exit: null, error: "canonical flow missing" });
     process.exitCode = 1;
     return;
   }
@@ -2025,8 +2027,8 @@ function runSad() {
       console.log(`[sad] WARN ${scan} missing — robustness will be thin without a code graph`);
     }
   }
-  console.log(`[sad] canonical TOGAF EPIC v7 → runtime/${script} --workspace ${config.WORKSPACE}`);
-  const args = ["--workspace", config.WORKSPACE];
+  console.log(`[sad] ${gen.label} (${gen.role}) → runtime/${script} --workspace ${config.WORKSPACE}`);
+  const args = ["--workspace", config.WORKSPACE, ...gen.args];
   if (flag("resume")) args.push("--resume");
   const sadStart = Date.now();
   const r = spawnSync(py, [script, ...args], { cwd: runtimeDir, env, stdio: "inherit" });
@@ -2045,7 +2047,7 @@ function runSad() {
   const finalExit = repair?.ran ? (repair.ok ? 0 : 1) : (r.status ?? null);
   appendLedger({
     phase: "sad",
-    flow: "togaf_epic_v7",
+    flow: gen.flow,
     exit: finalExit,
     v7_exit: r.status ?? null,
     repaired: repair?.fixes?.length || 0,
@@ -2054,24 +2056,24 @@ function runSad() {
   });
   if (finalExit === 0) {
     console.log(
-      `[sad] TOGAF_EPIC_V7_SAD_${config.WORKSPACE === "sessions_v1" ? "binary16" : config.WORKSPACE} written to data_out${repair?.ran ? " (after fence repair: see the ledger md_repair entry)" : ""}`
+      `[sad] ${gen.base} written to data_out${repair?.ran ? " (after fence repair: see the ledger md_repair entry)" : ""}`
     );
     writeStatus({
       phase: "sad_done",
-      flow: "togaf_epic_v7",
-      sad: "data_out/TOGAF_EPIC_V7_SAD_binary16.pdf"
+      flow: gen.flow,
+      sad: `data_out/${gen.base}.pdf`
     });
   } else {
     console.log(
-      `[sad] togaf_epic_v7 exit=${finalExit} — ${repair?.ran ? repair.problem : "see the FAILED line above (LM host, Neo4j, or the PDF diagram gate)"}; re-run 'longview sad' when the eGPU is free, or 'longview sad-pdf' to repair + re-print without the LLM.`
+      `[sad] ${gen.flow} exit=${finalExit} — ${repair?.ran ? repair.problem : "see the FAILED line above (LM host, Neo4j, or the PDF diagram gate)"}; re-run 'longview sad' when the eGPU is free, or 'longview sad-pdf' to repair + re-print without the LLM.`
     );
-    writeStatus({ phase: "sad_failed", flow: "togaf_epic_v7", exit: finalExit });
+    writeStatus({ phase: "sad_failed", flow: gen.flow, exit: finalExit });
     process.exitCode = 1; // was swallowed: the pipeline printed ✓ on a failed SAD (C0)
   }
 }
 
 const sadPaths = () => {
-  const mdPath = workspaceDir("data_out", "TOGAF_EPIC_V7_SAD_binary16.md");
+  const mdPath = workspaceDir("data_out", `${sadGenerator().base}.md`);
   return { mdPath, pdfPath: mdPath.replace(/\.md$/, ".pdf") };
 };
 
@@ -2211,14 +2213,14 @@ function runSadPdf() {
   const { mdPath, pdfPath } = sadPaths();
   if (!fs.existsSync(mdPath)) {
     console.log(`[sad-pdf] no assembled SAD at ${mdPath}; run 'longview sad' first`);
-    appendLedger({ phase: "sad", flow: "togaf_epic_v7", exit: null, error: "no assembled SAD" });
+    appendLedger({ phase: "sad", flow: sadGenerator().flow, exit: null, error: "no assembled SAD" });
     process.exitCode = 1;
     return;
   }
   const repair = repairAndPrintSad(mdPath, pdfPath, runtimeDir, null);
   appendLedger({
     phase: "sad",
-    flow: "togaf_epic_v7",
+    flow: sadGenerator().flow,
     exit: repair.ok ? 0 : 1,
     v7_exit: null,
     mode: "sad-pdf",

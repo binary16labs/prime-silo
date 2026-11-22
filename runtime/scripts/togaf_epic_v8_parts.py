@@ -1,0 +1,455 @@
+"""TOGAF EPIC V8 — the estate's own story, added to the v7 regulated SAD (EP-Y Y5 challenger).
+
+C0 (2026-11-21) scored the v7 SAD and the V2 book against the owner's product bar and found
+them blind to the estate that produced them: 4 parts not 5 eras, machines barely named, the
+dual brain and the home_code setup absent. The input was there (218 cards mention optimus);
+the METHOD never asked for it. V8 = v7 + four chapters built from deterministic, owner-curated
+sources, so the narrative is grounded in counts, never in guesses:
+
+  heritage    — the five eras (home_code/manifests/estate-ontology.json `heritage_eras`), each
+                with its sessions counted by machine and agent from the LONGVIEW inventory
+  estate      — the machines (provenance map + config/estate-hosts.json), their roles, and the
+                capture loop that moves sessions from every node onto the hub
+  dual_brain  — home_code: invariants, the ticket board (author != verifier), owner gates,
+                the deterministic CI stages, the 8 factory assemblies, the capability chapters
+  cycle       — the V8 cycle itself: preflight, the nothing-lost carry ledger, champion vs
+                challenger, and the brakes (the loop improves the generator, never its judge)
+
+Privacy (R31 + training-data rule): sessions are COUNTED, never named — no titles, no
+project names, no paths from the inventory; quarantined sessions are excluded from every
+count and reported only as one aggregate. OneDrive: a source whose Windows attributes mark it
+online-only (mask 0x441000) is never opened; it is reported as unavailable instead.
+
+This module is pure harvest + leaf building (no LLM, no Neo4j), so it is unit-tested on its
+own: tests/longview_sad_v8_test.py.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import os
+from pathlib import Path
+
+CLOUD_MASK = 0x1000 | 0x40000 | 0x400000  # OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS = 4460544
+
+
+# --------------------------------------------------------------------------- safe reads
+def is_online_only(p: Path) -> bool:
+    try:
+        return bool(getattr(os.stat(p), "st_file_attributes", 0) & CLOUD_MASK)
+    except OSError:
+        return False
+
+
+def read_local_text(p: Path) -> tuple[str | None, str | None]:
+    """(text, why-not). Never opens an online-only OneDrive file."""
+    p = Path(p)
+    if not p.exists():
+        return None, "missing"
+    if is_online_only(p):
+        return None, "online-only (not hydrated)"
+    try:
+        return p.read_text(encoding="utf-8"), None
+    except Exception as e:  # pragma: no cover - IO oddities
+        return None, f"unreadable ({type(e).__name__})"
+
+
+def read_local_json(p: Path):
+    t, why = read_local_text(p)
+    if t is None:
+        return None, why
+    try:
+        return json.loads(t), None
+    except Exception:
+        return None, "not JSON"
+
+
+def find_home_code(env=os.environ) -> Path | None:
+    here = Path(__file__).resolve()
+    cands = [env.get("HOME_CODE_DIR"), here.parents[3] / "home_code" if len(here.parents) > 3 else None,
+             Path.home() / "OneDrive" / "binary16" / "home_code"]
+    for c in cands:
+        if c and Path(c, "manifests", "estate-ontology.json").exists():
+            return Path(c)
+    return None
+
+
+# --------------------------------------------------------------------------- eras
+def parse_span(span: str, today: _dt.date) -> tuple[_dt.date, _dt.date]:
+    a, _, b = str(span).partition("..")
+    start = _dt.date.fromisoformat(a.strip())
+    end = today if b.strip() in ("", "present") else _dt.date.fromisoformat(b.strip())
+    return start, end
+
+
+def era_of(ts_ms: float, spans: list) -> str | None:
+    if not ts_ms:
+        return None
+    d = _dt.datetime.fromtimestamp(ts_ms / 1000, _dt.timezone.utc).date()
+    for era_id, s, e in spans:
+        if s <= d <= e:
+            return era_id
+    return None
+
+
+def count_sessions(inventory: list, quarantined: set, spans: list) -> dict:
+    """Counts only: era -> machine -> agent -> n, plus the sessions between eras."""
+    by_era, gap, excluded, undated = {}, {}, 0, 0
+    for it in inventory or []:
+        if it.get("id") in quarantined:
+            excluded += 1
+            continue
+        host = str(it.get("host") or "unknown").lower()
+        agent = str(it.get("agent") or "unknown")
+        era = era_of(it.get("timestamp") or 0, spans)
+        if not it.get("timestamp"):
+            undated += 1
+        tgt = by_era.setdefault(era, {}) if era else gap
+        tgt.setdefault(host, {}).setdefault(agent, 0)
+        tgt[host][agent] += 1
+    return {"by_era": by_era, "between_eras": gap, "quarantined_excluded": excluded, "undated": undated}
+
+
+def _total(tree: dict) -> int:
+    return sum(n for agents in tree.values() for n in agents.values())
+
+
+# --------------------------------------------------------------------------- harvest
+def harvest_estate(workspace_dir: Path, home_code: Path | None, backup_root: Path,
+                   hosts_file: Path, today: _dt.date | None = None) -> dict:
+    today = today or _dt.date.today()
+    ws = Path(workspace_dir)
+    lv = ws / "longview"
+    gaps = []
+
+    onto, why = read_local_json(home_code / "manifests" / "estate-ontology.json") if home_code else (None, "home_code not found")
+    if onto is None:
+        gaps.append(f"estate-ontology.json: {why}")
+        onto = {}
+    twin, why = read_local_json(home_code / "digital-twin-map.json") if home_code else (None, "home_code not found")
+    if twin is None:
+        gaps.append(f"digital-twin-map.json: {why}")
+        twin = {}
+    eco, why = read_local_json(home_code / "manifests" / "ecosystem-modules.json") if home_code else (None, "home_code not found")
+    if eco is None:
+        gaps.append(f"ecosystem-modules.json: {why}")
+        eco = {}
+    hosts, why = read_local_json(hosts_file)
+    if hosts is None:
+        gaps.append(f"estate-hosts.json: {why}")
+        hosts = {}
+    prov, why = read_local_json(Path(backup_root) / "provenance.json")
+    if prov is None:
+        gaps.append(f"provenance.json: {why}")
+        prov = {}
+
+    inv, why = read_local_json(lv / "inventory.json")
+    if inv is None:
+        gaps.append(f"inventory.json: {why}")
+        inv = []
+    q, _ = read_local_json(lv / "quarantine.json")
+    quarantined = set((q or {}).get("sids") or [])
+
+    eras = onto.get("heritage_eras") or []
+    spans = []
+    for e in eras:
+        try:
+            s, en = parse_span(e.get("date_span", ""), today)
+            spans.append((e["era_id"], s, en))
+        except Exception:
+            gaps.append(f"era {e.get('era_id')}: unparseable date_span")
+    counts = count_sessions(inv, quarantined, spans)
+
+    # tickets: frontmatter only, local files only
+    tickets = {"by_status": {}, "authors": {}, "verifiers": {}, "author_ne_verifier": 0, "total": 0, "online_only": 0, "owner_gated": 0}
+    tdir = home_code / "tickets" if home_code else None
+    if tdir and tdir.exists():
+        for p in sorted(tdir.glob("T-*.md")):
+            t, why = read_local_text(p)
+            if t is None:
+                tickets["online_only"] += 1 if why.startswith("online-only") else 0
+                continue
+            fm = {}
+            if t.startswith("---"):
+                for line in t.split("\n")[1:40]:
+                    if line.strip() == "---":
+                        break
+                    k, _, v = line.partition(":")
+                    fm[k.strip()] = v.strip()
+            if not fm.get("id") or fm.get("id") != p.stem[: len(fm.get("id", ""))]:
+                continue  # conflict copies and stray files are not tickets
+            if p.stem != p.stem.split("-T480")[0] or p.stem.lower().endswith("-optimus"):
+                continue
+            tickets["total"] += 1
+            st = fm.get("status", "?")
+            tickets["by_status"][st] = tickets["by_status"].get(st, 0) + 1
+            a, v = fm.get("author", "?"), fm.get("verifier", "?")
+            tickets["authors"][a] = tickets["authors"].get(a, 0) + 1
+            tickets["verifiers"][v] = tickets["verifiers"].get(v, 0) + 1
+            if a != v:
+                tickets["author_ne_verifier"] += 1
+            if fm.get("owner_gate", "none") not in ("none", ""):
+                tickets["owner_gated"] += 1
+    gates_txt, _ = read_local_text(home_code / "logs" / "needs-owner.md") if home_code else (None, None)
+    owner_gates = [l for l in (gates_txt or "").split("\n") if l.startswith("- `")]
+    gate_kinds = {}
+    for l in owner_gates:
+        parts = [x.strip() for x in l.split("·")]
+        k = parts[1] if len(parts) > 1 else "?"
+        gate_kinds[k] = gate_kinds.get(k, 0) + 1
+
+    # cycles
+    cdir = lv / "cycles"
+    cycles = sorted(p.stem for p in cdir.glob("C*.json") if p.stem[1:].isdigit()) if cdir.exists() else []
+    closed = sorted(p.name.split(".")[0] for p in cdir.glob("C*.closed.json")) if cdir.exists() else []
+    carry = {"items": 0, "by_state": {}, "by_cycle_open": {}}
+    ctext, _ = read_local_text(cdir / "CARRY.jsonl")
+    last = {}
+    for line in (ctext or "").split("\n"):
+        try:
+            e = json.loads(line)
+        except Exception:
+            continue
+        if e.get("id"):
+            last[e["id"]] = {**last.get(e["id"], {}), **e}
+    for it in last.values():
+        carry["by_state"][it["state"]] = carry["by_state"].get(it["state"], 0) + 1
+        if it["state"] in ("open", "carried"):
+            carry["by_cycle_open"][it["cycle"]] = carry["by_cycle_open"].get(it["cycle"], 0) + 1
+    carry["items"] = len(last)
+    pre = sorted((cdir / "preflight").glob("*.json")) if (cdir / "preflight").exists() else []
+    preflight, _ = read_local_json(pre[-1]) if pre else (None, None)
+    latest, _ = read_local_json(ws / "data_out" / "LATEST.json")
+
+    machines = {}
+    for h, n in (prov.get("counts") or {}).items():
+        machines.setdefault(h, {})["provenance_sessions"] = n
+    for h, cfg in (hosts.get("hosts") or {}).items():
+        machines.setdefault(h, {})["role"] = cfg.get("role")
+        machines[h]["note"] = (cfg.get("note") or "")[:220]
+    inv_by_machine = {}
+    for tree in [*counts["by_era"].values(), counts["between_eras"]]:
+        for h, agents in tree.items():
+            for a, n in agents.items():
+                inv_by_machine.setdefault(h, {}).setdefault(a, 0)
+                inv_by_machine[h][a] += n
+    for h, agents in inv_by_machine.items():
+        machines.setdefault(h, {})["inventory_sessions"] = agents
+
+    return {
+        "eras": eras, "spans": [(a, s.isoformat(), e.isoformat()) for a, s, e in spans], "counts": counts,
+        "machines": machines, "provenance_generated": prov.get("generated"),
+        "ontology": {k: onto.get(k) for k in ("invariants", "process_taxonomy", "v8_cycle_architecture",
+                                              "core_services", "factory_assemblies", "deterministic_ci_stages")},
+        "twin": {"organs": len(twin.get("code_estate_projects") or []),
+                 "assemblies": {k: {"name": v.get("name"), "role": v.get("role"), "status": v.get("status"), "layer": v.get("layer")}
+                                for k, v in (twin.get("factory_assemblies") or {}).items()},
+                 "organs_by_assembly": _organs_by_assembly(twin)},
+        "chapters": [{"id": c.get("chapter_id"), "title": c.get("title"), "assembly": c.get("canonical_assembly")}
+                     for c in (eco.get("chapters") or [])],
+        "tickets": tickets, "owner_gates": {"open": len(owner_gates), "by_kind": gate_kinds},
+        "cycles": {"manifests": cycles, "closed": closed, "carry": carry,
+                   "preflight": {"target": (preflight or {}).get("target"), "ok": (preflight or {}).get("ok"),
+                                 "checks": [{"id": c.get("id"), "verdict": c.get("verdict")} for c in (preflight or {}).get("checks", [])]},
+                   "latest": latest},
+        "gaps": gaps,
+    }
+
+
+def _organs_by_assembly(twin: dict) -> dict:
+    out = {}
+    for p in twin.get("code_estate_projects") or []:
+        a = p.get("canonical_assembly") or "unassigned"
+        out[a] = out.get(a, 0) + 1
+    return out
+
+
+# --------------------------------------------------------------------------- diagrams
+def _q(s) -> str:
+    # mermaid-safe label: no raw quotes, no newlines, no '&' (entity parsing differs across renderers)
+    return str(s).replace('"', "'").replace("\n", " ").replace("&", "and")[:60]
+
+
+def heritage_diagram(est: dict) -> str:
+    lines = ["```mermaid", "flowchart LR"]
+    prev = None
+    for e in est["eras"]:
+        tree = est["counts"]["by_era"].get(e["era_id"], {})
+        per = " · ".join(f"{h} {sum(a.values())}" for h, a in sorted(tree.items())) or "no sessions"
+        nid = e["era_id"].replace("-", "")
+        lines.append(f'  {nid}["{_q(e["era_id"] + " " + e.get("title", ""))}<br/>{_q(e.get("date_span", ""))}<br/>{_q(per)}"]')
+        if prev:
+            lines.append(f"  {prev} --> {nid}")
+        prev = nid
+    lines.append("```")
+    return "\n".join(lines)
+
+
+def estate_diagram(est: dict) -> str:
+    m = est["machines"]
+    lines = ["```mermaid", "flowchart LR"]
+    for h, info in sorted(m.items()):
+        if h == "unknown":
+            continue
+        n = info.get("provenance_sessions", sum((info.get("inventory_sessions") or {}).values()))
+        lines.append(f'  {h}["{_q(h)}<br/>{_q(info.get("role") or "node")}<br/>{n} sessions"]')
+    lines += ['  CO["close-out receipts<br/>every session end"]', '  HUB["hub backup F:<br/>satellite merge + provenance"]',
+              '  MR["memo-ray store"]', '  LV["LONGVIEW cycle<br/>cards, graph, SAD, book"]',
+              "  CO --> HUB", "  HUB --> MR", "  MR --> LV"]
+    for h in sorted(m):
+        if h != "unknown":
+            lines.append(f"  {h} --> CO")
+    lines.append("```")
+    return "\n".join(lines)
+
+
+def assemblies_diagram(est: dict) -> str:
+    a = est["twin"]["assemblies"]
+    if not a:
+        return ""
+    lines = ["```mermaid", "flowchart TB", '  HC["home_code<br/>dual-brain cockpit"]']
+    for k, v in a.items():
+        nid = "".join(ch for ch in k if ch.isalnum())[:20] or "A"
+        n = est["twin"]["organs_by_assembly"].get(k, 0)
+        lines.append(f'  {nid}["{_q(v.get("name") or k)}<br/>{n} organs"]')
+        lines.append(f"  HC --- {nid}")
+    lines.append("```")
+    return "\n".join(lines)
+
+
+def cycle_diagram() -> str:
+    return "\n".join(["```mermaid", "flowchart LR",
+                      '  P["1 Preflight"] --> C["2 Capture"] --> D["3 Delta"] --> B["4 Build"] --> S["5 Score"]',
+                      '  S --> L["6 Learn"] --> Q["7 Queue + manifest"]', '  Q -->|"owner: go / promote"| P',
+                      '  L -.->|"challenger"| X["champion vs challenger"]', '  X -.->|"signed promotion only"| B', "```"])
+
+
+# --------------------------------------------------------------------------- chapters + leaves
+V8_FRONT = [
+    {"id": "heritage", "title": "Heritage — the Five Eras of the Estate",
+     "intro": "From the December 2025 genesis to the sovereign factory of November 2026. Each era is "
+              "defined in the owner-curated estate ontology; its sessions are counted by machine and agent "
+              "from the LONGVIEW inventory (counts only — no session is named).", "evidence": []},
+    {"id": "estate", "title": "The Estate — Machines, Roles and the Capture Loop",
+     "intro": "Which machine did what, and how every session reaches the hub: close-out receipts, the "
+              "satellite merge and the provenance map that lets each card say where it came from.", "evidence": []},
+    {"id": "dual_brain", "title": "Two Brains, One Home — home_code Governance",
+     "intro": "Claude (t480) and Antigravity (optimus) build and verify each other's work through one shared "
+              "repository: invariants, a ticket board where the author never verifies, owner-only gates, a "
+              "deterministic CI and the factory assemblies that organise 69 code organs.", "evidence": []},
+]
+V8_BACK = [
+    {"id": "cycle", "title": "The V8 Cycle — Self-Improvement with Brakes",
+     "intro": "Every cycle preflights, builds, scores, learns and queues the next — and nothing found is ever "
+              "lost. The loop improves the generator, never its judge: the rubric, the gates and promotions "
+              "stay human-signed.", "evidence": []},
+]
+
+
+def _leaf(title, goal, item, kind="v8"):
+    return {"title": title, "goal": goal, "kind": kind, "frameworks": [], "item": item}
+
+
+def v8_inventory(est: dict) -> dict:
+    by_era = est["counts"]["by_era"]
+    heritage = []
+    for e in est["eras"]:
+        tree = by_era.get(e["era_id"], {})
+        heritage.append(_leaf(
+            f"{e['era_id']} — {e.get('title', '')}",
+            f"Tell the story of {e['era_id']} ({e.get('date_span')}): what was built (its signature organs), "
+            "where its memory lives, and which machines and agents carried the work, using the session counts.",
+            {"era": e["era_id"], "title": e.get("title"), "date_span": e.get("date_span"),
+             "signature_organs": e.get("signature_organs"), "memory_substrates": e.get("memory_substrates"),
+             "sessions_by_machine_agent": tree, "sessions_total": _total(tree)}))
+    gap = est["counts"]["between_eras"]
+    if gap:
+        heritage.append(_leaf("Between the eras",
+                              "Account honestly for the sessions dated outside every era span (gaps between eras, "
+                              "or store-dated sessions), so no session silently disappears from the story.",
+                              {"sessions_by_machine_agent": gap, "sessions_total": _total(gap),
+                               "undated_sessions": est["counts"]["undated"],
+                               "era_spans": est["spans"]}))
+
+    estate = []
+    for h, info in sorted(est["machines"].items()):
+        if h == "unknown":
+            estate.append(_leaf("Sessions with no known machine",
+                                "Explain the sessions whose machine is unknown (deleted before backup, or captured "
+                                "without a host stamp) and what it would take to attribute them.",
+                                {"inventory_sessions": info.get("inventory_sessions")}))
+            continue
+        estate.append(_leaf(f"Machine — {h}",
+                            f"Describe the {h} node: its role in the estate, what it runs, and the sessions it contributed "
+                            "(by agent), grounded in the provenance map and the host profile.",
+                            {"machine": h, **info}))
+    caps = [p for p in (est["ontology"].get("process_taxonomy") or []) if p.get("category") in ("MEMORY_INGESTION",) or "Capture" in str(p.get("name"))]
+    estate.append(_leaf("The capture loop — from session end to the hub",
+                        "Explain, step by step, how a session on any machine becomes a card on the hub: close-out "
+                        "receipts, the backup push, the satellite merge, provenance and memo-ray; and what fails closed.",
+                        {"processes": [{k: p.get(k) for k in ("process_id", "name", "deterministic", "llm_tier", "triggers")} for p in caps][:4],
+                         "provenance_generated": est["provenance_generated"],
+                         "machines": {h: i.get("provenance_sessions") for h, i in est["machines"].items()}}))
+
+    onto = est["ontology"]
+    dual = [
+        _leaf("Invariants — what may never happen",
+              "Explain each estate invariant, why it exists (the incident behind it where the evidence says so) and how it is enforced.",
+              {"invariants": [{k: i.get(k) for k in ("id", "title", "rule")} for i in (onto.get("invariants") or [])]}),
+        _leaf("The ticket board — the author never verifies",
+              "Explain how work moves between the two brains through tickets: statuses, the author/verifier split, "
+              "owner gates, and what the counts say about how the board is used.",
+              {**est["tickets"], "open_owner_gates": est["owner_gates"]}),
+        _leaf("The deterministic CI — gates with zero LLM calls",
+              "Describe each CI stage and its gates, why a gate with nothing to inspect must not report green, and how CI feeds safe tags.",
+              {"stages": [{k: s.get(k) for k in ("stage_id", "name", "llm_calls", "gates")} for s in (onto.get("deterministic_ci_stages") or [])]}),
+        _leaf("Core services",
+              "Describe the core runtime services, which assembly owns each, and how they are reached.",
+              {"services": [{k: s.get(k) for k in ("service_id", "name", "parent_assembly", "protocol")} for s in (onto.get("core_services") or [])]}),
+    ]
+    fa = onto.get("factory_assemblies") or []
+    for a in fa:
+        key = a.get("assembly_id")
+        dual.append(_leaf(f"{a.get('code', '')} — {key}",
+                          f"Describe the {key} factory assembly: its role, the organs and services it stitches together, "
+                          "and the capability chapters it serves.",
+                          {**{k: a.get(k) for k in ("code", "assembly_id", "role", "core_organ", "primary_chapter", "secondary_chapters", "core_services")},
+                           "organs": est["twin"]["organs_by_assembly"].get(key, 0),
+                           "twin": est["twin"]["assemblies"].get(key)}))
+    if est["chapters"]:
+        dual.append(_leaf("Capability chapters CH-01..CH-08",
+                          "Explain the capability hierarchy (capability, OKR, feature, epic, story) and map each chapter to its assembly.",
+                          {"chapters": est["chapters"]}))
+
+    cyc = est["cycles"]
+    cycle = [
+        _leaf("The cycle architecture", "Explain the signed V8 cycle: trigger, start mode, first challenger, and the seven stages.",
+              {"architecture": onto.get("v8_cycle_architecture")}),
+        _leaf("Preflight — no cycle starts on a dirty estate",
+              "Explain each preflight check, the failure that made it necessary, and why a gate with zero inputs fails.",
+              cyc["preflight"]),
+        _leaf("Nothing lost — the carry-forward ledger",
+              "Explain the append-only carry ledger, the close check (set difference zero) and what the current tallies say.",
+              {"cycles": cyc["manifests"], "closed": cyc["closed"], "carry": cyc["carry"]}),
+        _leaf("Champion and challenger",
+              "Explain how a challenger method (this V8 SAD is one) runs beside the champion on the same inputs, is "
+              "scored against a frozen human-signed rubric, and is promoted only by the owner's signature.",
+              {"latest": cyc["latest"]}),
+    ]
+    return {"heritage": heritage, "estate": estate, "dual_brain": dual, "cycle": cycle}
+
+
+def v8_diagrams(est: dict) -> dict:
+    return {"heritage": [heritage_diagram(est)], "estate": [estate_diagram(est)],
+            "dual_brain": [d for d in (assemblies_diagram(est),) if d], "cycle": [cycle_diagram()]}
+
+
+def v8_scores(est: dict) -> dict:
+    """Deterministic coverage facts the Y2 rubric will score (eras present, machines named)."""
+    by_era = est["counts"]["by_era"]
+    eras_present = sum(1 for e in est["eras"] if _total(by_era.get(e["era_id"], {})) > 0)
+    named = sorted(h for h, i in est["machines"].items() if h != "unknown" and (i.get("provenance_sessions") or i.get("inventory_sessions")))
+    return {"eras_defined": len(est["eras"]), "eras_with_sessions": eras_present, "machines_named": named,
+            "dual_brain_chapter": True, "home_setup_chapter": True, "source_gaps": est["gaps"],
+            "quarantined_excluded": est["counts"]["quarantined_excluded"]}

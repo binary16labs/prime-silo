@@ -23,6 +23,21 @@ export const CHALLENGER_METHODS = {
 };
 export const ROLES = ["champion", "challenger"];
 
+// Which generator writes each SAD method, and the files it leaves in data_out. The ROLE picks
+// the method (champion → METHODS, challenger → CHALLENGER_METHODS), so a challenger can never
+// overwrite the champion's files and only a signed promotion changes what the champion runs.
+export const SAD_GENERATORS = {
+  togaf_epic_v7: { script: "togaf_epic_v7.py", base: "TOGAF_EPIC_V7_SAD_binary16", args: [] },
+  // V8 seeds from the champion v7 state (--resume reuses it), so only the V8 chapters cost GPU time.
+  togaf_epic_v8: { script: "togaf_epic_v8.py", base: "TOGAF_EPIC_V8_SAD_binary16", args: ["--seed-from-v7", "--resume"] }
+};
+export function sadGenerator(role = process.env.LONGVIEW_EDITION_ROLE || "champion") {
+  const m = methodFor("sad", role);
+  const g = SAD_GENERATORS[m.id];
+  if (!g) throw new Error(`no SAD generator registered for method ${m.id}`);
+  return { ...g, flow: m.id, label: m.label, role };
+}
+
 export function methodFor(kind, role = "champion") {
   if (!ROLES.includes(role)) throw new Error(`edition role must be champion|challenger, got ${role}`);
   const m = role === "challenger" ? CHALLENGER_METHODS[kind] : METHODS[kind];
@@ -111,7 +126,7 @@ export function writeEdition({ dataOut, opusDir, produced, inventory, cardsDir, 
   fs.mkdirSync(editionDir, { recursive: true });
   if (produced.includes("sad"))
     for (const ext of ["pdf", "md"]) {
-      const src = path.join(dataOut, `TOGAF_EPIC_V7_SAD_binary16.${ext}`);
+      const src = path.join(dataOut, `${sadGenerator(role).base}.${ext}`);
       if (fs.existsSync(src)) fs.copyFileSync(src, path.join(editionDir, path.basename(src)));
     }
   const cardMeta = new Map();

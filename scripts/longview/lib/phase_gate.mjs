@@ -51,7 +51,7 @@ const CONTRACTS = {
   enrich: ({ entries }) => [ledgerResult(entries, "enrich")],
   sad: ({ entries, stat, paths, startedMs }) => {
     const checks = [
-      ledgerResult(entries, "sad", (e) => e.flow === "togaf_epic_v7"),
+      ledgerResult(entries, "sad", (e) => e.flow === (paths.sadFlow || "togaf_epic_v7")),
       fileCheck(stat, paths.sadMd, startedMs, 10000, "SAD markdown"),
       fileCheck(stat, paths.sadPdf, startedMs, 10000, "SAD PDF")
     ];
