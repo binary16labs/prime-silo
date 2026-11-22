@@ -6,6 +6,7 @@
 //   node scripts/longview/cycle.mjs manifest --run <record.json> [--run ...] [--edition <dir>]
 //        [--cycle C<n>] [--evidence O8=pass:<ref>] [--dry-run]
 //   node scripts/longview/cycle.mjs show [C<n>]              # one-line-per-output view
+//   node scripts/longview/cycle.mjs preflight [--for C<n>] [--only a,b] [--save] [--json]   # Y1: every check pass/fail, exit 1 on any fail
 // Carry-forward ledger (Y3, cycles/CARRY.jsonl, append-only):
 //   node scripts/longview/cycle.mjs carry check C<n>         # nothing-lost check (exit 1 if anything unaccounted)
 //   node scripts/longview/cycle.mjs carry add --cycle C<n> --item "<text>" --owner <who> [--source <s>]
@@ -116,6 +117,13 @@ if (cmd === "outputs") {
   if (has("json")) console.log(JSON.stringify(manifest, null, 2));
   console.log(`${wrote ? "wrote" : "dry-run, not written:"} ${p}`);
   console.log(`  summary: ${Object.entries(manifest.summary).map(([k, v]) => `${v} ${k}`).join(", ")} · hashed ${manifest.hashed.length} files · previous ${manifest.previous?.cycle ?? "none"}`);
+} else if (cmd === "preflight") {
+  const { realPreflight, printPreflight } = await import("./lib/preflight_ctx.mjs");
+  const only = opt("only") ? opt("only").split(",").map((s) => s.trim()) : null;
+  const r = await realPreflight({ target: opt("for"), only, save: has("save") });
+  if (has("json")) console.log(JSON.stringify(r, null, 2));
+  else printPreflight(r);
+  if (!r.ok) process.exitCode = 1;
 } else if (cmd === "show") {
   show(args[1]);
 } else if (cmd === "carry") {
@@ -129,6 +137,6 @@ if (cmd === "outputs") {
     process.exitCode = 1;
   }
 } else {
-  console.error("usage: cycle.mjs carry check|add|set|forward … | close Cn | outputs | manifest --run <record> [--run ...] [--edition <dir>] [--cycle Cn] [--evidence O8=pass:ref] [--dry-run] [--json] | show [Cn]");
+  console.error("usage: cycle.mjs preflight [--for Cn] [--only a,b] [--save] [--json] | carry check|add|set|forward … | close Cn | outputs | manifest --run <record> [--run ...] [--edition <dir>] [--cycle Cn] [--evidence O8=pass:ref] [--dry-run] [--json] | show [Cn]");
   process.exit(1);
 }

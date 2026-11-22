@@ -55,6 +55,7 @@
  *   --continue-on-error  keep going after a phase fails (default: stop at first failure)
  *   --cycle              EP-Y Y0: write this run as the next V8 cycle manifest (<ws>/longview/cycles/C<n>.json:
  *                        outputs O1-O12 judged by stage gates, file hashes, previous cycle). Off by default.
+ *                        Runs the Y1 preflight first (cycle.mjs preflight); any FAIL stops the run, --force does not override.
  *                        LONGVIEW_EDITION_ROLE=challenger lists the edition beside the champion in LATEST.json.
  *   --dry-run            print the resolved plan and config, execute nothing
  *   --yes                skip the interactive proven-agent confirmation (CI / vetted)
@@ -458,6 +459,20 @@ async function main() {
     }
   } else if (pinCheck.pins.length) console.log("  model pins   : \x1b[32mall pinned ✓\x1b[0m");
 
+  // EP-Y Y1: a V8 cycle starts only on a clean estate. Every check must pass; --force does
+  // NOT override this (a wrong check gets fixed, not bypassed). The record is kept either way.
+  let preflight = null;
+  if (has("cycle")) {
+    const { realPreflight, printPreflight } = await import("./lib/preflight_ctx.mjs");
+    preflight = await realPreflight({ save: true });
+    console.log("");
+    printPreflight(preflight);
+    if (!preflight.ok) {
+      console.error(`\nV8 preflight failed (${preflight.failed} check(s)) — no phase run. Fix them and re-run: node scripts/longview/cycle.mjs preflight`);
+      process.exit(4);
+    }
+  }
+
   const go = await confirm(
     `\nProceed with \x1b[36m${agent.model}\x1b[0m as the proven agent for release ${release.tag}?`
   );
@@ -481,6 +496,7 @@ async function main() {
     agent,
     startedAt: startedAt.toISOString(),
     plan: plan.map((p) => p.id),
+    ...(preflight ? { preflight: { target: preflight.target, ok: preflight.ok, passed: preflight.passed, record: preflight.saved } } : {}),
     phases: []
   };
   const persist = () => fs.writeFileSync(recordPath, JSON.stringify(record, null, 2));
