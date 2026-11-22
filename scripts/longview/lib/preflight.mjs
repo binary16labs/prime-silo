@@ -22,6 +22,13 @@ import { spawnSync } from "child_process";
 export const PREFLIGHT_SCHEMA = "longview.preflight/1";
 export const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 const PROVIDER_RE = /^(lmstudio|lemonade|ollama|fastflowlm)\//;
+export const isLocalUrl = (u) => {
+  try {
+    return LOCAL_HOSTS.has(new URL(u).hostname);
+  } catch {
+    return false;
+  }
+};
 export const stripProvider = (id) => String(id || "").replace(PROVIDER_RE, "");
 const cycleNum = (c) => Number(/^C(\d+)$/.exec(c || "")?.[1] ?? NaN);
 
@@ -138,7 +145,8 @@ export async function checkModels({ io, models, endpointsOk }) {
   const id = "models";
   const want = (models || []).filter((m) => m && m.id && m.base);
   if (!want.length) return fail(id, "no models named (0 of 0)");
-  if (!endpointsOk) return fail(id, "not probed: an endpoint is not on this machine (see endpoints)");
+  if (!endpointsOk || !want.every((m) => isLocalUrl(m.base)))
+    return fail(id, "not probed: an endpoint is not on this machine (see endpoints)");
   const byOrigin = new Map();
   for (const m of want) {
     const origin = new URL(m.base).origin;
@@ -166,9 +174,11 @@ export async function checkModels({ io, models, endpointsOk }) {
 }
 
 /** Benny answers its health route (code, enrich and sad need it). */
-export async function checkBenny({ io, bennyApi }) {
+export async function checkBenny({ io, bennyApi, endpointsOk }) {
   const id = "benny";
   if (!bennyApi) return fail(id, "no benny API configured");
+  // Same rule as `models`: never contact a host that is not this machine (T-020 verify, optimus).
+  if (!endpointsOk || !isLocalUrl(bennyApi)) return fail(id, "not probed: an endpoint is not on this machine (see endpoints)");
   const r = await io.fetchJson(`${String(bennyApi).replace(/\/+$/, "")}/api/health`);
   if (!r.ok) return fail(id, `benny not answering at ${bennyApi} (${r.error || `HTTP ${r.status}`}) — start Prime-Silo / Benny`);
   return pass(id, `benny healthy at ${bennyApi}`);
@@ -297,7 +307,7 @@ export async function runPreflight(ctx) {
   const ep = checkEndpoints(c);
   if (want("endpoints")) results.push(ep);
   if (want("models")) results.push(await checkModels({ ...c, endpointsOk: ep.verdict === "pass" }));
-  if (want("benny")) results.push(await checkBenny(c));
+  if (want("benny")) results.push(await checkBenny({ ...c, endpointsOk: ep.verdict === "pass" }));
   if (want("runtime-python")) results.push(checkRuntime(c));
   if (want("lock")) results.push(checkLock(c));
   if (want("quarantine")) results.push(checkQuarantine(c));

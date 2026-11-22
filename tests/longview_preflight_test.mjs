@@ -148,6 +148,25 @@ await check("NEGATIVE benny: not answering", async () => {
   await expectFail(w, "benny", /not answering/);
 });
 
+await check("NEGATIVE benny on a LAN host: fails 'not probed', 0 LAN fetches (T-020 verify, optimus)", async () => {
+  const w = world();
+  w.ctx.endpoints.benny = "http://192.168.68.125:8005";
+  w.ctx.bennyApi = "http://192.168.68.125:8005";
+  w.responses["http://192.168.68.125:8005/api/health"] = { ok: true, body: { status: "ok" } }; // it would answer
+  await expectFail(w, "endpoints", /benny→192\.168\.68\.125/);
+  assert.match((await verdict(w, "benny")).detail, /not probed/);
+  assert.deepEqual(w.fetches.filter((u) => u.includes("192.168")), [], "preflight must not call a LAN host");
+  // defence in depth: a LAN benny URL fails even if the endpoints list (wrongly) omitted it
+  const d = world();
+  d.ctx.bennyApi = "http://192.168.68.125:8005";
+  d.responses["http://192.168.68.125:8005/api/health"] = { ok: true, body: {} };
+  await expectFail(d, "benny", /not probed/);
+  const m = world();
+  m.ctx.models[1].base = "http://192.168.68.125:1234/v1";
+  await expectFail(m, "models", /not probed/);
+  assert.deepEqual([...d.fetches, ...m.fetches].filter((u) => u.includes("192.168")), []);
+});
+
 await check("NEGATIVE runtime-python: cannot import benny_cli (C0: no pydantic)", async () => {
   const w = world();
   w.ctx.runtimeCheck = () => ({ ok: false, source: "PATH (no runtime bundle found)", error: "No module named 'pydantic'", py: "python" });
