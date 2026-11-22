@@ -19,7 +19,8 @@ export const METHODS = {
 // inputs and is listed next to it in LATEST.json — never instead of it. Only a
 // signed promotion (Y5, G3) moves a challenger into METHODS.
 export const CHALLENGER_METHODS = {
-  sad: { id: "togaf_epic_v8", label: "TOGAF EPIC V8 SAD (challenger)" }
+  sad: { id: "togaf_epic_v8", label: "TOGAF EPIC V8 SAD (challenger)" },
+  book: { id: "ai_vampire_v3", label: "The AI Vampire — V3 by era (challenger)" }
 };
 export const ROLES = ["champion", "challenger"];
 

@@ -85,15 +85,19 @@ export async function evidenceFor(query, opts = {}) {
 // the previously-discarded edge that makes output lineage traceable.
 export async function evidenceForWithSources(
   query,
-  { topK = 5, budget = 4500, seen = null, novelty = 0 } = {}
+  { topK = 5, budget = 4500, seen = null, novelty = 0, scope = null, tag = null } = {}
 ) {
+  // scope(chunks) → { chunks } narrows the pull (the V3 book keeps a section to its own era);
+  // tag(chunk) → string labels each piece (its machine). Both optional; absent = V2 behaviour.
   // COVERAGE BIAS. Pure relevance ranking keeps returning the same popular
   // sessions: the first book cited 59 of 261 cards (22.6%) even though every
   // section retrieved its own evidence. When `seen` (a Set of already-cited
   // source keys) is supplied, over-fetch and re-rank so unseen sources win ties,
   // which spreads the book across the corpus instead of deepening the same well.
-  const want = seen && novelty > 0 ? Math.min(topK * 4, 40) : topK;
+  const want = (seen && novelty > 0) || scope ? Math.min(topK * 4, 40) : topK;
   let chunks = await ragQuery(query, want);
+  if (scope) chunks = scope(chunks).chunks;
+  if (!(seen && novelty > 0)) chunks = chunks.slice(0, topK);
   if (seen && novelty > 0) {
     const key = (c) => String(c.source || "").slice(0, 40);
     chunks = chunks
@@ -106,7 +110,7 @@ export async function evidenceForWithSources(
   const sources = [];
   let out = "";
   for (const c of chunks) {
-    const piece = `\n[${c.source}]\n${c.text.slice(0, 900)}\n`;
+    const piece = `\n[${c.source}]${tag ? ` ${tag(c)}` : ""}\n${c.text.slice(0, 900)}\n`;
     if (out.length + piece.length > budget) break;
     out += piece;
     sources.push({ kind: "chunk", source: c.source });

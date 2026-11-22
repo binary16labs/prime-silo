@@ -195,11 +195,12 @@ try {
 
   check("NEGATIVE: unknown role / no challenger method → refused before anything is written", () => {
     assert.throws(() => methodFor("sad", "winner"), /champion\|challenger/);
+    // (Y5 registered a book challenger, ai_vampire_v3; a kind with no challenger is still refused.)
     assert.throws(
-      () => writeEdition({ ...common, opusDir: "iterations/book-challenger", produced: ["book"], role: "challenger" }),
-      /no challenger method for book/
+      () => writeEdition({ ...common, opusDir: "iterations/dossier-challenger", produced: ["dossier"], role: "challenger" }),
+      /no challenger method for dossier/
     );
-    assert.ok(!fs.existsSync(path.join(dataOut, "iterations", "book-challenger")));
+    assert.ok(!fs.existsSync(path.join(dataOut, "iterations", "dossier-challenger")));
   });
 
   console.log(`PASS ${pass} checks`);
