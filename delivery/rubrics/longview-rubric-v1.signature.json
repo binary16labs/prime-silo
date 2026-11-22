@@ -1,0 +1,12 @@
+{
+  "schema": "longview.rubric-signature/1",
+  "rubric": "longview-rubric-v1.json",
+  "rubric_sha256": "c320fae6fc3edacfbdc5e4b42eb8f7c6d6f5cf846d77485d4183b81d7b35189c",
+  "signed_by": "owner",
+  "signed_quote": "I sign LONGVIEW rubric v1, sha256 c320fae6fc3edacfbdc5e4b42eb8f7c6d6f5cf846d77485d4183b81d7b35189c",
+  "signed_at": "2026-11-22T20:05:00Z",
+  "channel": "owner chat with claude (t480)",
+  "transcribed_by": "claude (t480)",
+  "scope": "board-scope signature transcribed from the owner's own words — not a KEL signature",
+  "note": "Any change to the rubric bytes unsigns it (scorer compares this sha to the file); a new rubric is a new version with a new signature."
+}
