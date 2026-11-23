@@ -1580,6 +1580,12 @@ async function runEnrichGraph() {
   // and the dashboard — while the run is live instead of one blob at the end.
   const runtimeDir = path.join(projectRoot, "runtime");
   const rp = runtimePython(); // same python as code + sad (see runCode)
+  // LONGVIEW_ENRICH_STAGES (comma list) narrows enrich-graph to a subset of its stages.
+  // C1 (2026-11-23): the aggressive code↔docs correlation would embed ~500k code symbols
+  // with no progress ticks (days; the stall watchdog kills it), so a cycle can pin the
+  // feasible stages and carry correlation explicitly instead of failing the phase.
+  const stages = String(envValue("LONGVIEW_ENRICH_STAGES") || "").trim();
+  if (stages) console.log(`[enrich] stages pinned by LONGVIEW_ENRICH_STAGES: ${stages}`);
   const { ok, tail } = await new Promise((resolve) => {
     const child = spawn(
       rp.py,
@@ -1590,7 +1596,8 @@ async function runEnrichGraph() {
         config.WORKSPACE,
         "--apply",
         "--model",
-        config.INGEST_MODEL
+        config.INGEST_MODEL,
+        ...(stages ? ["--stages", stages] : [])
       ],
       {
         cwd: runtimeDir,
