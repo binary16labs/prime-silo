@@ -13,6 +13,7 @@ import { appendLedger, writeStatus } from "./ledger.mjs";
 import { evidenceForWithSources } from "./retrieve.mjs";
 import { buildArcs, arcsForChapter, arcBriefs } from "./arcs.mjs";
 import { CHALLENGER_METHODS } from "./edition.mjs";
+import { knownSids, shownSids, checkCitations, stripInvalidCitations, allowedBlock } from "./citations.mjs";
 import { BOOK_ERA_METHOD, chunkTag, eraCounts, eraOutline, loadEras, scopeChunks, sessionIndex } from "./eras.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -315,6 +316,32 @@ const ERA_MODE =
   (CHALLENGER_METHODS.book || {}).id === BOOK_ERA_METHOD;
 const ERA = ERA_MODE ? loadEraContext() : null;
 
+// T-031: the sessions a citation may name (inventory minus quarantined, plus superseded copies).
+let KNOWN = null;
+function knownSessionIds() {
+  if (KNOWN) return KNOWN;
+  const read = (p, d) => {
+    try {
+      return JSON.parse(fs.readFileSync(p, "utf8"));
+    } catch {
+      return d;
+    }
+  };
+  let superseded = [];
+  try {
+    superseded = fs.readdirSync(stateDir("superseded")).filter((f) => f.endsWith(".json") && !f.endsWith(".meta.json"));
+  } catch {
+    /* none */
+  }
+  KNOWN = knownSids({
+    inventory: read(stateDir("inventory.json"), []) || [],
+    quarantined: (read(stateDir("quarantine.json"), {}) || {}).sids || [],
+    superseded
+  });
+  if (!KNOWN.size) throw new Error("T-031: no known session ids (inventory.json empty or unreadable) — refusing to write cited prose");
+  return KNOWN;
+}
+
 function loadEraContext() {
   const { eras, why } = loadEras();
   if (!eras.length) throw new Error(`V3 book needs the five eras: ${why}`);
@@ -364,7 +391,7 @@ export function themeHits(text) {
   return { hits: hits.length, named: hits.some((h) => h.startsWith("vampir")) };
 }
 
-export function sectionGate(text, arcSids = []) {
+export function sectionGate(text, arcSids = [], allowed = null) {
   const words = text.split(/\s+/).filter(Boolean).length;
   const cites = (text.match(/\((sid|concept|doc):\s*[^)]+\)/g) || []).length;
   const citedSids = (text.match(/\(sid:\s*[a-z0-9]{6,}\s*\)/gi) || []).map((m) =>
@@ -374,13 +401,19 @@ export function sectionGate(text, arcSids = []) {
       .slice(0, 8)
       .toLowerCase()
   );
-  const arcSet = new Set(arcSids.map((s) => s.slice(0, 8).toLowerCase()));
+  // T-031: never demand an arc sid the section may not cite (unknown / quarantined).
+  const arcSet = new Set(arcSids.map((s) => s.slice(0, 8).toLowerCase()).filter((s) => !allowed || allowed.has(s)));
   const hitsArc = arcSet.size ? citedSids.some((s) => arcSet.has(s)) : true;
   const errs = [];
   if (words < 400) errs.push(`too short (${words} words; need 650-950)`);
   if (words > 1300) errs.push(`too long (${words} words; need 650-950)`);
   if (cites < 4)
-    errs.push(`only ${cites} inline citation(s); need 5-9 distinct like (sid: abc123)`);
+    errs.push(`only ${cites} inline citation(s); need 5-9 distinct — (sid: …) from your allowed list, or (concept: X) / (doc: name)`);
+  const bad = allowed ? checkCitations(text, allowed).invalid : [];
+  if (bad.length)
+    errs.push(
+      `these session ids are NOT in your evidence — remove them, never invent an id: ${bad.slice(0, 6).join(", ")}${bad.length > 6 ? ` (+${bad.length - 6})` : ""}`
+    );
   if (arcSet.size && !hitsArc)
     errs.push(
       `cite at least one of this section's arc sids: ${[...arcSet].slice(0, 4).join(", ")}`
@@ -390,7 +423,7 @@ export function sectionGate(text, arcSids = []) {
     errs.push(
       "tie this episode to the AI Vampire theme in plain words: name the vampire, say what fed on what, what was drained, and what held the hunger in check"
     );
-  return { errs, words, cites, hitsArc, theme: theme.hits };
+  return { errs, words, cites, hitsArc, theme: theme.hits, invalid_sids: bad };
 }
 
 // One connective-editor pass (LLM): does the draft draw the arc's cross-project
@@ -531,6 +564,11 @@ export async function runOpus({ interrupted = () => false } = {}) {
           prevTail = prev.slice(-350);
         }
       }
+      // T-031: the ids this section may cite = known ids it was SHOWN (evidence, arcs, reviews,
+      // previous tail) — written out in full so the model never has to parse a filename.
+      const known = knownSessionIds();
+      const allowed = shownSids([evidence, prevTail].join("\n"), known, arcSids);
+      evidence += `\n\n${allowedBlock(allowed)}`;
       const baseUser = [
         `## Book\n${JSON.stringify({ metaphor: outline.metaphor, arc: outline.arc }).slice(0, 1200)}`,
         `## Chapter ${ch.n}: ${ch.title}\n${ch.brief || ""}`,
@@ -572,7 +610,7 @@ export async function runOpus({ interrupted = () => false } = {}) {
         tokens.prompt += res.prompt_tokens;
         tokens.completion += res.completion_tokens;
         const text = res.content.trim();
-        const g = sectionGate(text, arcSids);
+        const g = sectionGate(text, arcSids, allowed);
         // "Better" = fewer craft errors, then stronger arc landing, then more cites.
         if (
           !best ||
@@ -595,6 +633,13 @@ export async function runOpus({ interrupted = () => false } = {}) {
         }
       }
       if (!best || best.length < 200) throw new Error("no usable draft after retry");
+      // T-031: an invented id never ships. Strip what the retries did not fix, and say so.
+      const stripped = stripInvalidCitations(best, allowed);
+      if (stripped.removed.length) {
+        best = stripped.text;
+        bestGate = sectionGate(best, arcSids, allowed);
+        console.log(`[opus] ${s.id} removed ${stripped.removed.length} citation(s) to ids not in its evidence`);
+      }
       fs.writeFileSync(file, best);
       // Benny Record provenance: WHAT went into this section — the lineage edge.
       fs.writeFileSync(
@@ -608,16 +653,9 @@ export async function runOpus({ interrupted = () => false } = {}) {
             arcs: arcList.map((a) => a.title),
             arc_sids: arcSids,
             connects: critique.connects,
-            cited_sids: [
-              ...new Set(
-                (best.match(/\(sid:\s*[a-z0-9]{6,}\s*\)/gi) || []).map((m) =>
-                  m
-                    .replace(/.*sid:\s*/i, "")
-                    .replace(/\s*\).*/, "")
-                    .slice(0, 8)
-                )
-              )
-            ],
+            cited_sids: checkCitations(best, allowed).valid,
+            allowed_sids: allowed.size,
+            removed_sids: stripped.removed,
             cited_concepts: [
               ...new Set(
                 (best.match(/\(concept:\s*[^)]+\)/gi) || []).map((m) =>
@@ -648,6 +686,7 @@ export async function runOpus({ interrupted = () => false } = {}) {
         completion_tokens: tokens.completion,
         words: bestGate.words,
         citations: bestGate.cites,
+        removed_sids: stripped.removed.length,
         ok: passed,
         ...(passed ? {} : { gate_errors: bestGate.errs })
       });
@@ -790,6 +829,10 @@ function assembleBook(outline) {
     for (const ch of part.chapters || []) parts.push(`  - Chapter ${ch.n}: ${ch.title}`);
   }
   let words = 0;
+  // T-031 backstop: every section (including ones written before the citation gate) is
+  // re-checked against the known sessions; an unknown id is dropped from the book, counted.
+  const known = knownSessionIds();
+  const audit = { cited: 0, removed: 0, sections_with_removed: 0 };
   for (const part of outline.parts || []) {
     parts.push(`\n\n# Part ${part.n}: ${part.title}\n\n*${part.theme || ""}*`);
     for (const ch of part.chapters || []) {
@@ -797,7 +840,13 @@ function assembleBook(outline) {
       for (const s of ch.sections || []) {
         const file = opusDir("sections", `${s.id}.md`);
         if (fs.existsSync(file)) {
-          const text = fs.readFileSync(file, "utf8");
+          const raw = fs.readFileSync(file, "utf8");
+          const { text, removed } = stripInvalidCitations(raw, known);
+          audit.cited += checkCitations(raw, known).cited;
+          if (removed.length) {
+            audit.removed += removed.length;
+            audit.sections_with_removed++;
+          }
           words += text.split(/\s+/).length;
           parts.push(text);
         } else {
@@ -806,6 +855,11 @@ function assembleBook(outline) {
       }
     }
   }
-  fs.writeFileSync(opusDir("THE-AI-VAMPIRE.md"), parts.join("\n\n"));
+  const book = parts.join("\n\n");
+  fs.writeFileSync(opusDir("THE-AI-VAMPIRE.md"), book);
+  const unknownAfter = checkCitations(book, known).invalid.length;
+  appendLedger({ phase: "opus", artifact: "citation_audit", ok: unknownAfter === 0, ...audit, unknown_after: unknownAfter, known: known.size });
+  if (audit.removed)
+    console.log(`[opus] citation audit: removed ${audit.removed} citation(s) to unknown sessions from ${audit.sections_with_removed} section(s)`);
   return words;
 }
