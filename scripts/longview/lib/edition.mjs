@@ -117,6 +117,25 @@ export function buildEditionManifest({
 const sha256 = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
 
 /**
+ * Pure (T-032): fold a freshly built manifest into the one already in the edition folder.
+ * methods = union (a re-made deliverable replaces only its own entry); deliverables[kind]
+ * records the code/model/prompts/time that made THAT deliverable; files = what is on disk now.
+ */
+export function foldEditionManifest(prev, built, produced) {
+  if (prev && prev.edition === built.edition && (prev.role ?? "champion") !== built.role)
+    throw new Error(`edition ${built.edition} is a ${prev.role ?? "champion"} edition — refusing to fold a ${built.role} deliverable into it`);
+  const same = prev && prev.edition === built.edition;
+  const made = Object.fromEntries(
+    produced.map((k) => [k, { generated: built.generated, code: built.code, model: built.model, prompts: built.prompts?.current ?? null }])
+  );
+  return {
+    ...built,
+    methods: { ...(same ? prev.methods : {}), ...built.methods },
+    deliverables: { ...(same ? prev.deliverables || {} : {}), ...made }
+  };
+}
+
+/**
  * IO: copy this run's SAD into the edition folder (the SAD generator writes a fixed
  * name in data_out and would otherwise be overwritten next run), write MANIFEST.json,
  * and point data_out/LATEST.json at it. Returns the manifest.
@@ -149,8 +168,20 @@ export function writeEdition({ dataOut, opusDir, produced, inventory, cardsDir, 
       return { name: f, bytes: fs.statSync(p).size, sha256: sha256(p) };
     });
   const edition = path.basename(editionDir);
-  const manifest = buildEditionManifest({ ...rest, edition, produced, items: inventory, cardMeta, files, role });
-  fs.writeFileSync(path.join(editionDir, "MANIFEST.json"), JSON.stringify(manifest, null, 2));
+  const built = buildEditionManifest({ ...rest, edition, produced, items: inventory, cardMeta, files, role });
+  // T-032 (C1): an edition is often made by several runs (SAD in one, book in another, a
+  // resume after a stop). Each run used to REPLACE the manifest, so the edition forgot the
+  // deliverables earlier runs made. Fold instead: keep every method, and record per deliverable
+  // which code/model/time made it. A folder never mixes champion and challenger.
+  const mfPath = path.join(editionDir, "MANIFEST.json");
+  let prev = null;
+  try {
+    prev = JSON.parse(fs.readFileSync(mfPath, "utf8"));
+  } catch {
+    /* first deliverable of this edition */
+  }
+  const manifest = foldEditionManifest(prev, built, produced);
+  fs.writeFileSync(mfPath, JSON.stringify(manifest, null, 2));
 
   const latestPath = path.join(dataOut, "LATEST.json");
   let latest = {};

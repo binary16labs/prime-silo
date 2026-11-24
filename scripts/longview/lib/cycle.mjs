@@ -58,6 +58,30 @@ const rel = (base, p) => path.relative(base, p).replace(/\\/g, "/");
 const RANK = { fail: 4, not_run: 3, unjudged: 2, warn: 1, pass: 0 };
 export const worst = (vs) => vs.reduce((a, v) => (RANK[v] > RANK[a] ? v : a), "pass");
 
+// T-032 (C1): a cycle holds champion AND challenger runs. Judged together, "last attempt
+// wins" took the SAD verdict from whichever SAD ran last — the challenger's V8 stood in for
+// the champion's V7. Deliverable phases are judged only from runs of the edition's own role;
+// shared phases (inventory … enrich, code, reduce) count from every run.
+export const DELIVERABLE_PHASES = ["sad", "opus", "pdf"];
+
+/**
+ * A run's role, from the most authoritative source available: the record's own `role`
+ * (written since T-032), else the role declared by the edition MANIFEST the run wrote into,
+ * else champion (every run before EP-Y Y5 was a champion run).
+ */
+export function runRole(rec, readManifestRole = () => null) {
+  if (rec?.role) return rec.role;
+  const fromEdition = rec?.edition?.dir ? readManifestRole(rec.edition.dir) : null;
+  return fromEdition || "champion";
+}
+
+/** Pure: drop the deliverable phases of runs that belong to another role. */
+export function runsForRole(runs, role) {
+  return runs.map((r) =>
+    (r.role ?? "champion") === role ? r : { ...r, phases: (r.phases || []).filter((p) => !DELIVERABLE_PHASES.includes(p.id)) }
+  );
+}
+
 /** Last attempt of every phase id across the runs, in run order (runs sorted by start). */
 export function lastAttempts(runs) {
   const sorted = [...runs].sort((a, b) => String(a.startedAt || "").localeCompare(String(b.startedAt || "")));
@@ -201,7 +225,19 @@ export function buildCycle({ workspace, runFiles = [], editionDir = null, cycle 
     }
 
   const catalogue = write ? writeOutputsCatalogue(cyclesDir) : { sha256: sha256Bytes(JSON.stringify({ schema: OUTPUTS_SCHEMA, workflow: WORKFLOW, outputs: OUTPUTS }, null, 2) + "\n") };
-  const outputs = judgeOutputs({ last: lastAttempts(runs.map((r) => r.rec)), files, evidence, cycle: id });
+  // T-032: judge deliverables from the edition's own role only (see runsForRole).
+  const manifestRole = (dir) => {
+    try {
+      const d = path.isAbsolute(dir) ? dir : path.join(workspace, dir);
+      return JSON.parse(fs.readFileSync(path.join(d, "MANIFEST.json"), "utf8")).role || null;
+    } catch {
+      return null;
+    }
+  };
+  for (const r of runs) r.role = runRole(r.rec, manifestRole);
+  const judgedRole = edition?.role ?? "champion";
+  const judged = runsForRole(runs.map((r) => ({ ...r.rec, role: r.role })), judgedRole);
+  const outputs = judgeOutputs({ last: lastAttempts(judged), files, evidence, cycle: id });
 
   const prevN = [...existing].reverse().find((k) => k < n);
   const previous =
@@ -218,8 +254,9 @@ export function buildCycle({ workspace, runFiles = [], editionDir = null, cycle 
     runs: runs.map((r) => ({
       record: rel(workspace, r.file), sha256: r.sha256, tag: r.rec.tag ?? null, commit: r.rec.commit ?? null,
       head: r.rec.head ?? null, dirty: r.rec.dirty ?? null, started: r.rec.startedAt ?? null, finished: r.rec.finishedAt ?? null,
-      outcome: r.rec.outcome ?? null
+      outcome: r.rec.outcome ?? null, role: r.role
     })),
+    judged_role: judgedRole,
     edition,
     outputs_catalogue: { file: "longview/cycles/OUTPUTS.json", schema: OUTPUTS_SCHEMA, sha256: catalogue.sha256 },
     outputs,

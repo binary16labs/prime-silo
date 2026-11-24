@@ -496,6 +496,10 @@ async function main() {
     agent,
     startedAt: startedAt.toISOString(),
     plan: plan.map((p) => p.id),
+    // T-032: which edition this run writes into, and in which role — the cycle manifest
+    // judges champion and challenger deliverables from their own runs, never mixed.
+    role: process.env.LONGVIEW_EDITION_ROLE || "champion",
+    opus_dir: config.OPUS_DIR,
     ...(preflight ? { preflight: { target: preflight.target, ok: preflight.ok, passed: preflight.passed, record: preflight.saved } } : {}),
     phases: []
   };
@@ -615,6 +619,32 @@ async function main() {
   appendTelemetry({ event: "run_start", plan: live.plan });
 
   let failed = null;
+  // T-032: fold a deliverable into its edition the moment its phase passes. A run stopped
+  // later (owner reorder, crash, kill) used to lose a SAD that had already passed, because
+  // the edition was only written after the last phase.
+  const foldDeliverable = (kind) => {
+    try {
+      const inv = JSON.parse(fs.readFileSync(stateDir("inventory.json"), "utf8"));
+      const { editionDir } = writeEdition({
+        dataOut: workspaceDir("data_out"),
+        opusDir: config.OPUS_DIR,
+        produced: [kind],
+        inventory: inv,
+        cardsDir: stateDir("cards"),
+        role: record.role,
+        generated: new Date().toISOString(),
+        release,
+        agent,
+        promptVersion: promptVersion(path.join(__dirname, "prompts"))
+      });
+      record.edition = { dir: editionDir, produced: [...new Set([...(record.edition?.produced || []), kind])] };
+      console.log(`  edition      : ${kind} folded into ${editionDir} (MANIFEST.json · LATEST.json updated)`);
+    } catch (e) {
+      record.edition = { ...(record.edition || {}), error: e.message };
+      console.error(`  edition      : ⚠ ${kind} not folded — ${e.message}`);
+    }
+    persist();
+  };
   outer: for (const [i, phase] of plan.entries()) {
     let attempt = 0;
     const phaseEmbed = needsEmbed(phase.id);
@@ -698,7 +728,11 @@ async function main() {
       else if (gate.verdict === "warn")
         console.log(`\x1b[33m⚠ ${phase.id} (${mins} min) · ${gate.warnings.join("; ")}\x1b[0m`);
       else console.log(`\x1b[31m✗ ${phase.id} (${mins} min) · ${gate.problem}\x1b[0m`);
-      if (res.ok) break; // phase complete → next phase
+      if (res.ok) {
+        if (phase.id === "sad") foldDeliverable("sad");
+        if (phase.id === "pdf") foldDeliverable("book");
+        break; // phase complete → next phase
+      }
       if (has("continue-on-error")) break; // press on to the next phase despite failure
       if (!autoResume) {
         failed = phase.id;
@@ -745,32 +779,8 @@ async function main() {
   record.finishedAt = new Date().toISOString();
   record.outcome = failed ? `failed at ${failed}` : "ok";
 
-  // Edition manifest + data_out/LATEST.json for whatever this run produced (lib/edition.mjs).
-  // A deliverable counts only if its own phase succeeded in THIS run.
-  const okIds = new Set(record.phases.filter((p) => p.ok).map((p) => p.id));
-  const produced = [okIds.has("sad") && "sad", okIds.has("pdf") && "book"].filter(Boolean);
-  if (produced.length) {
-    try {
-      const inv = JSON.parse(fs.readFileSync(stateDir("inventory.json"), "utf8"));
-      const { editionDir } = writeEdition({
-        dataOut: workspaceDir("data_out"),
-        opusDir: config.OPUS_DIR,
-        produced,
-        inventory: inv,
-        cardsDir: stateDir("cards"),
-        role: process.env.LONGVIEW_EDITION_ROLE || "champion",
-        generated: record.finishedAt,
-        release,
-        agent,
-        promptVersion: promptVersion(path.join(__dirname, "prompts"))
-      });
-      record.edition = { dir: editionDir, produced };
-      console.log(`  edition      : ${editionDir} (MANIFEST.json · LATEST.json updated)`);
-    } catch (e) {
-      record.edition = { error: e.message };
-      console.error(`  edition      : ⚠ manifest not written — ${e.message}`);
-    }
-  }
+  // Edition manifest + data_out/LATEST.json: folded per deliverable as each sad/pdf phase
+  // passed (foldDeliverable, T-032) — a deliverable counts only if its own phase passed here.
   record.deliverables = {
     data_out: workspaceDir("data_out"),
     sad_pdf: workspaceDir("data_out", `${sadGenerator().base}.pdf`),

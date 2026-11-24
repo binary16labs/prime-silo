@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { OUTPUTS, buildCycle, judgeOutputs, lastAttempts, nextCycleId, worst, writeOutputsCatalogue } from "../scripts/longview/lib/cycle.mjs";
+import { OUTPUTS, buildCycle, judgeOutputs, lastAttempts, nextCycleId, worst, writeOutputsCatalogue, runRole, runsForRole } from "../scripts/longview/lib/cycle.mjs";
 import { foldLatest, methodFor, writeEdition } from "../scripts/longview/lib/edition.mjs";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "y0-"));
@@ -201,6 +201,26 @@ try {
       /no challenger method for dossier/
     );
     assert.ok(!fs.existsSync(path.join(dataOut, "iterations", "dossier-challenger")));
+  });
+
+  // T-032: the C1 replay — champion SAD warn (earlier), challenger SAD fail (later). Judged
+  // together, the challenger's later attempt became the champion's O5 verdict.
+  check("T-032: a run's role — record field, else its edition MANIFEST, else champion", () => {
+    assert.equal(runRole({ role: "challenger", edition: { dir: "x" } }, () => "champion"), "challenger");
+    assert.equal(runRole({ edition: { dir: "x" } }, () => "challenger"), "challenger");
+    assert.equal(runRole({}, () => "challenger"), "champion");
+  });
+  check("T-032: champion deliverables are judged from champion runs only; shared phases from all", () => {
+    const ws = workspace("t032");
+    const champ = record(ws, "a", { startedAt: "2026-11-23T13:10:00Z", role: "champion", phases: [ph("enrich", "pass"), ph("sad", "warn")] });
+    const chal = record(ws, "b", { startedAt: "2026-11-23T17:17:00Z", role: "challenger", phases: [ph("code", "pass"), ph("sad", "fail")] });
+    const r = buildCycle({ workspace: ws, runFiles: [champ, chal], write: false });
+    const o5 = r.manifest.outputs.find((o) => o.id === "O5");
+    assert.equal(o5.status, "warn", "the champion SAD verdict, not the challenger's later one");
+    assert.equal(r.manifest.judged_role, "champion");
+    assert.deepEqual(r.manifest.runs.map((x) => x.role), ["champion", "challenger"]);
+    const last = lastAttempts(runsForRole([{ startedAt: "1", role: "challenger", phases: [ph("code", "pass"), ph("sad", "fail")] }], "champion"));
+    assert.ok(last.has("code") && !last.has("sad"), "a challenger run still counts for shared phases");
   });
 
   console.log(`PASS ${pass} checks`);
