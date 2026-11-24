@@ -136,7 +136,95 @@ if (cmd === "outputs") {
     console.error(`${args[1]} NOT closed: nothing-lost check failed`);
     process.exitCode = 1;
   }
+} else if (cmd === "retro") {
+  // Y4: mine C<n>'s run records + ledger + scorecards → cycles/C<n>.retro.json (append-only).
+  const { mineRetro } = await import("./lib/retro.mjs");
+  const cid = args[1];
+  if (!/^C\d+$/.test(cid || "")) throw new Error("usage: cycle.mjs retro C<n> --run <record> [--run ...] [--score <file>] [--prev-score <file>] [--carry] [--dry-run]");
+  const read = (f) => ({ file: path.relative(ws, abs(f)).replace(/\\/g, "/"), rec: JSON.parse(fs.readFileSync(abs(f), "utf8")) });
+  const runs = all("run").map(read);
+  if (!runs.length) throw new Error("retro needs at least one --run record");
+  const ledgerFile = path.join(ws, "longview", "ledger.jsonl");
+  const ledger = fs.existsSync(ledgerFile)
+    ? fs.readFileSync(ledgerFile, "utf8").split(/\r?\n/).flatMap((l) => {
+        try {
+          return l.trim() ? [JSON.parse(l)] : [];
+        } catch {
+          return [];
+        }
+      })
+    : [];
+  const carryFile = path.join(cyclesDir, "CARRY.jsonl");
+  const { items } = foldCarry(readCarry(carryFile));
+  const carryOpen = [...items.values()].filter((i) => i.state === "open" || i.state === "carried").map((i) => i.id);
+  const r = mineRetro({ cycle: cid, runs, ledger, scores: all("score").map(read), prevScores: all("prev-score").map(read), carryOpen });
+  const out = path.join(cyclesDir, `${cid}.retro.json`);
+  console.log(`${cid} retro: ${Object.entries(r.summary).map(([k, v]) => `${v} ${k}`).join(" · ")} · ${r.candidates.length} candidate(s)`);
+  for (const f of r.findings.slice(0, 15)) console.log(`  ${f.severity.padEnd(5)} ${f.id} ${f.text}`);
+  for (const c of r.candidates) console.log(`  → ${c.id} [${c.class}] ${c.target} (${c.severity}, ${c.from.length} finding(s))`);
+  if (has("dry-run")) console.log(`dry-run, not written: ${out}`);
+  else {
+    fs.writeFileSync(out, JSON.stringify(r, null, 2) + "\n", { flag: "wx" }); // append-only: never rewritten
+    console.log(`wrote ${out}`);
+    if (has("carry")) {
+      // hard/fail candidates become open carry items (owner-dropped only); skip a target already open
+      const openText = new Set([...items.values()].filter((i) => i.state === "open").map((i) => String(i.item || "")));
+      for (const c of r.candidates.filter((c) => c.severity === "hard" || c.severity === "fail")) {
+        const item = `RETRO ${cid} [${c.class}] ${c.target} — from ${c.from.join(", ")} (cycles/${cid}.retro.json)`;
+        if ([...openText].some((t) => t.includes(`[${c.class}] ${c.target}`))) continue;
+        const { items: now } = foldCarry(readCarry(carryFile));
+        const k = Math.max(0, ...[...now.keys()].filter((id) => id.startsWith(`${cid}-`)).map((id) => Number(id.split("-")[1]))) + 1;
+        const e = appendCarry(carryFile, { cycle: cid, id: `${cid}-${String(k).padStart(2, "0")}`, state: "open", item, owner: "claude", source: "retro" });
+        console.log(`  carry ${e.id} opened`);
+      }
+    }
+  }
+} else if (cmd === "next") {
+  // Y6: plan C<n+1> → cycles/NEXT.json. Plans only — never schedules or starts a run.
+  const { buildNext } = await import("./lib/next.mjs");
+  const { CHECK_IDS } = await import("./lib/preflight.mjs");
+  const after = opt("after");
+  const readJ = (p, d = null) => {
+    try {
+      return JSON.parse(fs.readFileSync(p, "utf8"));
+    } catch {
+      return d;
+    }
+  };
+  const cycles = listCycles(cyclesDir).map((k) => ({
+    id: `C${k}`,
+    manifest: readJ(path.join(cyclesDir, `C${k}.json`)),
+    closed: fs.existsSync(path.join(cyclesDir, `C${k}.closed.json`))
+  }));
+  const runs = all("run").map((f) => readJ(abs(f))).filter(Boolean);
+  const lastRunAt = runs.map((r) => r.finishedAt || r.startedAt).filter(Boolean).sort().pop() || null;
+  const inv = readJ(path.join(ws, "longview", "inventory.json"), []);
+  const atCycle = opt("sessions-at-cycle") ? Number(opt("sessions-at-cycle")) : null;
+  const { items } = foldCarry(readCarry(path.join(cyclesDir, "CARRY.jsonl")));
+  const nextDoc = buildNext({
+    after,
+    lastRunAt,
+    sessionsNow: Array.isArray(inv) ? inv.length : null,
+    sessionsAtCycle: atCycle,
+    cycles,
+    retro: readJ(path.join(cyclesDir, `${after}.retro.json`)),
+    carryOpen: [...items.values()].filter((i) => i.state === "open" || i.state === "carried").map((i) => i.id),
+    latest: readJ(path.join(ws, "data_out", "LATEST.json"), {}),
+    recommendation: opt("recommendation") ? { recommend: opt("recommendation") === "promote", why: opt("why") || "" } : null,
+    preflightChecks: CHECK_IDS,
+    standingSignature: readJ(path.join(cyclesDir, "STANDING-TRIGGER.signature.json"))
+  });
+  const out = path.join(cyclesDir, "NEXT.json");
+  console.log(`${nextDoc.cycle} after ${nextDoc.after}: trigger ${nextDoc.trigger.fired ? "FIRED" : "not yet"} (${nextDoc.trigger.why}) · start ${nextDoc.start_mode} — ${nextDoc.start_mode_why}`);
+  console.log(`  challenger change class: ${nextDoc.challenger.change_class ?? "none"} · ${nextDoc.candidates.length} candidate(s) · ${nextDoc.carry_open.length} carry open`);
+  if (has("dry-run")) console.log(`dry-run, not written: ${out}`);
+  else {
+    // NEXT.json is the one live plan; every previous plan is kept, append-only, in NEXT.history.jsonl
+    if (fs.existsSync(out)) fs.appendFileSync(path.join(cyclesDir, "NEXT.history.jsonl"), JSON.stringify(readJ(out)) + "\n");
+    fs.writeFileSync(out, JSON.stringify(nextDoc, null, 2) + "\n");
+    console.log(`wrote ${out}`);
+  }
 } else {
-  console.error("usage: cycle.mjs preflight [--for Cn] [--only a,b] [--save] [--json] | carry check|add|set|forward … | close Cn | outputs | manifest --run <record> [--run ...] [--edition <dir>] [--cycle Cn] [--evidence O8=pass:ref] [--dry-run] [--json] | show [Cn]");
+  console.error("usage: cycle.mjs retro C<n> --run … | next --after C<n> [--run …] | preflight [--for Cn] [--only a,b] [--save] [--json] | carry check|add|set|forward … | close Cn | outputs | manifest --run <record> [--run ...] [--edition <dir>] [--cycle Cn] [--evidence O8=pass:ref] [--dry-run] [--json] | show [Cn]");
   process.exit(1);
 }
