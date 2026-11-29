@@ -345,6 +345,11 @@ async def _await_server_task(
 
     ``get_task()`` -> (http_status, task_dict | None). Returns the final task dict (completed or
     completed_with_errors); raises RuntimeError for failed/cancelled/missing/stalled/over-cap.
+
+    Only HTTP 404 (or a 200 with no body) means "missing". Any other non-200 (5xx, a dropped
+    connection reported as status 0, or a body saying "unreachable") is NO MOVEMENT: it never
+    resets the stall clock and never replaces the last real progress signature, so a wedged task
+    behind a flapping server still stalls out on time (verifier finding 2026-11-29).
     """
     import time as _time
 
@@ -353,24 +358,25 @@ async def _await_server_task(
     last_sig = None
     while True:
         code, td = await get_task()
-        if code == 404 or td is None:
-            raise RuntimeError(f"server task {task_id} not found (HTTP {code}) — the request never started server-side")
-        st = str(td.get("status", "")).lower()
-        if st in _TASK_DONE or st in _TASK_PARTIAL:
-            return td
-        if st in _TASK_DEAD:
-            raise RuntimeError(f"server task {task_id} ended {st}: {td.get('message', '')}".rstrip(": "))
-        sig = (st, td.get("progress"), td.get("current_step"), td.get("updated_at"))
         now = clock()
-        if sig != last_sig:
-            last_sig, last_move = sig, now
-        elif now - last_move >= stall_s:
-            raise RuntimeError(
-                f"server task {task_id} made no progress for {int(now - last_move)} s "
-                f"(status {st}, step {td.get('current_step')}/{td.get('total_steps')})"
-            )
+        if code == 404 or (code == 200 and td is None):
+            raise RuntimeError(f"server task {task_id} not found (HTTP {code}) — the request never started server-side")
+        st = str((td or {}).get("status", "")).lower() if code == 200 else ""
+        reachable = code == 200 and st != "unreachable"
+        if reachable:
+            if st in _TASK_DONE or st in _TASK_PARTIAL:
+                return td
+            if st in _TASK_DEAD:
+                raise RuntimeError(f"server task {task_id} ended {st}: {td.get('message', '')}".rstrip(": "))
+            sig = (st, td.get("progress"), td.get("current_step"), td.get("updated_at"))
+            if sig != last_sig:
+                last_sig, last_move = sig, now
+        seen = last_sig[0] if last_sig else "unknown"
+        where = f"status {st}, step {td.get('current_step')}/{td.get('total_steps')}" if reachable else f"server unreachable (HTTP {code}), last seen {seen}"
+        if now - last_move >= stall_s:
+            raise RuntimeError(f"server task {task_id} made no progress for {int(now - last_move)} s ({where})")
         if now - start >= cap_s:
-            raise RuntimeError(f"server task {task_id} still {st} after {int(now - start)} s (cap {int(cap_s)} s)")
+            raise RuntimeError(f"server task {task_id} still {st if reachable else seen} after {int(now - start)} s (cap {int(cap_s)} s)")
         await sleep(poll_s)
 
 
@@ -1046,7 +1052,12 @@ async def cmd_enrich(args: argparse.Namespace) -> int:  # noqa: C901 — intenti
                         tr = await client.get(f"{API_BASE}/api/tasks/tasks/{ingest_run_id}", headers=_H, timeout=15.0)
                     except httpx.HTTPError:
                         return (0, {"status": "unreachable"})  # transient: counts as no progress
-                    return (tr.status_code, tr.json() if tr.status_code == 200 else None)
+                    if tr.status_code != 200:
+                        return (tr.status_code, None)  # 404 = missing; 5xx etc. = no movement
+                    try:
+                        return (200, tr.json())
+                    except ValueError:
+                        return (0, {"status": "unreachable"})  # half-written body: no movement
 
                 try:
                     td = await _await_server_task(

@@ -78,3 +78,33 @@ def test_unreachable_server_counts_as_no_progress():
 def test_moving_task_still_ends_at_the_cap():
     with pytest.raises(RuntimeError, match="cap"):
         _drive([_running(i) for i in range(10_000)], stall_s=600, cap_s=3600)
+
+
+# ── verifier send-back 2026-11-29 (optimus) ──
+
+def test_flapping_unreachable_never_resets_the_stall_clock():
+    """A wedged task behind a flapping server: running(5) x9, unreachable, repeat. Must stall."""
+    flap = ([_running(5)] * 9 + [(0, {"status": "unreachable"})]) * 10
+    with pytest.raises(RuntimeError, match="no progress for 600 s"):
+        _drive(flap, stall_s=600, cap_s=3600)
+
+
+def test_unreachable_stalls_exactly_on_the_window():
+    with pytest.raises(RuntimeError, match="no progress for 600 s"):
+        _drive([_running(5), (0, {"status": "unreachable"})], stall_s=600, cap_s=10 * 3600)
+
+
+@pytest.mark.parametrize("code", [500, 502, 503])
+def test_transient_5xx_is_no_movement_not_missing(code):
+    td, _, _ = _drive([_running(1), (code, None), (code, None), _running(2), (200, {"status": "completed"})], stall_s=600, cap_s=3600)
+    assert td["status"] == "completed"
+
+
+def test_5xx_forever_still_stalls():
+    with pytest.raises(RuntimeError, match=r"server unreachable \(HTTP 503\)"):
+        _drive([_running(1), (503, None)], stall_s=600, cap_s=3600)
+
+
+def test_200_without_a_body_is_missing():
+    with pytest.raises(RuntimeError, match="not found"):
+        _drive([(200, None)])
