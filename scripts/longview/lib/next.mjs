@@ -13,11 +13,21 @@ export const CLEAN_CYCLES_BEFORE_AUTO = 2;
 const DAY = 86400000;
 
 /**
- * A clean cycle: closed (nothing-lost check passed) and no output judged fail.
+ * A clean cycle: closed (nothing-lost check passed), at least one phase-backed output, EVERY
+ * phase-backed output judged pass or warn, and no output of any kind judged fail.
+ * not_run / unjudged never count (cycle.mjs: they are never pass), and 0 of 0 is not clean —
+ * an empty or phase-less manifest proves nothing (verifier finding 2026-11-29).
  * cycles: [{ id, manifest, closed: bool }]
  */
+const CLEAN_PHASE_VERDICTS = new Set(["pass", "warn"]);
 export function cleanCycles(cycles) {
-  return cycles.filter((c) => c.closed && c.manifest && !(c.manifest.outputs || []).some((o) => o.status === "fail")).map((c) => c.id);
+  return cycles
+    .filter((c) => {
+      const outs = c.closed && Array.isArray(c.manifest?.outputs) ? c.manifest.outputs : [];
+      const phased = outs.filter((o) => Array.isArray(o.phases) && o.phases.length);
+      return phased.length > 0 && phased.every((o) => CLEAN_PHASE_VERDICTS.has(o.status)) && !outs.some((o) => o.status === "fail");
+    })
+    .map((c) => c.id);
 }
 
 /**

@@ -110,7 +110,8 @@ check("Y6: trigger fires at >= 25 new sessions OR a week, whichever first (signe
 });
 
 check("Y6: manual go until 2 clean cycles AND a signed standing trigger — never auto by default", () => {
-  const clean = (id) => ({ id, closed: true, manifest: { outputs: [{ status: "pass" }, { status: "warn" }] } });
+  const out = (id, status, phases = ["sad"]) => ({ id, status, phases: phases.map((p) => ({ id: p, verdict: status })) });
+  const clean = (id) => ({ id, closed: true, manifest: { outputs: [out("O4", "pass", ["code"]), out("O5", "warn"), { id: "O9", status: "present" }] } });
   assert.equal(buildNext({ ...base, sessionsNow: 500 }).start_mode, "manual");
   const two = [clean("C1"), clean("C2")];
   const n = buildNext({ ...base, after: "C2", sessionsNow: 500, cycles: two });
@@ -119,6 +120,28 @@ check("Y6: manual go until 2 clean cycles AND a signed standing trigger — neve
   const s = buildNext({ ...base, after: "C2", sessionsNow: 500, cycles: two, standingSignature: { signed_by: "owner", signed_quote: "auto from now" } });
   assert.equal(s.start_mode, "auto");
   assert.deepEqual(cleanCycles([clean("C1"), { id: "C2", closed: true, manifest: { outputs: [{ status: "fail" }] } }, { id: "C3", closed: false, manifest: { outputs: [] } }]), ["C1"], "a failed output or an open cycle is not clean");
+});
+
+// verifier send-back 2026-11-29 (optimus): vacuity + the auto gate's own count
+check("Y6: 0 of 0, not_run and unjudged are never clean; an external fail is not clean", () => {
+  const out = (id, status) => ({ id, status, phases: [{ id: "sad", verdict: status }] });
+  const c = (id, outputs) => ({ id, closed: true, manifest: { outputs } });
+  assert.deepEqual(cleanCycles([c("C0", [])]), [], "empty outputs = 0 of 0");
+  assert.deepEqual(cleanCycles([c("C1", [{ id: "O9", status: "present" }, { id: "O12", status: "self" }])]), [], "no phase-backed output");
+  assert.deepEqual(cleanCycles([c("C2", [out("O4", "pass"), out("O5", "not_run")])]), [], "not_run");
+  assert.deepEqual(cleanCycles([c("C3", [out("O4", "pass"), out("O5", "unjudged")])]), [], "unjudged");
+  assert.deepEqual(cleanCycles([c("C4", [out("O4", "pass"), { id: "O8", status: "fail" }])]), [], "external fail");
+  assert.deepEqual(cleanCycles([{ id: "C5", closed: true }]), [], "no manifest");
+  const vac = [c("C0", []), c("C1", [out("O1", "unjudged"), out("O4", "not_run"), { id: "O9", status: "not_built" }])];
+  const sig = { signed_by: "owner", signed_quote: "auto from now" };
+  assert.equal(buildNext({ ...base, after: "C1", sessionsNow: 500, cycles: vac, standingSignature: sig }).start_mode, "manual", "the verifier's vacuous pair must not unlock auto");
+});
+
+check("Y6: one clean cycle + a signed standing trigger is still manual (2 are required)", () => {
+  const one = [{ id: "C1", closed: true, manifest: { outputs: [{ id: "O4", status: "pass", phases: [{ id: "code", verdict: "pass" }] }] } }];
+  const n = buildNext({ ...base, after: "C1", sessionsNow: 500, cycles: one, standingSignature: { signed_by: "owner", signed_quote: "auto from now" } });
+  assert.equal(n.start_mode, "manual");
+  assert.match(n.start_mode_why, /1 of 2 clean cycles/);
 });
 
 check("Y6: one change class per promotion — the challenger tries the lead candidate's class", () => {
