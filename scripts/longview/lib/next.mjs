@@ -20,12 +20,14 @@ const DAY = 86400000;
  * cycles: [{ id, manifest, closed: bool }]
  */
 const CLEAN_PHASE_VERDICTS = new Set(["pass", "warn"]);
+// any output (phase-backed or external, e.g. O13 music) judged fail or partial is not clean
+const DIRTY = new Set(["fail", "partial"]);
 export function cleanCycles(cycles) {
   return cycles
     .filter((c) => {
       const outs = c.closed && Array.isArray(c.manifest?.outputs) ? c.manifest.outputs : [];
       const phased = outs.filter((o) => Array.isArray(o.phases) && o.phases.length);
-      return phased.length > 0 && phased.every((o) => CLEAN_PHASE_VERDICTS.has(o.status)) && !outs.some((o) => o.status === "fail");
+      return phased.length > 0 && phased.every((o) => CLEAN_PHASE_VERDICTS.has(o.status)) && !outs.some((o) => DIRTY.has(o.status));
     })
     .map((c) => c.id);
 }

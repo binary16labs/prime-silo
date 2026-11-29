@@ -32,8 +32,8 @@ function record(ws, name, rec) {
 const byId = (m, id) => m.outputs.find((o) => o.id === id);
 
 try {
-  check("catalogue: O1..O12 in order, ids unique", () => {
-    assert.deepEqual(OUTPUTS.map((o) => o.id), Array.from({ length: 12 }, (_, i) => `O${i + 1}`));
+  check("catalogue: O1..O13 in order, ids unique (O13 = music vault, T-034)", () => {
+    assert.deepEqual(OUTPUTS.map((o) => o.id), Array.from({ length: 13 }, (_, i) => `O${i + 1}`));
   });
 
   check("worst(): fail > not_run > unjudged > warn > pass", () => {
@@ -63,6 +63,9 @@ try {
     assert.equal(s.O8, "pending");
     assert.equal(s.O9, "not_built");
     assert.equal(s.O12, "self");
+    assert.equal(s.O13, "pending", "music vault without runner evidence is pending, never pass");
+    const m = judgeOutputs({ last, cycle: "C1", evidence: { O13: { status: "partial", ref: "run.json" } } }).find((o) => o.id === "O13");
+    assert.equal(m.status, "partial");
     assert.match(out.find((o) => o.id === "O4").phases[0].problem, /probe failure/);
   });
 
@@ -85,7 +88,7 @@ try {
     assert.equal(writeOutputsCatalogue(d).wrote, true);
     const r2 = writeOutputsCatalogue(d);
     assert.equal(r2.wrote, false);
-    assert.equal(JSON.parse(fs.readFileSync(r2.path, "utf8")).outputs.length, 12);
+    assert.equal(JSON.parse(fs.readFileSync(r2.path, "utf8")).outputs.length, 13);
   });
 
   // ---- end-to-end on a temp workspace: edition → cycle → previous → append-only

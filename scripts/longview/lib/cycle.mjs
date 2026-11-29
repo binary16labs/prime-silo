@@ -47,7 +47,11 @@ export const OUTPUTS = [
   { id: "O11", name: "NEXT.json (the queued next cycle)", phases: [], file: "NEXT.json", builtBy: "Y6",
     source: "queue", acceptance: "trigger, expected delta, candidates, preflight list" },
   { id: "O12", name: "Cycle manifest + LATEST.json", phases: [], self: true, builtBy: "Y0",
-    source: "lib/cycle.mjs + lib/edition.mjs", acceptance: "all file hashes; previous cycle re-verified (Y1)" }
+    source: "lib/cycle.mjs + lib/edition.mjs", acceptance: "all file hashes; previous cycle re-verified (Y1)" },
+  // T-034 (owner 2026-11-29): the music vault joins the weekly loop. Built on t480 by its own
+  // governed runner; the cycle judges it from the runner's verdict (pass | partial | fail).
+  { id: "O13", name: "Music vault (weekly delta)", phases: [], external: "home_code/scripts/yt-music-weekly.mjs",
+    source: "yt_md on t480 -> F:\\media\\Music\\YT_Music", acceptance: "preflight green; ledger chain valid; 0 errored (partial is never pass)" }
 ];
 
 export const sha256Bytes = (buf) => crypto.createHash("sha256").update(buf).digest("hex");

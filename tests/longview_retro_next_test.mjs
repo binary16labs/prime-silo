@@ -131,6 +131,7 @@ check("Y6: 0 of 0, not_run and unjudged are never clean; an external fail is not
   assert.deepEqual(cleanCycles([c("C2", [out("O4", "pass"), out("O5", "not_run")])]), [], "not_run");
   assert.deepEqual(cleanCycles([c("C3", [out("O4", "pass"), out("O5", "unjudged")])]), [], "unjudged");
   assert.deepEqual(cleanCycles([c("C4", [out("O4", "pass"), { id: "O8", status: "fail" }])]), [], "external fail");
+  assert.deepEqual(cleanCycles([c("C4b", [out("O4", "pass"), { id: "O13", status: "partial" }])]), [], "a partial music run is not clean (T-034)");
   assert.deepEqual(cleanCycles([{ id: "C5", closed: true }]), [], "no manifest");
   assert.deepEqual(cleanCycles([{ ...c("C6", [out("O4", "pass"), out("O5", "warn")]), closed: false }]), [], "an open cycle with perfect outputs is still not clean");
   const vac = [c("C0", []), c("C1", [out("O1", "unjudged"), out("O4", "not_run"), { id: "O9", status: "not_built" }])];
