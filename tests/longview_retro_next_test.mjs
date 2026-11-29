@@ -132,6 +132,7 @@ check("Y6: 0 of 0, not_run and unjudged are never clean; an external fail is not
   assert.deepEqual(cleanCycles([c("C3", [out("O4", "pass"), out("O5", "unjudged")])]), [], "unjudged");
   assert.deepEqual(cleanCycles([c("C4", [out("O4", "pass"), { id: "O8", status: "fail" }])]), [], "external fail");
   assert.deepEqual(cleanCycles([{ id: "C5", closed: true }]), [], "no manifest");
+  assert.deepEqual(cleanCycles([{ ...c("C6", [out("O4", "pass"), out("O5", "warn")]), closed: false }]), [], "an open cycle with perfect outputs is still not clean");
   const vac = [c("C0", []), c("C1", [out("O1", "unjudged"), out("O4", "not_run"), { id: "O9", status: "not_built" }])];
   const sig = { signed_by: "owner", signed_quote: "auto from now" };
   assert.equal(buildNext({ ...base, after: "C1", sessionsNow: 500, cycles: vac, standingSignature: sig }).start_mode, "manual", "the verifier's vacuous pair must not unlock auto");
