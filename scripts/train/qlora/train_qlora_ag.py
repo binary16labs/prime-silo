@@ -74,11 +74,21 @@ def load_init_adapter(model, init_dir):
     missing_lora = [k for k in res.missing_keys if "lora_" in k]
     if missing_lora:
         raise SystemExit(f"[ag] {len(missing_lora)} LoRA tensors were not loaded")
-    nonzero_b = sum(1 for n, p in model.named_parameters() if "lora_B" in n and p.detach().abs().sum().item() > 0)
-    n_b = sum(1 for n in lora if "lora_B" in n)
-    if nonzero_b != n_b:  # a fresh LoRA has B == 0; every B must now carry the tune
-        raise SystemExit(f"[ag] only {nonzero_b}/{n_b} lora_B tensors are non-zero after load")
-    return {"tensors_loaded": len(sd), "lora_params": len(lora), "lora_B_nonzero": nonzero_b}
+    # Every saved tensor must now sit in the model bit-for-bit. (Not "every lora_B is non-zero":
+    # the saved adapter itself has zero B on the vision/audio towers and on the KV-shared text
+    # layers, which text-only training never reaches.)
+    import torch
+    params = dict(model.named_parameters())
+    differ = 0
+    for k, v in sd.items():
+        mk = k.replace(".lora_A.weight", ".lora_A.default.weight").replace(".lora_B.weight", ".lora_B.default.weight")
+        p = params.get(mk)
+        if p is None or not torch.equal(p.detach().to("cpu", v.dtype), v):
+            differ += 1
+    if differ:
+        raise SystemExit(f"[ag] {differ}/{len(sd)} adapter tensors are missing or differ after load")
+    nonzero_b = sum(1 for k, v in sd.items() if "lora_B" in k and v.abs().sum().item() > 0)
+    return {"tensors_loaded": len(sd), "tensors_equal": len(sd), "lora_params": len(lora), "lora_B_nonzero": nonzero_b}
 
 
 def main() -> int:
