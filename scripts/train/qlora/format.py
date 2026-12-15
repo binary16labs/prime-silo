@@ -73,11 +73,76 @@ def prompt_ids(row, tokenizer):
     )
 
 
+AG_SCHEMA = "aamp.agent_train_row/1"
+
+
+def is_ag(row):
+    """Stream AG = home_code agent rows (agent-train.mjs): multi-turn messages + tools."""
+    return row.get("stream") == "AG" or row.get("schema") == AG_SCHEMA
+
+
+def ag_spans(row, tokenizer):
+    """(full_text, [(start, end)]) for an AG row: the conversation rendered ONCE through the
+    model's own chat template with the row's tools (exactly what the server renders at serve
+    time), plus the character span of every assistant turn that is a training target.
+
+    A span runs from the end of the generation prompt before that turn to the end of the render
+    through that turn, so it covers what the model itself must emit: the tool call up to and
+    including the token that hands control to the tool, or the answer up to end-of-turn.
+    Assistant messages with "loss": false (e.g. the failed first call of a retry row) stay in
+    the context but are not targets. Fails loudly if the template is not prefix-stable, because
+    then the spans would be wrong and the loss silently misplaced."""
+    msgs, tools = row["messages"], row.get("tools") or None
+
+    def render(m, gen):
+        return tokenizer.apply_chat_template(m, tools=tools, tokenize=False, add_generation_prompt=gen)
+
+    full = render(msgs, False)
+    spans = []
+    for i, m in enumerate(msgs):
+        if m.get("role") != "assistant" or m.get("loss") is False:
+            continue
+        pre, thr = render(msgs[:i], True), render(msgs[: i + 1], False)
+        if not (full.startswith(pre) and full.startswith(thr) and len(thr) > len(pre)):
+            raise ValueError(f"chat template is not prefix-stable at message {i} of row {row.get('id')!r}")
+        spans.append((len(pre), len(thr)))
+    if not spans:
+        raise ValueError(f"row {row.get('id')!r} has no assistant turn to learn")
+    return full, spans
+
+
+def encode_ag(row, tokenizer, max_len):
+    """(input_ids, labels) for an AG row: labels = real ids inside the target spans, IGNORE
+    everywhere else (system, tool declarations, user turns, tool results, unlearned turns).
+    Text is tokenized piece by piece at span edges; each edge sits next to a template control
+    token, so this matches how the served model sees the context and where it starts emitting.
+    Rows longer than max_len are rejected, never truncated: cutting the front would drop the
+    system prompt or tool declarations the answer depends on."""
+    full, spans = ag_spans(row, tokenizer)
+    cuts, pos = [], 0
+    for s, e in spans:
+        cuts += [(full[pos:s], False), (full[s:e], True)]
+        pos = e
+    cuts.append((full[pos:], False))
+    input_ids, labels = [], []
+    for text, learn in cuts:
+        if not text:
+            continue
+        ids = tokenizer(text, add_special_tokens=False)["input_ids"]
+        input_ids += ids
+        labels += ids if learn else [IGNORE] * len(ids)
+    if len(input_ids) > max_len:
+        raise ValueError(f"row {row.get('id')!r} is {len(input_ids)} tokens > max_len {max_len}")
+    return input_ids, labels
+
+
 def encode_nll(row, tokenizer, max_len):
     """(input_ids, labels) for held-out NLL: labels = IGNORE on the prompt, real ids on
     the reference completion. Left-truncate the prompt if the pair exceeds max_len so the
     completion we score is never clipped (unless the completion alone is longer than max_len,
-    in which case we clip its tail — rare for our short rows)."""
+    in which case we clip its tail — rare for our short rows). AG rows go to encode_ag."""
+    if is_ag(row):
+        return encode_ag(row, tokenizer, max_len)
     user, assistant = build_messages(row)
     p_ids = tokenizer.apply_chat_template(
         [{"role": "user", "content": user}],
