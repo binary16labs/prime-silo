@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Pure tests for the AG trainer's early stop (owner 12-16: "efficient and not overfitted").
+    python scripts/train/qlora/test_train_ag.py        (no GPU, no model)
+"""
+import tempfile
+from pathlib import Path
+
+import train_qlora_ag as ag
+
+passed = 0
+
+
+def check(name, fn):
+    global passed
+    fn()
+    passed += 1
+    print(f"  ok  {name}")
+
+
+def t_improves_then_stalls():
+    s = ag.DevStop(patience=3, min_delta=0.001)
+    seq = [(0, 0.50), (10, 0.40), (20, 0.35), (30, 0.351), (40, 0.3495), (50, 0.36)]
+    stops = [s.see(st, v) for st, v in seq]
+    assert stops == [False, False, False, False, False, True], stops
+    assert s.best_step == 20 and abs(s.best - 0.35) < 1e-9, (s.best_step, s.best)
+    assert [h["step"] for h in s.history] == [0, 10, 20, 30, 40, 50]
+
+
+def t_tiny_gain_is_not_a_gain():
+    s = ag.DevStop(patience=2, min_delta=0.01)
+    assert not s.see(0, 1.0)
+    assert not s.see(10, 0.995)  # under min_delta: counts as no gain
+    assert s.see(20, 0.992)
+    assert s.best_step == 0
+
+
+def t_steady_gain_never_stops():
+    s = ag.DevStop(patience=1, min_delta=0.0)
+    assert not any(s.see(i * 10, 1.0 - i * 0.01) for i in range(20))
+    assert s.best_step == 190
+
+
+def t_new_best_resets_patience():
+    s = ag.DevStop(patience=2, min_delta=0.0)
+    assert [s.see(st, v) for st, v in [(0, 1.0), (10, 1.1), (20, 0.9), (30, 1.0)]] == [False, False, False, False]
+    assert s.see(40, 1.0) and s.best_step == 20
+
+
+def t_pick_best():
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "checkpoint-20").mkdir()
+        (Path(d) / "checkpoint-20" / "adapter_model.safetensors").write_bytes(b"x")
+        assert ag.pick_best(d, 20).name == "checkpoint-20"
+        assert ag.pick_best(d, 0) is None, "step 0 = the starting adapter was best"
+        try:
+            ag.pick_best(d, 30)
+        except SystemExit as e:
+            assert "holds no adapter" in str(e)
+        else:
+            raise AssertionError("a missing best checkpoint must refuse")
+
+
+check("dev loss: best is kept, stop after `patience` checks without a new best", t_improves_then_stalls)
+check("NEG a gain smaller than min_delta does not reset patience", t_tiny_gain_is_not_a_gain)
+check("NEG steady gains never stop the run", t_steady_gain_never_stops)
+check("a new best resets patience (a dip after a bad check does not stop the run)", t_new_best_resets_patience)
+check("best checkpoint chosen from disk; step 0 means no new adapter; a missing one refuses", t_pick_best)
+print(f"\n{passed} train-AG tests passed")

@@ -19,6 +19,12 @@ Run from a vcvars64 shell in the gemma-4 venv (transformers==5.5.0, unsloth==202
     set AG_OUT=F:/training/agents/librarian/runs/<run>
     set AG_INIT_ADAPTER=F:/training/agents/librarian/base/epa-adapter   (optional)
     python scripts/train/qlora/train_qlora_ag.py
+
+AG_DEV (owner 12-16: "efficient and not overfitted"): held-out rows scored every AG_EVAL_STEPS steps
+(and once before the first step); training stops after AG_PATIENCE scores in a row without a new
+best, and the BEST checkpoint (not the last) becomes the adapter. The trainer never reloads a
+checkpoint into the live model: the best one is chosen from disk afterwards, so nothing unsloth
+patched is re-initialised.
 """
 
 import json
@@ -39,6 +45,11 @@ EPOCHS = float(os.environ.get("AG_EPOCHS", "1"))
 LR = float(os.environ.get("AG_LR", "1e-4"))
 GRAD_ACCUM = int(os.environ.get("AG_GRAD_ACCUM", "8"))
 MAX_ROWS = int(os.environ.get("AG_MAX_ROWS", "0"))  # smoke cap; 0 = all
+DEV_FILE = os.environ.get("AG_DEV", "")
+EVAL_STEPS = int(os.environ.get("AG_EVAL_STEPS", "10"))
+PATIENCE = int(os.environ.get("AG_PATIENCE", "3"))
+DEV_MAX = int(os.environ.get("AG_DEV_MAX", "40"))  # dev rows scored per check (bounded cost)
+MIN_DELTA = float(os.environ.get("AG_MIN_DELTA", "0.0005"))
 TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
 RANK, ALPHA, SEED = 16, 16, 3407
 
@@ -53,6 +64,32 @@ def refuse_onedrive(p, what):
 def load_rows(path):
     with open(path, encoding="utf-8") as f:
         return [json.loads(line) for line in f if line.strip()]
+
+
+class DevStop:
+    """Stop after `patience` dev scores in a row that do not beat the best by `min_delta`."""
+
+    def __init__(self, patience, min_delta):
+        self.patience, self.min_delta = patience, min_delta
+        self.best, self.best_step, self.bad, self.history = None, None, 0, []
+
+    def see(self, step, loss):
+        self.history.append({"step": step, "dev_loss": round(float(loss), 5)})
+        if self.best is None or loss < self.best - self.min_delta:
+            self.best, self.best_step, self.bad = float(loss), step, 0
+            return False
+        self.bad += 1
+        return self.bad >= self.patience
+
+
+def pick_best(trainer_dir, best_step):
+    """The saved checkpoint for the best dev score; refuses if it was not saved."""
+    ck = Path(trainer_dir) / f"checkpoint-{best_step}"
+    if best_step == 0:
+        return None  # the starting adapter was best: training did not help
+    if not (ck / "adapter_model.safetensors").exists():
+        raise SystemExit(f"[ag] best dev score was at step {best_step} but {ck} holds no adapter")
+    return ck
 
 
 def load_init_adapter(model, init_dir):
@@ -95,6 +132,8 @@ def main() -> int:
     if not TRAIN_FILE or not str(OUT) or str(OUT) == ".":
         raise SystemExit("[ag] set AG_TRAIN and AG_OUT")
     refuse_onedrive(TRAIN_FILE, "AG_TRAIN")
+    if DEV_FILE:
+        refuse_onedrive(DEV_FILE, "AG_DEV")
     refuse_onedrive(OUT, "AG_OUT")
     OUT.mkdir(parents=True, exist_ok=True)
 
@@ -108,7 +147,7 @@ def main() -> int:
 
     from unsloth import FastModel
     from datasets import Dataset
-    from transformers import DataCollatorForSeq2Seq, Trainer, TrainingArguments
+    from transformers import DataCollatorForSeq2Seq, Trainer, TrainerCallback, TrainingArguments
 
     model, processor = FastModel.from_pretrained(
         model_name=BASE_MODEL, max_seq_length=MAX_SEQ, load_in_4bit=True,
@@ -133,36 +172,78 @@ def main() -> int:
     bad = [r.get("id") for r in rows if not fmt.is_ag(r)]
     if bad:
         raise SystemExit(f"[ag] {len(bad)} rows are not stream AG")
-    examples, lens, learned = [], [], 0
-    for r in rows:
-        input_ids, labels = fmt.encode_ag(r, tokenizer, MAX_SEQ)  # raises on template drift / overlength
-        examples.append({"input_ids": input_ids, "labels": labels, "attention_mask": [1] * len(input_ids)})
-        lens.append(len(input_ids))
-        learned += sum(1 for x in labels if x != fmt.IGNORE)
+    def encode(rs):
+        ex, ls, lt = [], [], 0
+        for r in rs:
+            input_ids, labels = fmt.encode_ag(r, tokenizer, MAX_SEQ)  # raises on template drift / overlength
+            ex.append({"input_ids": input_ids, "labels": labels, "attention_mask": [1] * len(input_ids)})
+            ls.append(len(input_ids))
+            lt += sum(1 for x in labels if x != fmt.IGNORE)
+        return ex, ls, lt
+
+    examples, lens, learned = encode(rows)
     ds = Dataset.from_list(examples)
+    dev_ds, dev_rows = None, 0
+    if DEV_FILE:
+        dev = load_rows(DEV_FILE)
+        if any(not fmt.is_ag(r) for r in dev):
+            raise SystemExit("[ag] dev rows are not stream AG")
+        train_ids = {r.get("id") for r in rows}
+        if any(r.get("id") in train_ids for r in dev):
+            raise SystemExit("[ag] a dev row is also a training row")
+        dev = dev[: DEV_MAX] if DEV_MAX else dev
+        dev_ds, dev_rows = Dataset.from_list(encode(dev)[0]), len(dev)
     print(f"[ag] rows={len(rows)} tokens max={max(lens)} mean={sum(lens)//len(lens)} learned={learned} "
           f"epochs={EPOCHS} lr={LR} ga={GRAD_ACCUM} trainable={trainable}")
 
     collator = DataCollatorForSeq2Seq(tokenizer, label_pad_token_id=fmt.IGNORE, padding=True)
+    stop = DevStop(PATIENCE, MIN_DELTA)
+
+    class DevStopCallback(TrainerCallback):
+        def on_evaluate(self, args, state, control, metrics=None, **kw):
+            if metrics and "eval_loss" in metrics and stop.see(state.global_step, metrics["eval_loss"]):
+                print(f"[ag] dev loss has not improved for {PATIENCE} checks: stopping at step {state.global_step}")
+                control.should_training_stop = True
+
+    every = EVAL_STEPS if dev_ds is not None else 50
     trainer = Trainer(
-        model=model, train_dataset=ds, data_collator=collator,
+        model=model, train_dataset=ds, eval_dataset=dev_ds, data_collator=collator,
+        callbacks=[DevStopCallback()] if dev_ds is not None else [],
         args=TrainingArguments(
             num_train_epochs=EPOCHS, per_device_train_batch_size=1, gradient_accumulation_steps=GRAD_ACCUM,
             warmup_ratio=0.05, learning_rate=LR, logging_steps=5,
             optim="adamw_8bit", weight_decay=0.01, lr_scheduler_type="cosine",
             seed=SEED, dataloader_num_workers=0, bf16=True, fp16=False,
-            save_strategy="steps", save_steps=50, save_total_limit=2,
+            save_strategy="steps", save_steps=every, save_total_limit=None if dev_ds is not None else 2,
+            eval_strategy="steps" if dev_ds is not None else "no", eval_steps=every if dev_ds is not None else None,
+            per_device_eval_batch_size=1,
             output_dir=str(OUT / "trainer"), report_to="none",
         ),
     )
     t0 = time.time()
+    if dev_ds is not None:
+        start = trainer.evaluate()["eval_loss"]  # the starting adapter's dev score is step 0
+        stop.see(0, start)
+        print(f"[ag] dev loss before training: {start:.5f} over {dev_rows} rows")
     trainer.train()
     wall = time.time() - t0
 
     losses = [round(float(h["loss"]), 5) for h in trainer.state.log_history if "loss" in h]
     adapter_dir = OUT / "adapter"
-    model.save_pretrained(str(adapter_dir))
-    tokenizer.save_pretrained(str(adapter_dir))
+    chosen = "last step"
+    if dev_ds is not None:
+        best = pick_best(OUT / "trainer", stop.best_step)
+        if best is None:
+            chosen = "none: the starting adapter scored best on dev, so no new adapter is written"
+            adapter_dir = None
+        else:
+            import shutil
+            shutil.copytree(best, adapter_dir, dirs_exist_ok=True,
+                            ignore=shutil.ignore_patterns("optimizer.pt", "scheduler.pt", "rng_state.pth", "training_args.bin"))
+            chosen = f"best dev score, {best.name}"
+    else:
+        model.save_pretrained(str(adapter_dir))
+        tokenizer.save_pretrained(str(adapter_dir))
     result = {
         "schema": "aamp.agent_train_result/1",
         "base_model": BASE_MODEL, "init_adapter": INIT or None, "init_check": init_info,
@@ -174,10 +255,16 @@ def main() -> int:
                     "masking": "assistant_turns_only (loss:false turns excluded)", "dtype": "bf16",
                     "loader": "unsloth.FastModel", "format": "chat template with tools (stream AG)"},
         "logged_losses": losses, "first_loss": losses[0] if losses else None,
-        "final_loss": losses[-1] if losses else None, "wall_s": round(wall, 1), "adapter_dir": str(adapter_dir),
+        "final_loss": losses[-1] if losses else None, "wall_s": round(wall, 1),
+        "adapter_dir": str(adapter_dir) if adapter_dir else None, "adapter_is": chosen,
+        "dev": None if dev_ds is None else {
+            "file": DEV_FILE, "rows_scored": dev_rows, "every_steps": EVAL_STEPS, "patience": PATIENCE,
+            "min_delta": MIN_DELTA, "history": stop.history, "best_step": stop.best_step,
+            "best_dev_loss": round(stop.best, 5), "steps_run": trainer.state.global_step,
+            "stopped_early": trainer.state.global_step < trainer.state.max_steps},
     }
     (OUT / "train_result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
-    print(f"[ag] done in {wall/60:.1f} min — loss {result['first_loss']} -> {result['final_loss']}; adapter -> {adapter_dir}")
+    print(f"[ag] done in {wall/60:.1f} min — loss {result['first_loss']} -> {result['final_loss']}; adapter = {chosen} -> {adapter_dir}")
     return 0
 
 
