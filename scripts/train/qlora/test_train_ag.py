@@ -57,6 +57,14 @@ def t_pad_fixed():
     assert ag.pad_fixed([], 0) == ([], 0)
 
 
+def t_fit_dev():
+    ex = [{"input_ids": [1] * n, "labels": [1] * n, "attention_mask": [1] * n} for n in (100, 2560, 2561, 3900)]
+    kept, out = ag.fit_dev(ex, 2560)
+    assert [len(e["input_ids"]) for e in kept] == [100, 2560] and out == 2
+    padded, width = ag.pad_fixed(kept, 0, multiple=1000, cap=2560)
+    assert width == 2560 and {len(e["input_ids"]) for e in padded} == {2560}, "the cap bounds the rounded width"
+
+
 def t_pick_best():
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / "checkpoint-20").mkdir()
@@ -76,5 +84,6 @@ check("NEG a gain smaller than min_delta does not reset patience", t_tiny_gain_i
 check("NEG steady gains never stop the run", t_steady_gain_never_stops)
 check("a new best resets patience (a dip after a bad check does not stop the run)", t_new_best_resets_patience)
 check("dev rows padded to ONE shape; pads masked and never scored", t_pad_fixed)
+check("dev rows over the memory budget are left out and counted; padding never exceeds it", t_fit_dev)
 check("best checkpoint chosen from disk; step 0 means no new adapter; a missing one refuses", t_pick_best)
 print(f"\n{passed} train-AG tests passed")

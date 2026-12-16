@@ -50,6 +50,9 @@ EVAL_STEPS = int(os.environ.get("AG_EVAL_STEPS", "10"))
 PATIENCE = int(os.environ.get("AG_PATIENCE", "3"))
 DEV_MAX = int(os.environ.get("AG_DEV_MAX", "40"))  # dev rows scored per check (bounded cost)
 MIN_DELTA = float(os.environ.get("AG_MIN_DELTA", "0.0005"))
+# Eval builds the full 262k-wide logits (training's fused loss does not): at 4,096 tokens that is a
+# 4 GiB tensor and the 16 GB card runs out (12-16). Dev rows longer than this are left out, counted.
+DEV_MAX_TOKENS = int(os.environ.get("AG_DEV_MAX_TOKENS", "2560"))
 TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
 RANK, ALPHA, SEED = 16, 16, 3407
 
@@ -82,13 +85,21 @@ class DevStop:
         return self.bad >= self.patience
 
 
-def pad_fixed(examples, pad_id, multiple=512):
+def fit_dev(examples, max_tokens):
+    """Dev rows that fit the eval memory budget, and how many were left out."""
+    kept = [e for e in examples if len(e["input_ids"]) <= max_tokens]
+    return kept, len(examples) - len(kept)
+
+
+def pad_fixed(examples, pad_id, multiple=512, cap=None):
     """Pad every dev row to ONE length (the longest, rounded up). On this ROCm stack each new
     sequence length compiles a kernel: unpadded dev rows took ~97 s each (12-16), one shape ~1 s.
     Pads are masked out and never scored."""
     if not examples:
         return examples, 0
     width = -(-max(len(e["input_ids"]) for e in examples) // multiple) * multiple
+    if cap:
+        width = min(width, cap)  # never wider than the memory budget (rows were already fitted to it)
     out = []
     for e in examples:
         k = width - len(e["input_ids"])
@@ -198,7 +209,7 @@ def main() -> int:
 
     examples, lens, learned = encode(rows)
     ds = Dataset.from_list(examples)
-    dev_ds, dev_rows = None, 0
+    dev_ds, dev_rows, dev_skipped = None, 0, 0
     if DEV_FILE:
         dev = load_rows(DEV_FILE)
         if any(not fmt.is_ag(r) for r in dev):
@@ -206,11 +217,14 @@ def main() -> int:
         train_ids = {r.get("id") for r in rows}
         if any(r.get("id") in train_ids for r in dev):
             raise SystemExit("[ag] a dev row is also a training row")
-        dev = dev[: DEV_MAX] if DEV_MAX else dev
         pad_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else tokenizer.eos_token_id
-        dev_ex, dev_width = pad_fixed(encode(dev)[0], pad_id)
-        dev_ds, dev_rows = Dataset.from_list(dev_ex), len(dev)
-        print(f"[ag] dev rows={dev_rows} padded to {dev_width} tokens (one shape)")
+        dev_fit, dev_skipped = fit_dev(encode(dev)[0], DEV_MAX_TOKENS)
+        dev_fit = dev_fit[: DEV_MAX] if DEV_MAX else dev_fit
+        if not dev_fit:
+            raise SystemExit(f"[ag] no dev row fits {DEV_MAX_TOKENS} tokens")
+        dev_ex, dev_width = pad_fixed(dev_fit, pad_id, cap=DEV_MAX_TOKENS)
+        dev_ds, dev_rows = Dataset.from_list(dev_ex), len(dev_fit)
+        print(f"[ag] dev rows={dev_rows} padded to {dev_width} tokens (one shape); {dev_skipped} longer rows left out")
     print(f"[ag] rows={len(rows)} tokens max={max(lens)} mean={sum(lens)//len(lens)} learned={learned} "
           f"epochs={EPOCHS} lr={LR} ga={GRAD_ACCUM} trainable={trainable}")
 
@@ -276,7 +290,7 @@ def main() -> int:
         "final_loss": losses[-1] if losses else None, "wall_s": round(wall, 1),
         "adapter_dir": str(adapter_dir) if adapter_dir else None, "adapter_is": chosen,
         "dev": None if dev_ds is None else {
-            "file": DEV_FILE, "rows_scored": dev_rows, "every_steps": EVAL_STEPS, "patience": PATIENCE,
+            "file": DEV_FILE, "rows_scored": dev_rows, "rows_left_out_too_long": dev_skipped, "max_tokens": DEV_MAX_TOKENS, "every_steps": EVAL_STEPS, "patience": PATIENCE,
             "min_delta": MIN_DELTA, "history": stop.history, "best_step": stop.best_step,
             "best_dev_loss": round(stop.best, 5), "steps_run": trainer.state.global_step,
             "stopped_early": trainer.state.global_step < trainer.state.max_steps},
