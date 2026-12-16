@@ -82,6 +82,21 @@ class DevStop:
         return self.bad >= self.patience
 
 
+def pad_fixed(examples, pad_id, multiple=512):
+    """Pad every dev row to ONE length (the longest, rounded up). On this ROCm stack each new
+    sequence length compiles a kernel: unpadded dev rows took ~97 s each (12-16), one shape ~1 s.
+    Pads are masked out and never scored."""
+    if not examples:
+        return examples, 0
+    width = -(-max(len(e["input_ids"]) for e in examples) // multiple) * multiple
+    out = []
+    for e in examples:
+        k = width - len(e["input_ids"])
+        out.append({"input_ids": e["input_ids"] + [pad_id] * k, "labels": e["labels"] + [fmt.IGNORE] * k,
+                    "attention_mask": e["attention_mask"] + [0] * k})
+    return out, width
+
+
 def pick_best(trainer_dir, best_step):
     """The saved checkpoint for the best dev score; refuses if it was not saved."""
     ck = Path(trainer_dir) / f"checkpoint-{best_step}"
@@ -192,7 +207,10 @@ def main() -> int:
         if any(r.get("id") in train_ids for r in dev):
             raise SystemExit("[ag] a dev row is also a training row")
         dev = dev[: DEV_MAX] if DEV_MAX else dev
-        dev_ds, dev_rows = Dataset.from_list(encode(dev)[0]), len(dev)
+        pad_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else tokenizer.eos_token_id
+        dev_ex, dev_width = pad_fixed(encode(dev)[0], pad_id)
+        dev_ds, dev_rows = Dataset.from_list(dev_ex), len(dev)
+        print(f"[ag] dev rows={dev_rows} padded to {dev_width} tokens (one shape)")
     print(f"[ag] rows={len(rows)} tokens max={max(lens)} mean={sum(lens)//len(lens)} learned={learned} "
           f"epochs={EPOCHS} lr={LR} ga={GRAD_ACCUM} trainable={trainable}")
 
@@ -216,7 +234,7 @@ def main() -> int:
             seed=SEED, dataloader_num_workers=0, bf16=True, fp16=False,
             save_strategy="steps", save_steps=every, save_total_limit=None if dev_ds is not None else 2,
             eval_strategy="steps" if dev_ds is not None else "no", eval_steps=every if dev_ds is not None else None,
-            per_device_eval_batch_size=1,
+            per_device_eval_batch_size=1, prediction_loss_only=True,  # never keep 262k-wide logits
             output_dir=str(OUT / "trainer"), report_to="none",
         ),
     )

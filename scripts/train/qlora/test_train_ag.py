@@ -46,6 +46,17 @@ def t_new_best_resets_patience():
     assert s.see(40, 1.0) and s.best_step == 20
 
 
+def t_pad_fixed():
+    ex = [{"input_ids": [1, 2, 3], "labels": [-100, 2, 3], "attention_mask": [1, 1, 1]},
+          {"input_ids": [4] * 600, "labels": [4] * 600, "attention_mask": [1] * 600}]
+    out, width = ag.pad_fixed(ex, 0)
+    assert width == 1024 and {len(e["input_ids"]) for e in out} == {1024}, width
+    assert out[0]["labels"][3:] == [ag.fmt.IGNORE] * 1021 and out[0]["attention_mask"][3:] == [0] * 1021
+    assert out[0]["input_ids"][:3] == [1, 2, 3] and out[0]["labels"][:3] == [-100, 2, 3], "real tokens untouched"
+    assert sum(x != ag.fmt.IGNORE for x in out[1]["labels"]) == 600, "pads are never scored"
+    assert ag.pad_fixed([], 0) == ([], 0)
+
+
 def t_pick_best():
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / "checkpoint-20").mkdir()
@@ -64,5 +75,6 @@ check("dev loss: best is kept, stop after `patience` checks without a new best",
 check("NEG a gain smaller than min_delta does not reset patience", t_tiny_gain_is_not_a_gain)
 check("NEG steady gains never stop the run", t_steady_gain_never_stops)
 check("a new best resets patience (a dip after a bad check does not stop the run)", t_new_best_resets_patience)
+check("dev rows padded to ONE shape; pads masked and never scored", t_pad_fixed)
 check("best checkpoint chosen from disk; step 0 means no new adapter; a missing one refuses", t_pick_best)
 print(f"\n{passed} train-AG tests passed")
