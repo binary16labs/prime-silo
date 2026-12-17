@@ -52,7 +52,10 @@ DEV_MAX = int(os.environ.get("AG_DEV_MAX", "40"))  # dev rows scored per check (
 MIN_DELTA = float(os.environ.get("AG_MIN_DELTA", "0.0005"))
 # Eval builds the full 262k-wide logits (training's fused loss does not): at 4,096 tokens that is a
 # 4 GiB tensor and the 16 GB card runs out (12-16). Dev rows longer than this are left out, counted.
-DEV_MAX_TOKENS = int(os.environ.get("AG_DEV_MAX_TOKENS", "2560"))
+DEV_MAX_TOKENS = int(os.environ.get("AG_DEV_MAX_TOKENS", "2048"))
+# Mid-run checks hung (12-17): after steps on 3.9k-token rows the caching allocator held ~15.8 of
+# 15.9 GB, the eval's logits did not fit, and the GPU sat idle while Windows paged its memory. The
+# cache is released before every check and after it, so each check starts as clean as step 0's.
 TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
 RANK, ALPHA, SEED = 16, 16, 3407
 
@@ -231,8 +234,18 @@ def main() -> int:
     collator = DataCollatorForSeq2Seq(tokenizer, label_pad_token_id=fmt.IGNORE, padding=True)
     stop = DevStop(PATIENCE, MIN_DELTA)
 
+    def release():
+        import gc
+        gc.collect()
+        torch.cuda.empty_cache()
+
     class DevStopCallback(TrainerCallback):
+        def on_step_end(self, args, state, control, **kw):
+            if state.global_step % every == 0:  # a check follows this step
+                release()
+
         def on_evaluate(self, args, state, control, metrics=None, **kw):
+            release()
             if metrics and "eval_loss" in metrics and stop.see(state.global_step, metrics["eval_loss"]):
                 print(f"[ag] dev loss has not improved for {PATIENCE} checks: stopping at step {state.global_step}")
                 control.should_training_stop = True
