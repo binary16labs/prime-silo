@@ -53,6 +53,10 @@ MIN_DELTA = float(os.environ.get("AG_MIN_DELTA", "0.0005"))
 # Eval builds the full 262k-wide logits (training's fused loss does not): at 4,096 tokens that is a
 # 4 GiB tensor and the 16 GB card runs out (12-16). Dev rows longer than this are left out, counted.
 DEV_MAX_TOKENS = int(os.environ.get("AG_DEV_MAX_TOKENS", "2048"))
+# 12-17: the run stalled at step 66 with 15.6 GB dedicated + 7 GB SHARED (Windows paging GPU memory
+# to RAM, 0.1 GB RAM free): the caching allocator grows over many row lengths. The cache is released
+# after EVERY step, and AG_RESUME continues from a saved checkpoint with its dev history.
+RESUME = os.environ.get("AG_RESUME", "")
 # Mid-run checks hung (12-17): after steps on 3.9k-token rows the caching allocator held ~15.8 of
 # 15.9 GB, the eval's logits did not fit, and the GPU sat idle while Windows paged its memory. The
 # cache is released before every check and after it, so each check starts as clean as step 0's.
@@ -92,6 +96,12 @@ def fit_dev(examples, max_tokens):
     """Dev rows that fit the eval memory budget, and how many were left out."""
     kept = [e for e in examples if len(e["input_ids"]) <= max_tokens]
     return kept, len(examples) - len(kept)
+
+
+def dev_history_from(checkpoint):
+    """The dev scores a checkpoint's run had logged (step 0 included), to carry early stopping across a resume."""
+    state = json.loads((Path(checkpoint) / "trainer_state.json").read_text(encoding="utf-8"))
+    return [(int(h["step"]), float(h["eval_loss"])) for h in state.get("log_history", []) if "eval_loss" in h]
 
 
 def pad_fixed(examples, pad_id, multiple=512, cap=None):
@@ -241,8 +251,7 @@ def main() -> int:
 
     class DevStopCallback(TrainerCallback):
         def on_step_end(self, args, state, control, **kw):
-            if state.global_step % every == 0:  # a check follows this step
-                release()
+            release()  # every step: the allocator otherwise grows until Windows pages GPU memory to RAM
 
         def on_evaluate(self, args, state, control, metrics=None, **kw):
             release()
@@ -266,11 +275,15 @@ def main() -> int:
         ),
     )
     t0 = time.time()
-    if dev_ds is not None:
+    if dev_ds is not None and RESUME:
+        for st, v in dev_history_from(RESUME):
+            stop.see(st, v)
+        print(f"[ag] resuming from {RESUME}: dev history {stop.history}, best step {stop.best_step}")
+    elif dev_ds is not None:
         start = trainer.evaluate()["eval_loss"]  # the starting adapter's dev score is step 0
         stop.see(0, start)
         print(f"[ag] dev loss before training: {start:.5f} over {dev_rows} rows")
-    trainer.train()
+    trainer.train(resume_from_checkpoint=RESUME or None)
     wall = time.time() - t0
 
     losses = [round(float(h["loss"]), 5) for h in trainer.state.log_history if "loss" in h]
@@ -292,7 +305,7 @@ def main() -> int:
     result = {
         "schema": "aamp.agent_train_result/1",
         "base_model": BASE_MODEL, "init_adapter": INIT or None, "init_check": init_info,
-        "train_file": TRAIN_FILE, "rocm_build": f"torch {torch.__version__} / hip {torch.version.hip}",
+        "train_file": TRAIN_FILE, "resumed_from": RESUME or None, "rocm_build": f"torch {torch.__version__} / hip {torch.version.hip}",
         "device": arch, "vram_gib": vram, "rows": len(rows),
         "tokens": {"max": max(lens), "mean": sum(lens) // len(lens), "learned": learned},
         "hparams": {"rank": RANK, "lora_alpha": ALPHA, "lr": LR, "schedule": "cosine", "max_seq": MAX_SEQ,
