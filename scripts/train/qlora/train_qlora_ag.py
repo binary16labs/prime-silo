@@ -60,6 +60,10 @@ RESUME = os.environ.get("AG_RESUME", "")
 # 12-17: on the 16 GB T480 both v5 runs slowed from step 61 and stalled at step 66 (GPU memory paged
 # into system RAM). Training rows over this length are left out and counted; 0 = keep every row.
 TRAIN_MAX_TOKENS = int(os.environ.get("AG_TRAIN_MAX_TOKENS", "0"))
+# Releasing the cache after EVERY step made it worse on Windows (12-17): memory handed back to the
+# driver came back as shared (system RAM) memory and steps slowed 45 s -> 100 s+. Default = release
+# only around dev checks, which ran steps 1-60 at a steady 43 s.
+RELEASE_EVERY_STEP = os.environ.get("AG_RELEASE_EVERY_STEP", "0") == "1"
 # Mid-run checks hung (12-17): after steps on 3.9k-token rows the caching allocator held ~15.8 of
 # 15.9 GB, the eval's logits did not fit, and the GPU sat idle while Windows paged its memory. The
 # cache is released before every check and after it, so each check starts as clean as step 0's.
@@ -260,7 +264,8 @@ def main() -> int:
 
     class DevStopCallback(TrainerCallback):
         def on_step_end(self, args, state, control, **kw):
-            release()  # every step: the allocator otherwise grows until Windows pages GPU memory to RAM
+            if RELEASE_EVERY_STEP or state.global_step % every == 0:  # a check follows this step
+                release()
 
         def on_evaluate(self, args, state, control, metrics=None, **kw):
             release()
