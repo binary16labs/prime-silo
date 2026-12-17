@@ -57,6 +57,9 @@ DEV_MAX_TOKENS = int(os.environ.get("AG_DEV_MAX_TOKENS", "2048"))
 # to RAM, 0.1 GB RAM free): the caching allocator grows over many row lengths. The cache is released
 # after EVERY step, and AG_RESUME continues from a saved checkpoint with its dev history.
 RESUME = os.environ.get("AG_RESUME", "")
+# 12-17: on the 16 GB T480 both v5 runs slowed from step 61 and stalled at step 66 (GPU memory paged
+# into system RAM). Training rows over this length are left out and counted; 0 = keep every row.
+TRAIN_MAX_TOKENS = int(os.environ.get("AG_TRAIN_MAX_TOKENS", "0"))
 # Mid-run checks hung (12-17): after steps on 3.9k-token rows the caching allocator held ~15.8 of
 # 15.9 GB, the eval's logits did not fit, and the GPU sat idle while Windows paged its memory. The
 # cache is released before every check and after it, so each check starts as clean as step 0's.
@@ -221,6 +224,12 @@ def main() -> int:
         return ex, ls, lt
 
     examples, lens, learned = encode(rows)
+    train_skipped = 0
+    if TRAIN_MAX_TOKENS:
+        examples, train_skipped = fit_dev(examples, TRAIN_MAX_TOKENS)
+        lens = [len(e["input_ids"]) for e in examples]
+        learned = sum(1 for e in examples for x in e["labels"] if x != fmt.IGNORE)
+        print(f"[ag] training rows over {TRAIN_MAX_TOKENS} tokens left out: {train_skipped}")
     ds = Dataset.from_list(examples)
     dev_ds, dev_rows, dev_skipped = None, 0, 0
     if DEV_FILE:
@@ -238,7 +247,7 @@ def main() -> int:
         dev_ex, dev_width = pad_fixed(dev_fit, pad_id, cap=DEV_MAX_TOKENS)
         dev_ds, dev_rows = Dataset.from_list(dev_ex), len(dev_fit)
         print(f"[ag] dev rows={dev_rows} padded to {dev_width} tokens (one shape); {dev_skipped} longer rows left out")
-    print(f"[ag] rows={len(rows)} tokens max={max(lens)} mean={sum(lens)//len(lens)} learned={learned} "
+    print(f"[ag] rows={len(examples)} tokens max={max(lens)} mean={sum(lens)//len(lens)} learned={learned} "
           f"epochs={EPOCHS} lr={LR} ga={GRAD_ACCUM} trainable={trainable}")
 
     collator = DataCollatorForSeq2Seq(tokenizer, label_pad_token_id=fmt.IGNORE, padding=True)
@@ -305,8 +314,9 @@ def main() -> int:
     result = {
         "schema": "aamp.agent_train_result/1",
         "base_model": BASE_MODEL, "init_adapter": INIT or None, "init_check": init_info,
-        "train_file": TRAIN_FILE, "resumed_from": RESUME or None, "rocm_build": f"torch {torch.__version__} / hip {torch.version.hip}",
-        "device": arch, "vram_gib": vram, "rows": len(rows),
+        "train_file": TRAIN_FILE, "resumed_from": RESUME or None,
+        "train_rows_left_out_too_long": train_skipped, "train_max_tokens": TRAIN_MAX_TOKENS or None, "rocm_build": f"torch {torch.__version__} / hip {torch.version.hip}",
+        "device": arch, "vram_gib": vram, "rows": len(examples),
         "tokens": {"max": max(lens), "mean": sum(lens) // len(lens), "learned": learned},
         "hparams": {"rank": RANK, "lora_alpha": ALPHA, "lr": LR, "schedule": "cosine", "max_seq": MAX_SEQ,
                     "epochs": EPOCHS, "batch": 1, "grad_accum": GRAD_ACCUM, "seed": SEED,
