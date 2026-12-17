@@ -65,6 +65,20 @@ def t_fit_dev():
     assert width == 2560 and {len(e["input_ids"]) for e in padded} == {2560}, "the cap bounds the rounded width"
 
 
+def t_resume_history():
+    import json
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "trainer_state.json").write_text(json.dumps({"log_history": [
+            {"eval_loss": 0.744, "step": 0}, {"loss": 0.06, "step": 5}, {"eval_loss": 0.419, "step": 10},
+            {"eval_loss": 0.145, "step": 60}]}), encoding="utf-8")
+        h = ag.dev_history_from(d)
+        assert h == [(0, 0.744), (10, 0.419), (60, 0.145)], h
+        s = ag.DevStop(3, 0.0005)
+        for st, v in h:
+            s.see(st, v)
+        assert s.best_step == 60 and s.bad == 0, "a resumed run keeps its best and its patience"
+
+
 def t_pick_best():
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / "checkpoint-20").mkdir()
@@ -85,5 +99,6 @@ check("NEG steady gains never stop the run", t_steady_gain_never_stops)
 check("a new best resets patience (a dip after a bad check does not stop the run)", t_new_best_resets_patience)
 check("dev rows padded to ONE shape; pads masked and never scored", t_pad_fixed)
 check("dev rows over the memory budget are left out and counted; padding never exceeds it", t_fit_dev)
+check("resume: the checkpoint's dev history is carried over (training losses ignored)", t_resume_history)
 check("best checkpoint chosen from disk; step 0 means no new adapter; a missing one refuses", t_pick_best)
 print(f"\n{passed} train-AG tests passed")
