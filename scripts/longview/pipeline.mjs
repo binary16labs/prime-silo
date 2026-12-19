@@ -795,7 +795,8 @@ async function main() {
       const { manifest: cm, path: cp } = buildCycle({
         workspace: workspaceDir(),
         runFiles: [recordPath],
-        editionDir: record.edition?.dir || null
+        editionDir: record.edition?.dir || null,
+        rubricFile: path.join(projectRoot, "delivery", "rubrics", "longview-rubric-v1.json") // Y2: judge in force
       });
       const tally = Object.entries(cm.summary).map(([k, v]) => `${v} ${k}`).join(", ");
       console.log(`  cycle        : ${cm.cycle} → ${cp} (${tally})`);
