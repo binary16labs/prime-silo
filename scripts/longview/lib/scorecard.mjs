@@ -8,6 +8,7 @@ import path from "path";
 import crypto from "crypto";
 import { foldCarry } from "./carry.mjs";
 import { eraOf, sessionIndex, sidOfSource } from "./eras.mjs";
+import { judgeBundleStatus } from "./judge_bundle.mjs";
 
 export const SCORE_SCHEMA = "longview.scorecard/1";
 const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
@@ -142,6 +143,9 @@ export function scoreMetrics(ctx) {
 
 /** The recommendation rule from the rubric. Never a decision: the owner signs promotions. */
 export function recommend(champion, challenger, { signed }) {
+  // T-047 CTQ-5: a judge edited after the owner signed it scores nothing, so it recommends nothing.
+  const tampered = [champion, challenger].find((x) => x?.judge?.verdict === "INVALID_JUDGE_TAMPER");
+  if (tampered) return { recommend: false, why: `INVALID_JUDGE_TAMPER: ${tampered.judge.why}` };
   if (!signed) return { recommend: false, why: "DRAFT: the rubric is not signed (or changed since signing) — no recommendation" };
   const byId = (s) => new Map(s.metrics.map((m) => [m.id, m]));
   const a = byId(champion), b = byId(challenger);
@@ -223,13 +227,15 @@ export function loadEdition({ workspace, editionDir, runFiles = [], cycle = null
 export function scoreEdition({ rubricFile, workspace, editionDir, runFiles = [], cycle = null, eras, now = new Date() }) {
   const rs = rubricStatus(rubricFile);
   if (!rs.ok) throw new Error(rs.why);
+  const js = judgeBundleStatus(rubricFile);
   const { manifest, ctx } = loadEdition({ workspace, editionDir, runFiles, cycle, eras });
   const metrics = scoreMetrics(ctx).map((m) => ({ ...m, hard: !!rs.rubric.metrics.find((r) => r.id === m.id)?.hard }));
   return {
     schema: SCORE_SCHEMA,
     at: now.toISOString(),
-    status: rs.signed ? "SCORED" : "DRAFT",
+    status: js.verdict === "INVALID_JUDGE_TAMPER" ? "INVALID_JUDGE_TAMPER" : rs.signed ? "SCORED" : "DRAFT",
     rubric: { file: path.basename(rubricFile), version: rs.rubric.version, sha256: rs.sha256, signed: rs.signed, why: rs.why },
+    judge: { judge_bundle_sha256: js.sha256, verdict: js.verdict, signed: js.signed, why: js.why, changed: js.changed || [] },
     edition: { dir: path.relative(workspace, editionDir), name: path.basename(editionDir), role: manifest?.role || "champion", methods: manifest?.methods || null },
     cycle,
     tally: { pass: metrics.filter((m) => m.verdict === "pass").length, fail: metrics.filter((m) => m.verdict === "fail").length, na: metrics.filter((m) => m.verdict === "n/a").length },
