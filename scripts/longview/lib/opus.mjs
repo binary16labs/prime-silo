@@ -12,6 +12,9 @@ import { chat, lastBalancedJson, repairTruncatedJson } from "./llm.mjs";
 import { appendLedger, writeStatus } from "./ledger.mjs";
 import { evidenceForWithSources } from "./retrieve.mjs";
 import { buildArcs, arcsForChapter, arcBriefs } from "./arcs.mjs";
+import { CHALLENGER_METHODS } from "./edition.mjs";
+import { knownSids, shownSids, checkCitations, stripInvalidCitations, allowedBlock } from "./citations.mjs";
+import { BOOK_ERA_METHOD, chunkTag, eraCounts, eraOutline, loadEras, scopeChunks, sessionIndex } from "./eras.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const prompt = (name) =>
@@ -143,6 +146,12 @@ async function buildOutline(interrupted) {
   } catch {
     /* build it */
   }
+  if (!outline && ERA_MODE) {
+    // V3 (challenger): the parts ARE the five eras — deterministic, never planned by the model.
+    outline = eraOutline(ERA.eras, ERA.counts);
+    console.log(`[opus] V3 outline: ${outline.parts.length} era parts (${outline.arc})`);
+    fs.writeFileSync(outlinePath, JSON.stringify(outline, null, 2));
+  }
   if (!outline) {
     // Parts only — a full 14-18 chapter outline overflows the output budget
     // and truncates into unparseable JSON (seen live). Hierarchy all the way:
@@ -182,6 +191,11 @@ async function buildOutline(interrupted) {
         `## Book\n${JSON.stringify({ title: outline.title, metaphor: outline.metaphor, arc: outline.arc }).slice(0, 1200)}`,
         `## All parts\n${outline.parts.map((p) => `${p.n}. ${p.title} — ${p.theme}`).join("\n")}`,
         `## THIS part\n${JSON.stringify({ n: part.n, title: part.title, theme: part.theme })}`,
+        ...(part.era
+          ? [
+              `## Era window\n${part.era} (${part.date_span}). Plan chapters about what happened IN this era only; name the machines that carried the work (sessions by machine: ${JSON.stringify(ERA.counts[part.era] || {})}).`
+            ]
+          : []),
         `## Chapter numbering starts at ${nextChapter}`,
         `## Evidence available\n${foundationDigest().slice(0, 2500)}`
       ].join("\n\n"),
@@ -192,6 +206,10 @@ async function buildOutline(interrupted) {
     if (spec?.chapters?.length) {
       part.chapters = spec.chapters.map((c, i) => ({ ...c, n: nextChapter + i }));
       nextChapter += spec.chapters.length;
+      // V3: chapters the book must contain (C0 had no machines, no dual brain) — added
+      // deterministically, never left to the model.
+      for (const fc of part.forced_chapters || [])
+        if (!part.chapters.some((c) => c.forced === fc.forced)) part.chapters.push({ ...fc, n: nextChapter++ });
       // Cohesion contract (enforced deterministically, not asked of the model):
       // every part closes with a Reflection chapter grounded in the post-graph
       // session reviews — the "greater than the sum" interludes of the journey.
@@ -291,6 +309,54 @@ async function buildOutline(interrupted) {
 // .meta.json provenance we already write — no new state file, no new format.
 const SEEN_SOURCES = new Set();
 
+// V3 by-era mode: only when the book runs as the CHALLENGER and the challenger method is V3.
+// The champion (V2) path is untouched. Era data is loaded once, from the ontology + inventory.
+const ERA_MODE =
+  (process.env.LONGVIEW_EDITION_ROLE || "champion") === "challenger" &&
+  (CHALLENGER_METHODS.book || {}).id === BOOK_ERA_METHOD;
+const ERA = ERA_MODE ? loadEraContext() : null;
+
+// T-031: the sessions a citation may name (inventory minus quarantined, plus superseded copies).
+let KNOWN = null;
+function knownSessionIds() {
+  if (KNOWN) return KNOWN;
+  const read = (p, d) => {
+    try {
+      return JSON.parse(fs.readFileSync(p, "utf8"));
+    } catch {
+      return d;
+    }
+  };
+  let superseded = [];
+  try {
+    superseded = fs.readdirSync(stateDir("superseded")).filter((f) => f.endsWith(".json") && !f.endsWith(".meta.json"));
+  } catch {
+    /* none */
+  }
+  KNOWN = knownSids({
+    inventory: read(stateDir("inventory.json"), []) || [],
+    quarantined: (read(stateDir("quarantine.json"), {}) || {}).sids || [],
+    superseded
+  });
+  if (!KNOWN.size) throw new Error("T-031: no known session ids (inventory.json empty or unreadable) — refusing to write cited prose");
+  return KNOWN;
+}
+
+function loadEraContext() {
+  const { eras, why } = loadEras();
+  if (!eras.length) throw new Error(`V3 book needs the five eras: ${why}`);
+  const read = (p, d) => {
+    try {
+      return JSON.parse(fs.readFileSync(p, "utf8"));
+    } catch {
+      return d;
+    }
+  };
+  const quarantined = new Set((read(stateDir("quarantine.json"), {}) || {}).sids || []);
+  const index = sessionIndex(read(stateDir("inventory.json"), []), eras, quarantined);
+  return { eras, index, counts: eraCounts(index) };
+}
+
 function loadSeenSources() {
   const dir = opusDir("sections");
   let files = [];
@@ -325,7 +391,7 @@ export function themeHits(text) {
   return { hits: hits.length, named: hits.some((h) => h.startsWith("vampir")) };
 }
 
-export function sectionGate(text, arcSids = []) {
+export function sectionGate(text, arcSids = [], allowed = null) {
   const words = text.split(/\s+/).filter(Boolean).length;
   const cites = (text.match(/\((sid|concept|doc):\s*[^)]+\)/g) || []).length;
   const citedSids = (text.match(/\(sid:\s*[a-z0-9]{6,}\s*\)/gi) || []).map((m) =>
@@ -335,13 +401,19 @@ export function sectionGate(text, arcSids = []) {
       .slice(0, 8)
       .toLowerCase()
   );
-  const arcSet = new Set(arcSids.map((s) => s.slice(0, 8).toLowerCase()));
+  // T-031: never demand an arc sid the section may not cite (unknown / quarantined).
+  const arcSet = new Set(arcSids.map((s) => s.slice(0, 8).toLowerCase()).filter((s) => !allowed || allowed.has(s)));
   const hitsArc = arcSet.size ? citedSids.some((s) => arcSet.has(s)) : true;
   const errs = [];
   if (words < 400) errs.push(`too short (${words} words; need 650-950)`);
   if (words > 1300) errs.push(`too long (${words} words; need 650-950)`);
   if (cites < 4)
-    errs.push(`only ${cites} inline citation(s); need 5-9 distinct like (sid: abc123)`);
+    errs.push(`only ${cites} inline citation(s); need 5-9 distinct — (sid: …) from your allowed list, or (concept: X) / (doc: name)`);
+  const bad = allowed ? checkCitations(text, allowed).invalid : [];
+  if (bad.length)
+    errs.push(
+      `these session ids are NOT in your evidence — remove them, never invent an id: ${bad.slice(0, 6).join(", ")}${bad.length > 6 ? ` (+${bad.length - 6})` : ""}`
+    );
   if (arcSet.size && !hitsArc)
     errs.push(
       `cite at least one of this section's arc sids: ${[...arcSet].slice(0, 4).join(", ")}`
@@ -351,7 +423,7 @@ export function sectionGate(text, arcSids = []) {
     errs.push(
       "tie this episode to the AI Vampire theme in plain words: name the vampire, say what fed on what, what was drained, and what held the hunger in check"
     );
-  return { errs, words, cites, hitsArc, theme: theme.hits };
+  return { errs, words, cites, hitsArc, theme: theme.hits, invalid_sids: bad };
 }
 
 // One connective-editor pass (LLM): does the draft draw the arc's cross-project
@@ -449,7 +521,12 @@ export async function runOpus({ interrupted = () => false } = {}) {
         topK: V2 ? (arcList.length ? 14 : 10) : arcList.length ? 6 : 4,
         budget: s.reflection ? (V2 ? 3200 : 2400) : V2 ? 5200 : 3800,
         seen: V2 ? SEEN_SOURCES : null,
-        novelty: V2 ? 1 : 0
+        novelty: V2 ? 1 : 0,
+        // V3: keep the section inside its era's dates (when the era has cards) and tag each
+        // source with the machine it came from, so the prose can name t480 / optimus.
+        ...(ERA_MODE && part.era
+          ? { scope: (cs) => scopeChunks(cs, part.era, ERA.index), tag: chunkTag }
+          : {})
       });
       // Lever 2: surface which retrieved sources are NEW to the book (not yet cited)
       // so the section prompt steers citations into fresh corpus, not the same wells.
@@ -459,6 +536,10 @@ export async function runOpus({ interrupted = () => false } = {}) {
         .filter((k) => k && !SEEN_SOURCES.has(k));
       if (V2) for (const src of ev.sources) SEEN_SOURCES.add(String(src.source || "").slice(0, 40));
       let evidence = ev.text;
+      if (ERA_MODE && part.era)
+        evidence =
+          `## Era: ${part.title} (${part.date_span})\nEach source is tagged [machine: …]. When you draw on a source, say which machine the work happened on (t480 or optimus). Stay inside this era.\n` +
+          evidence;
       if (V2 && novelKeys.length)
         evidence += `\n\n## [NEW] sources — not yet used elsewhere in the book (prefer citing these)\n${[...new Set(novelKeys)].slice(0, 12).join(", ")}`;
       const evidenceSources = ev.sources;
@@ -483,6 +564,11 @@ export async function runOpus({ interrupted = () => false } = {}) {
           prevTail = prev.slice(-350);
         }
       }
+      // T-031: the ids this section may cite = known ids it was SHOWN (evidence, arcs, reviews,
+      // previous tail) — written out in full so the model never has to parse a filename.
+      const known = knownSessionIds();
+      const allowed = shownSids([evidence, prevTail].join("\n"), known, arcSids);
+      evidence += `\n\n${allowedBlock(allowed)}`;
       const baseUser = [
         `## Book\n${JSON.stringify({ metaphor: outline.metaphor, arc: outline.arc }).slice(0, 1200)}`,
         `## Chapter ${ch.n}: ${ch.title}\n${ch.brief || ""}`,
@@ -524,7 +610,7 @@ export async function runOpus({ interrupted = () => false } = {}) {
         tokens.prompt += res.prompt_tokens;
         tokens.completion += res.completion_tokens;
         const text = res.content.trim();
-        const g = sectionGate(text, arcSids);
+        const g = sectionGate(text, arcSids, allowed);
         // "Better" = fewer craft errors, then stronger arc landing, then more cites.
         if (
           !best ||
@@ -547,6 +633,13 @@ export async function runOpus({ interrupted = () => false } = {}) {
         }
       }
       if (!best || best.length < 200) throw new Error("no usable draft after retry");
+      // T-031: an invented id never ships. Strip what the retries did not fix, and say so.
+      const stripped = stripInvalidCitations(best, allowed);
+      if (stripped.removed.length) {
+        best = stripped.text;
+        bestGate = sectionGate(best, arcSids, allowed);
+        console.log(`[opus] ${s.id} removed ${stripped.removed.length} citation(s) to ids not in its evidence`);
+      }
       fs.writeFileSync(file, best);
       // Benny Record provenance: WHAT went into this section — the lineage edge.
       fs.writeFileSync(
@@ -560,16 +653,9 @@ export async function runOpus({ interrupted = () => false } = {}) {
             arcs: arcList.map((a) => a.title),
             arc_sids: arcSids,
             connects: critique.connects,
-            cited_sids: [
-              ...new Set(
-                (best.match(/\(sid:\s*[a-z0-9]{6,}\s*\)/gi) || []).map((m) =>
-                  m
-                    .replace(/.*sid:\s*/i, "")
-                    .replace(/\s*\).*/, "")
-                    .slice(0, 8)
-                )
-              )
-            ],
+            cited_sids: checkCitations(best, allowed).valid,
+            allowed_sids: allowed.size,
+            removed_sids: stripped.removed,
             cited_concepts: [
               ...new Set(
                 (best.match(/\(concept:\s*[^)]+\)/gi) || []).map((m) =>
@@ -600,6 +686,7 @@ export async function runOpus({ interrupted = () => false } = {}) {
         completion_tokens: tokens.completion,
         words: bestGate.words,
         citations: bestGate.cites,
+        removed_sids: stripped.removed.length,
         ok: passed,
         ...(passed ? {} : { gate_errors: bestGate.errs })
       });
@@ -742,6 +829,10 @@ function assembleBook(outline) {
     for (const ch of part.chapters || []) parts.push(`  - Chapter ${ch.n}: ${ch.title}`);
   }
   let words = 0;
+  // T-031 backstop: every section (including ones written before the citation gate) is
+  // re-checked against the known sessions; an unknown id is dropped from the book, counted.
+  const known = knownSessionIds();
+  const audit = { cited: 0, removed: 0, sections_with_removed: 0 };
   for (const part of outline.parts || []) {
     parts.push(`\n\n# Part ${part.n}: ${part.title}\n\n*${part.theme || ""}*`);
     for (const ch of part.chapters || []) {
@@ -749,7 +840,13 @@ function assembleBook(outline) {
       for (const s of ch.sections || []) {
         const file = opusDir("sections", `${s.id}.md`);
         if (fs.existsSync(file)) {
-          const text = fs.readFileSync(file, "utf8");
+          const raw = fs.readFileSync(file, "utf8");
+          const { text, removed } = stripInvalidCitations(raw, known);
+          audit.cited += checkCitations(raw, known).cited;
+          if (removed.length) {
+            audit.removed += removed.length;
+            audit.sections_with_removed++;
+          }
           words += text.split(/\s+/).length;
           parts.push(text);
         } else {
@@ -758,6 +855,11 @@ function assembleBook(outline) {
       }
     }
   }
-  fs.writeFileSync(opusDir("THE-AI-VAMPIRE.md"), parts.join("\n\n"));
+  const book = parts.join("\n\n");
+  fs.writeFileSync(opusDir("THE-AI-VAMPIRE.md"), book);
+  const unknownAfter = checkCitations(book, known).invalid.length;
+  appendLedger({ phase: "opus", artifact: "citation_audit", ok: unknownAfter === 0, ...audit, unknown_after: unknownAfter, known: known.size });
+  if (audit.removed)
+    console.log(`[opus] citation audit: removed ${audit.removed} citation(s) to unknown sessions from ${audit.sections_with_removed} section(s)`);
   return words;
 }

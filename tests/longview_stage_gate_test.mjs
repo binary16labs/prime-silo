@@ -68,20 +68,36 @@ assert.match(g.warnings.join(), /code graph refresh/);
 // ── 4. Book (opus): crashes fail; kept-best-draft is a recorded warning. ──
 const cov = (o = {}) => ({ ts: at(170), phase: "opus", artifact: "coverage", sections_missing: 0, citation_coverage: 0.5, ok: true, ...o });
 const sec = (id, o = {}) => ({ ts: at(5), phase: "opus", artifact: `section:${id}`, ok: true, ...o });
-assert.equal(run("opus", [sec("a"), sec("b"), cov()], { "B.md": fresh }).verdict, "pass");
-g = run("opus", [sec("a"), sec("b", { ok: false, gate_errors: ["cites<6"] }), cov()], { "B.md": fresh });
+// T-031: assembly writes a citation audit; every assembled-book fixture carries one.
+const aud = (o = {}) => ({ ts: at(171), phase: "opus", artifact: "citation_audit", ok: true, cited: 12, removed: 0, sections_with_removed: 0, unknown_after: 0, known: 400, ...o });
+assert.equal(run("opus", [sec("a"), sec("b"), cov(), aud()], { "B.md": fresh }).verdict, "pass");
+g = run("opus", [sec("a"), sec("b", { ok: false, gate_errors: ["cites<6"] }), cov(), aud()], { "B.md": fresh });
 assert.equal(g.verdict, "warn", "gate-failed sections never stop the run (thresholds are Y2's, signed)");
 assert.deepEqual(g.checks.find((c) => c.check === "section quality gate").sections, ["b"]);
-g = run("opus", [sec("a"), sec("b", { ok: false, error: "LLM deadline" }), cov()], { "B.md": fresh });
+g = run("opus", [sec("a"), sec("b", { ok: false, error: "LLM deadline" }), cov(), aud()], { "B.md": fresh });
 assert.equal(g.verdict, "fail", "a crashed section fails");
 g = run("opus", [sec("a")], { "B.md": fresh });
 assert.equal(g.verdict, "fail", "no coverage record = not assembled");
-g = run("opus", [sec("a"), cov({ sections_missing: 3 })], { "B.md": fresh });
+g = run("opus", [sec("a"), cov({ sections_missing: 3 }), aud()], { "B.md": fresh });
 assert.equal(g.verdict, "fail", "missing sections fail");
-g = run("opus", [sec("a"), cov({ ok: false, citation_coverage: 0.2 })], { "B.md": fresh });
+g = run("opus", [sec("a"), cov({ ok: false, citation_coverage: 0.2 }), aud()], { "B.md": fresh });
 assert.equal(g.verdict, "warn", "coverage below threshold is recorded");
-g = run("opus", [sec("a"), cov()], {});
+g = run("opus", [sec("a"), cov(), aud()], {});
 assert.equal(g.verdict, "fail", "no book markdown fails");
+
+// ── 4b. T-031 citations: a book citing a session that exists nowhere is not evidence. ──
+g = run("opus", [sec("a"), cov()], { "B.md": fresh });
+assert.equal(g.verdict, "fail", "assembled without a citation audit must fail (old code never checked)");
+assert.match(g.problem, /citation audit/);
+g = run("opus", [sec("a"), cov(), aud({ ok: false, unknown_after: 3 })], { "B.md": fresh });
+assert.equal(g.verdict, "fail", "an unknown id left in the book is a HARD fail");
+assert.match(g.problem, /3 cited session id/);
+g = run("opus", [sec("a"), cov(), aud({ removed: 5, sections_with_removed: 2 })], { "B.md": fresh });
+assert.equal(g.verdict, "warn", "removed invented ids are recorded, never silent");
+assert.match(g.warnings.join(), /5 citation\(s\) to unknown sessions dropped from 2 section/);
+g = run("opus", [sec("a", { removed_sids: 2 }), sec("b", { removed_sids: 1 }), cov(), aud()], { "B.md": fresh });
+assert.equal(g.verdict, "warn");
+assert.match(g.warnings.join(), /3 citation\(s\) outside a section's evidence/);
 
 // ── 5. Book PDF. ──
 assert.equal(run("pdf", [{ ts: at(1), phase: "pdf", ok: true, bytes: 9e6 }], { "B.pdf": fresh }).verdict, "pass");

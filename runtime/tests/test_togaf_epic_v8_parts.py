@@ -1,0 +1,186 @@
+"""EP-Y Y5: SAD V8 estate harvest + leaves. Pure: temp dirs, no LLM, no Neo4j.
+
+    python -m pytest runtime/tests/test_togaf_epic_v8_parts.py -q   (or run the file directly)
+"""
+
+import ast
+import re
+import ctypes
+import datetime as dt
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "scripts"))
+import togaf_epic_v8_parts as parts  # noqa: E402
+
+TODAY = dt.date(2026, 11, 22)
+ms = lambda d: dt.datetime.fromisoformat(d).replace(tzinfo=dt.timezone.utc).timestamp() * 1000  # noqa: E731
+
+
+def world(tmp: Path, *, home_code=True):
+    ws = tmp / "ws"
+    (ws / "longview" / "cycles" / "preflight").mkdir(parents=True)
+    (ws / "data_out").mkdir(parents=True)
+    inv = [
+        {"id": "a1", "agent": "Claude", "host": "t480", "title": "SECRET-CV-TITLE", "project": "private-proj", "timestamp": ms("2025-12-10")},
+        {"id": "a2", "agent": "Antigravity", "host": "optimus", "title": "x", "project": "private-proj", "timestamp": ms("2025-12-11")},
+        {"id": "a3", "agent": "Claude", "host": "optimus", "title": "x", "project": "p", "timestamp": ms("2026-11-20")},
+        {"id": "a4", "agent": "Claude", "host": "t480", "title": "x", "project": "p", "timestamp": ms("2026-01-05")},  # between eras
+        {"id": "q1", "agent": "Claude", "host": "t480", "title": "QUARANTINED-TITLE", "project": "p", "timestamp": ms("2025-12-12")},
+        {"id": "u1", "agent": "Claude", "host": "unknown", "title": "x", "project": "p", "timestamp": ms("2026-11-21")},
+    ]
+    (ws / "longview" / "inventory.json").write_text(json.dumps(inv))
+    (ws / "longview" / "quarantine.json").write_text(json.dumps({"sids": ["q1"]}))
+    (ws / "longview" / "cycles" / "C0.json").write_text("{}")
+    (ws / "longview" / "cycles" / "C0.closed.json").write_text("{}")
+    carry = [{"id": "C0-01", "cycle": "C0", "state": "open", "item": "a"}, {"id": "C0-01", "cycle": "C1", "state": "carried"},
+             {"id": "C0-02", "cycle": "C0", "state": "open", "item": "b"}, {"id": "C0-02", "cycle": "C0", "state": "done", "ref": "x"}]
+    (ws / "longview" / "cycles" / "CARRY.jsonl").write_text("\n".join(json.dumps(c) for c in carry) + "\n")
+    (ws / "longview" / "cycles" / "preflight" / "C1__t.json").write_text(json.dumps({"target": "C1", "ok": True, "checks": [{"id": "lock", "verdict": "pass", "detail": "x"}]}))
+    hc = tmp / "home_code"
+    if home_code:
+        (hc / "manifests").mkdir(parents=True)
+        (hc / "tickets").mkdir()
+        (hc / "logs").mkdir()
+        onto = {"heritage_eras": [{"era_id": "ERA-1", "title": "Genesis", "date_span": "2025-12-06..2025-12-21", "signature_organs": ["LivingAssemblage"]},
+                                  {"era_id": "ERA-5", "title": "Sovereign Factory", "date_span": "2026-11-01..present", "signature_organs": ["home_code"]}],
+                "invariants": [{"id": "INV-01", "title": "never hydrate", "rule": "r"}],
+                "process_taxonomy": [{"process_id": "P-01", "name": "Session Capture & Receipt Close-Out", "category": "MEMORY_INGESTION"}],
+                "factory_assemblies": [{"assembly_id": "prime-silo", "code": "FA-01", "role": "hub"}],
+                "deterministic_ci_stages": [{"stage_id": "S0", "name": "preflight", "llm_calls": 0, "gates": ["G-CI-01"]}],
+                "core_services": [], "v8_cycle_architecture": {"trigger_rule": "weekly"}}
+        (hc / "manifests" / "estate-ontology.json").write_text(json.dumps(onto))
+        (hc / "manifests" / "ecosystem-modules.json").write_text(json.dumps({"chapters": [{"chapter_id": "CH-01", "title": "Storage", "canonical_assembly": "prime-silo"}]}))
+        (hc / "digital-twin-map.json").write_text(json.dumps({"code_estate_projects": [{"canonical_assembly": "prime-silo", "path": "C:\\private\\path"}],
+                                                              "factory_assemblies": {"prime-silo": {"name": "Prime-Silo", "role": "hub"}}}))
+        t = lambda i, a, v, s="verified": f"---\nid: {i}\ntitle: t\nstatus: {s}\nauthor: {a}\nverifier: {v}\nowner_gate: none\n---\n"  # noqa: E731
+        (hc / "tickets" / "T-001-x.md").write_text(t("T-001", "claude", "antigravity"))
+        (hc / "tickets" / "T-002-y.md").write_text(t("T-002", "antigravity", "claude", "open"))
+        (hc / "tickets" / "T-002-y-T480.md").write_text(t("T-002", "antigravity", "claude"))  # OneDrive conflict copy
+        (hc / "tickets" / "T-003-z-optimus.md").write_text(t("T-003", "claude", "claude"))   # conflict copy
+        (hc / "logs" / "needs-owner.md").write_text("# gates\n- `t480` · G3 · push main\n- `t480` · OneDrive · pin\n", encoding="utf-8")
+    prov = tmp / "backups"
+    prov.mkdir()
+    (prov / "provenance.json").write_text(json.dumps({"generated": "2026-11-22T18:17:00Z", "counts": {"t480": 114, "optimus": 265}, "keys": {"a": 1}}))
+    hosts = tmp / "estate-hosts.json"
+    hosts.write_text(json.dumps({"hosts": {"t480": {"role": "hub", "note": "16 GB"}, "asus": {"role": "satellite"}}}))
+    return ws, (hc if home_code else None), prov, hosts
+
+
+def harvest(tmp, **kw):
+    ws, hc, prov, hosts = world(tmp, **kw)
+    return parts.harvest_estate(ws, hc, prov, hosts, today=TODAY)
+
+
+def test_eras_counted_by_machine_and_agent_quarantine_excluded():
+    with tempfile.TemporaryDirectory() as d:
+        est = harvest(Path(d))
+        by = est["counts"]["by_era"]
+        assert by["ERA-1"] == {"t480": {"Claude": 1}, "optimus": {"Antigravity": 1}}
+        assert by["ERA-5"] == {"optimus": {"Claude": 1}, "unknown": {"Claude": 1}}
+        assert est["counts"]["between_eras"] == {"t480": {"Claude": 1}}
+        assert est["counts"]["quarantined_excluded"] == 1
+        s = parts.v8_scores(est)
+        assert s["eras_with_sessions"] == 2 and s["eras_defined"] == 2
+        assert s["machines_named"] == ["optimus", "t480"]  # never "unknown"; a host with no sessions (asus) is not "named"
+
+
+def test_privacy_no_titles_projects_paths_or_quarantined_content_in_any_leaf_or_diagram():
+    with tempfile.TemporaryDirectory() as d:
+        est = harvest(Path(d))
+        blob = json.dumps(parts.v8_inventory(est)) + json.dumps(parts.v8_diagrams(est)) + json.dumps(parts.v8_scores(est))
+        for secret in ("SECRET-CV-TITLE", "QUARANTINED-TITLE", "private-proj", "C:\\\\private", "q1"):
+            assert secret not in blob, secret
+
+
+def test_tickets_skip_conflict_copies_and_online_only_files():
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        ws, hc, prov, hosts = world(tmp)
+        est = parts.harvest_estate(ws, hc, prov, hosts, today=TODAY)
+        t = est["tickets"]
+        assert t["total"] == 2 and t["author_ne_verifier"] == 2
+        assert t["by_status"] == {"verified": 1, "open": 1}
+        assert est["owner_gates"] == {"open": 2, "by_kind": {"G3": 1, "OneDrive": 1}}
+        if os.name == "nt":  # mark a ticket OFFLINE: it must be skipped and counted, never opened
+            p = hc / "tickets" / "T-001-x.md"
+            assert ctypes.windll.kernel32.SetFileAttributesW(str(p), 0x1000)
+            try:
+                assert parts.is_online_only(p)
+                assert parts.read_local_text(p) == (None, "online-only (not hydrated)")
+                est2 = parts.harvest_estate(ws, hc, prov, hosts, today=TODAY)
+                assert est2["tickets"]["total"] == 1 and est2["tickets"]["online_only"] == 1
+            finally:
+                ctypes.windll.kernel32.SetFileAttributesW(str(p), 0x80)
+
+
+def test_missing_home_code_is_a_reported_gap_not_a_crash():
+    with tempfile.TemporaryDirectory() as d:
+        est = harvest(Path(d), home_code=False)
+        assert any("estate-ontology.json" in g for g in est["gaps"])
+        inv = parts.v8_inventory(est)
+        assert inv["heritage"] == [] or all("era" in l["item"] or "sessions_total" in l["item"] for l in inv["heritage"])
+        assert {l["title"] for l in inv["estate"]} >= {"Machine — t480", "Machine — optimus"}
+
+
+def test_leaves_cover_every_chapter_and_carry_counts():
+    with tempfile.TemporaryDirectory() as d:
+        est = harvest(Path(d))
+        inv = parts.v8_inventory(est)
+        assert set(inv) == {c["id"] for c in parts.V8_FRONT + parts.V8_BACK}
+        titles = [l["title"] for l in inv["heritage"]]
+        assert titles[:2] == ["ERA-1 — Genesis", "ERA-5 — Sovereign Factory"] and "Between the eras" in titles
+        carry = next(l for l in inv["cycle"] if l["title"].startswith("Nothing lost"))["item"]["carry"]
+        assert carry["by_state"] == {"carried": 1, "done": 1} and carry["by_cycle_open"] == {"C1": 1}
+        assert all(l["item"] for ch in inv.values() for l in ch)  # every leaf has deterministic evidence
+
+
+def test_diagrams_are_fenced_mermaid_without_raw_quotes_in_labels():
+    with tempfile.TemporaryDirectory() as d:
+        est = harvest(Path(d))
+        for ds in parts.v8_diagrams(est).values():
+            for m in ds:
+                assert m.startswith("```mermaid\n") and m.endswith("\n```")
+                labels = re.findall(r'\["([^\]]*)"\]', m)
+                assert labels, m
+                for label in labels:
+                    assert '"' not in label, label
+    # negative: a quote in a source title must not break the label
+    with tempfile.TemporaryDirectory() as d:
+        est = harvest(Path(d))
+        est["eras"][0]["title"] = 'The "Genesis" era'
+        lab = re.findall(r'\["([^\]]*)"\]', parts.heritage_diagram(est))[0]
+        assert '"' not in lab and "Genesis" in lab
+
+
+def test_v8_main_never_calls_v7_names_unqualified():
+    src = (HERE.parent / "scripts" / "togaf_epic_v8.py").read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    v7_only = {"load_register", "load_flywheel", "build_controls", "inventory_governance", "inventory_compliance",
+               "controls_table", "V7_CHAPTERS"}
+    bare = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id in v7_only}
+    assert not bare, bare
+    assert "TOGAF_EPIC_V8_SAD_binary16.md" in src and "togaf_epic_v8_state.json" in src
+    assert "TOGAF_EPIC_V7_SAD_binary16.md" not in src  # can never overwrite the champion's file
+    # no imported module alias may be re-bound inside main() (found live: v7's local `parts`
+    # shadowed the module alias → UnboundLocalError at the first estate call)
+    aliases = {a.asname or a.name.split(".")[-1] for n in tree.body if isinstance(n, ast.Import) for a in n.names}
+    main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+    bound = {t.id for n in ast.walk(main) if isinstance(n, (ast.Assign, ast.AugAssign, ast.AnnAssign))
+             for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Name)}
+    bound |= {n.target.id for n in ast.walk(main) if isinstance(n, ast.For) and isinstance(n.target, ast.Name)}
+    assert not (aliases & bound), aliases & bound
+
+
+if __name__ == "__main__":
+    n = 0
+    for name, fn in list(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            fn()
+            n += 1
+            print("  ok ", name)
+    print(f"PASS {n} tests")

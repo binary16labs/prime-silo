@@ -5,6 +5,7 @@
 import fs from "fs";
 import path from "path";
 import { spawnSync } from "child_process";
+import { findWorkingBrowser, noBrowserMessage } from "./headless_browser.mjs";
 
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -82,20 +83,11 @@ export function mdToHtml(md, { title = "Book" } = {}) {
 </style></head><body>${out.join("\n")}</body></html>`;
 }
 
-function findBrowser() {
-  const candidates = [
-    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe"
-  ];
-  return candidates.find((p) => fs.existsSync(p)) || null;
-}
-
 export function htmlToPdf(htmlPath, pdfPath) {
-  const browser = findBrowser();
+  // The first browser that actually renders (a staged Edge update returns an empty DOM).
+  const { path: browser, tried } = findWorkingBrowser();
   if (!browser) {
-    return { ok: false, error: "no Edge/Chrome found for headless print-to-pdf" };
+    return { ok: false, error: noBrowserMessage(tried) };
   }
   const fileUrl = "file:///" + path.resolve(htmlPath).replace(/\\/g, "/");
   const r = spawnSync(

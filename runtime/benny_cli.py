@@ -320,6 +320,66 @@ async def cmd_req(args: argparse.Namespace) -> int:
     return 0
 
 
+_TASK_DONE = ("completed", "complete", "done")
+_TASK_PARTIAL = ("completed_with_errors",)
+_TASK_DEAD = ("failed", "cancelled", "error")
+
+
+async def _await_server_task(
+    get_task,
+    task_id: str,
+    *,
+    stall_s: float = 1200.0,
+    cap_s: float = 6 * 3600.0,
+    poll_s: float = 30.0,
+    sleep=asyncio.sleep,
+    clock=None,
+) -> Dict[str, Any]:
+    """T-033 (C1-08): wait for a server-side task the client stopped waiting on.
+
+    /api/rag/ingest is synchronous; a 410-card re-ingest takes ~3 h, the client read timeout is
+    30 min. The old fallback looked ONCE, saw "running", and failed the phase while the server
+    went on to finish the work. Now: poll until the task is terminal. Progress (status, progress,
+    current_step, updated_at) must move within ``stall_s`` and the whole wait ends at ``cap_s``,
+    so a dead server task still fails — it just no longer fails because the client was impatient.
+
+    ``get_task()`` -> (http_status, task_dict | None). Returns the final task dict (completed or
+    completed_with_errors); raises RuntimeError for failed/cancelled/missing/stalled/over-cap.
+
+    Only HTTP 404 (or a 200 with no body) means "missing". Any other non-200 (5xx, a dropped
+    connection reported as status 0, or a body saying "unreachable") is NO MOVEMENT: it never
+    resets the stall clock and never replaces the last real progress signature, so a wedged task
+    behind a flapping server still stalls out on time (verifier finding 2026-11-29).
+    """
+    import time as _time
+
+    clock = clock or _time.monotonic
+    start = last_move = clock()
+    last_sig = None
+    while True:
+        code, td = await get_task()
+        now = clock()
+        if code == 404 or (code == 200 and td is None):
+            raise RuntimeError(f"server task {task_id} not found (HTTP {code}) — the request never started server-side")
+        st = str((td or {}).get("status", "")).lower() if code == 200 else ""
+        reachable = code == 200 and st != "unreachable"
+        if reachable:
+            if st in _TASK_DONE or st in _TASK_PARTIAL:
+                return td
+            if st in _TASK_DEAD:
+                raise RuntimeError(f"server task {task_id} ended {st}: {td.get('message', '')}".rstrip(": "))
+            sig = (st, td.get("progress"), td.get("current_step"), td.get("updated_at"))
+            if sig != last_sig:
+                last_sig, last_move = sig, now
+        seen = last_sig[0] if last_sig else "unknown"
+        where = f"status {st}, step {td.get('current_step')}/{td.get('total_steps')}" if reachable else f"server unreachable (HTTP {code}), last seen {seen}"
+        if now - last_move >= stall_s:
+            raise RuntimeError(f"server task {task_id} made no progress for {int(now - last_move)} s ({where})")
+        if now - start >= cap_s:
+            raise RuntimeError(f"server task {task_id} still {st if reachable else seen} after {int(now - start)} s (cap {int(cap_s)} s)")
+        await sleep(poll_s)
+
+
 async def cmd_enrich(args: argparse.Namespace) -> int:  # noqa: C901 — intentionally long; each section is a clear phase
     """Knowledge enrichment pipeline with Rich live display, OpenLineage events,
     local run folder, and GDPR-compliant audit trail.
@@ -983,24 +1043,37 @@ async def cmd_enrich(args: argparse.Namespace) -> int:  # noqa: C901 — intenti
                 r.raise_for_status()
                 out = r.json()
             except (httpx.ReadTimeout, httpx.RemoteProtocolError, httpx.ConnectError) as net_err:
-                # POST died — fall back to task_manager status lookup.
+                # POST died — the server may still be working. Follow the task to its end
+                # (T-033: the old single look failed C1's code phase while ingest finished).
+                print(f"  rag_ingest: client gave up waiting ({type(net_err).__name__}); following server task {ingest_run_id}…", flush=True)
+
+                async def _get_task():
+                    try:
+                        tr = await client.get(f"{API_BASE}/api/tasks/tasks/{ingest_run_id}", headers=_H, timeout=15.0)
+                    except httpx.HTTPError:
+                        return (0, {"status": "unreachable"})  # transient: counts as no progress
+                    if tr.status_code != 200:
+                        return (tr.status_code, None)  # 404 = missing; 5xx etc. = no movement
+                    try:
+                        return (200, tr.json())
+                    except ValueError:
+                        return (0, {"status": "unreachable"})  # half-written body: no movement
+
                 try:
-                    tr = await client.get(
-                        f"{API_BASE}/api/tasks/tasks/{ingest_run_id}",
-                        headers=_H, timeout=10.0,
+                    td = await _await_server_task(
+                        _get_task, ingest_run_id,
+                        stall_s=float(os.environ.get("BENNY_TASK_STALL_S", "1200")),
+                        cap_s=float(os.environ.get("BENNY_TASK_CAP_S", str(6 * 3600))),
                     )
-                    if tr.status_code == 200:
-                        td = tr.json()
-                        st = str(td.get("status", "")).lower()
-                        if st in ("completed", "complete", "done"):
-                            return {
-                                "status":     "completed_after_timeout",
-                                "rag_chunks": td.get("total_steps", 0),
-                                "task_id":    ingest_run_id,
-                            }
-                except httpx.HTTPError:
-                    pass
-                raise RuntimeError(f"rag_ingest failed: {net_err}")
+                except RuntimeError as wait_err:
+                    raise RuntimeError(f"rag_ingest failed: {net_err}; then {wait_err}") from net_err
+                st = str(td.get("status", "")).lower()
+                return {
+                    "status":     "completed_after_timeout" if st in _TASK_DONE else f"{st}_after_timeout",
+                    "rag_chunks": td.get("total_steps", 0),
+                    "task_id":    ingest_run_id,
+                    "message":    td.get("message", ""),
+                }
             return out
 
         elif tid == "deep_synthesis":

@@ -19,9 +19,25 @@ export const METHODS = {
 // inputs and is listed next to it in LATEST.json — never instead of it. Only a
 // signed promotion (Y5, G3) moves a challenger into METHODS.
 export const CHALLENGER_METHODS = {
-  sad: { id: "togaf_epic_v8", label: "TOGAF EPIC V8 SAD (challenger)" }
+  sad: { id: "togaf_epic_v8", label: "TOGAF EPIC V8 SAD (challenger)" },
+  book: { id: "ai_vampire_v3", label: "The AI Vampire — V3 by era (challenger)" }
 };
 export const ROLES = ["champion", "challenger"];
+
+// Which generator writes each SAD method, and the files it leaves in data_out. The ROLE picks
+// the method (champion → METHODS, challenger → CHALLENGER_METHODS), so a challenger can never
+// overwrite the champion's files and only a signed promotion changes what the champion runs.
+export const SAD_GENERATORS = {
+  togaf_epic_v7: { script: "togaf_epic_v7.py", base: "TOGAF_EPIC_V7_SAD_binary16", args: [] },
+  // V8 seeds from the champion v7 state (--resume reuses it), so only the V8 chapters cost GPU time.
+  togaf_epic_v8: { script: "togaf_epic_v8.py", base: "TOGAF_EPIC_V8_SAD_binary16", args: ["--seed-from-v7", "--resume"] }
+};
+export function sadGenerator(role = process.env.LONGVIEW_EDITION_ROLE || "champion") {
+  const m = methodFor("sad", role);
+  const g = SAD_GENERATORS[m.id];
+  if (!g) throw new Error(`no SAD generator registered for method ${m.id}`);
+  return { ...g, flow: m.id, label: m.label, role };
+}
 
 export function methodFor(kind, role = "champion") {
   if (!ROLES.includes(role)) throw new Error(`edition role must be champion|challenger, got ${role}`);
@@ -101,6 +117,25 @@ export function buildEditionManifest({
 const sha256 = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
 
 /**
+ * Pure (T-032): fold a freshly built manifest into the one already in the edition folder.
+ * methods = union (a re-made deliverable replaces only its own entry); deliverables[kind]
+ * records the code/model/prompts/time that made THAT deliverable; files = what is on disk now.
+ */
+export function foldEditionManifest(prev, built, produced) {
+  if (prev && prev.edition === built.edition && (prev.role ?? "champion") !== built.role)
+    throw new Error(`edition ${built.edition} is a ${prev.role ?? "champion"} edition — refusing to fold a ${built.role} deliverable into it`);
+  const same = prev && prev.edition === built.edition;
+  const made = Object.fromEntries(
+    produced.map((k) => [k, { generated: built.generated, code: built.code, model: built.model, prompts: built.prompts?.current ?? null }])
+  );
+  return {
+    ...built,
+    methods: { ...(same ? prev.methods : {}), ...built.methods },
+    deliverables: { ...(same ? prev.deliverables || {} : {}), ...made }
+  };
+}
+
+/**
  * IO: copy this run's SAD into the edition folder (the SAD generator writes a fixed
  * name in data_out and would otherwise be overwritten next run), write MANIFEST.json,
  * and point data_out/LATEST.json at it. Returns the manifest.
@@ -111,7 +146,7 @@ export function writeEdition({ dataOut, opusDir, produced, inventory, cardsDir, 
   fs.mkdirSync(editionDir, { recursive: true });
   if (produced.includes("sad"))
     for (const ext of ["pdf", "md"]) {
-      const src = path.join(dataOut, `TOGAF_EPIC_V7_SAD_binary16.${ext}`);
+      const src = path.join(dataOut, `${sadGenerator(role).base}.${ext}`);
       if (fs.existsSync(src)) fs.copyFileSync(src, path.join(editionDir, path.basename(src)));
     }
   const cardMeta = new Map();
@@ -133,8 +168,20 @@ export function writeEdition({ dataOut, opusDir, produced, inventory, cardsDir, 
       return { name: f, bytes: fs.statSync(p).size, sha256: sha256(p) };
     });
   const edition = path.basename(editionDir);
-  const manifest = buildEditionManifest({ ...rest, edition, produced, items: inventory, cardMeta, files, role });
-  fs.writeFileSync(path.join(editionDir, "MANIFEST.json"), JSON.stringify(manifest, null, 2));
+  const built = buildEditionManifest({ ...rest, edition, produced, items: inventory, cardMeta, files, role });
+  // T-032 (C1): an edition is often made by several runs (SAD in one, book in another, a
+  // resume after a stop). Each run used to REPLACE the manifest, so the edition forgot the
+  // deliverables earlier runs made. Fold instead: keep every method, and record per deliverable
+  // which code/model/time made it. A folder never mixes champion and challenger.
+  const mfPath = path.join(editionDir, "MANIFEST.json");
+  let prev = null;
+  try {
+    prev = JSON.parse(fs.readFileSync(mfPath, "utf8"));
+  } catch {
+    /* first deliverable of this edition */
+  }
+  const manifest = foldEditionManifest(prev, built, produced);
+  fs.writeFileSync(mfPath, JSON.stringify(manifest, null, 2));
 
   const latestPath = path.join(dataOut, "LATEST.json");
   let latest = {};

@@ -51,7 +51,7 @@ const CONTRACTS = {
   enrich: ({ entries }) => [ledgerResult(entries, "enrich")],
   sad: ({ entries, stat, paths, startedMs }) => {
     const checks = [
-      ledgerResult(entries, "sad", (e) => e.flow === "togaf_epic_v7"),
+      ledgerResult(entries, "sad", (e) => e.flow === (paths.sadFlow || "togaf_epic_v7")),
       fileCheck(stat, paths.sadMd, startedMs, 10000, "SAD markdown"),
       fileCheck(stat, paths.sadPdf, startedMs, 10000, "SAD PDF")
     ];
@@ -87,6 +87,20 @@ const CONTRACTS = {
       if (!coverage.ok)
         checks.push({ ok: false, soft: true, check: "citation coverage", why: `${(coverage.citation_coverage * 100).toFixed(1)}% is below the threshold` });
     }
+    // T-031: every (sid: …) in the assembled book names a session that exists. HARD: a book
+    // that cites invented sessions is not evidence. No audit record = the book was assembled
+    // by code that never checked, which is the same failure.
+    const audit = entries.filter((e) => e.artifact === "citation_audit").pop();
+    if (!audit) checks.push({ ok: false, check: "citations exist", why: "no citation audit — the book was assembled without checking its session ids" });
+    else if (audit.unknown_after > 0) checks.push({ ok: false, check: "citations exist", why: `${audit.unknown_after} cited session id(s) exist nowhere in the estate` });
+    else {
+      checks.push({ ok: true, check: "citations exist", why: `${audit.cited} session citation(s) checked against ${audit.known} known sessions` });
+      if (audit.removed)
+        checks.push({ ok: false, soft: true, check: "invented citations removed", why: `${audit.removed} citation(s) to unknown sessions dropped from ${audit.sections_with_removed} section(s)` });
+    }
+    const stripped = sections.reduce((n, e) => n + (e.removed_sids || 0), 0);
+    if (stripped)
+      checks.push({ ok: false, soft: true, check: "section citations stripped", why: `${stripped} citation(s) outside a section's evidence removed after its retries` });
     if (gateFailed.length)
       checks.push({
         ok: false,

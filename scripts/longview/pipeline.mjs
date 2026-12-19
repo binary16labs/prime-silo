@@ -55,6 +55,7 @@
  *   --continue-on-error  keep going after a phase fails (default: stop at first failure)
  *   --cycle              EP-Y Y0: write this run as the next V8 cycle manifest (<ws>/longview/cycles/C<n>.json:
  *                        outputs O1-O12 judged by stage gates, file hashes, previous cycle). Off by default.
+ *                        Runs the Y1 preflight first (cycle.mjs preflight); any FAIL stops the run, --force does not override.
  *                        LONGVIEW_EDITION_ROLE=challenger lists the edition beside the champion in LATEST.json.
  *   --dry-run            print the resolved plan and config, execute nothing
  *   --yes                skip the interactive proven-agent confirmation (CI / vetted)
@@ -68,7 +69,7 @@ import readline from "readline";
 import { fileURLToPath } from "url";
 import { config, projectRoot, stateDir, workspaceDir, ensureWorkspace, envSource, envValue } from "./lib/config.mjs";
 import { checkModelPins, pinLabel } from "./lib/model_pin.mjs";
-import { writeEdition } from "./lib/edition.mjs";
+import { writeEdition, sadGenerator } from "./lib/edition.mjs";
 import { buildCycle } from "./lib/cycle.mjs";
 import { promptVersion } from "./lib/provenance.mjs";
 import { checkPhase } from "./lib/phase_gate.mjs";
@@ -458,6 +459,20 @@ async function main() {
     }
   } else if (pinCheck.pins.length) console.log("  model pins   : \x1b[32mall pinned ✓\x1b[0m");
 
+  // EP-Y Y1: a V8 cycle starts only on a clean estate. Every check must pass; --force does
+  // NOT override this (a wrong check gets fixed, not bypassed). The record is kept either way.
+  let preflight = null;
+  if (has("cycle")) {
+    const { realPreflight, printPreflight } = await import("./lib/preflight_ctx.mjs");
+    preflight = await realPreflight({ save: true });
+    console.log("");
+    printPreflight(preflight);
+    if (!preflight.ok) {
+      console.error(`\nV8 preflight failed (${preflight.failed} check(s)) — no phase run. Fix them and re-run: node scripts/longview/cycle.mjs preflight`);
+      process.exit(4);
+    }
+  }
+
   const go = await confirm(
     `\nProceed with \x1b[36m${agent.model}\x1b[0m as the proven agent for release ${release.tag}?`
   );
@@ -481,6 +496,11 @@ async function main() {
     agent,
     startedAt: startedAt.toISOString(),
     plan: plan.map((p) => p.id),
+    // T-032: which edition this run writes into, and in which role — the cycle manifest
+    // judges champion and challenger deliverables from their own runs, never mixed.
+    role: process.env.LONGVIEW_EDITION_ROLE || "champion",
+    opus_dir: config.OPUS_DIR,
+    ...(preflight ? { preflight: { target: preflight.target, ok: preflight.ok, passed: preflight.passed, record: preflight.saved } } : {}),
     phases: []
   };
   const persist = () => fs.writeFileSync(recordPath, JSON.stringify(record, null, 2));
@@ -507,8 +527,9 @@ async function main() {
   // cycles; the V8 carry-forward ledger (EP-Y Y3) reads from here.
   const opusSeg = config.OPUS_DIR.split("/");
   const gatePaths = {
-    sadMd: workspaceDir("data_out", "TOGAF_EPIC_V7_SAD_binary16.md"),
-    sadPdf: workspaceDir("data_out", "TOGAF_EPIC_V7_SAD_binary16.pdf"),
+    sadMd: workspaceDir("data_out", `${sadGenerator().base}.md`),
+    sadPdf: workspaceDir("data_out", `${sadGenerator().base}.pdf`),
+    sadFlow: sadGenerator().flow,
     bookMd: workspaceDir("data_out", ...opusSeg, "THE-AI-VAMPIRE.md"),
     bookPdf: workspaceDir("data_out", ...opusSeg, "THE-AI-VAMPIRE.pdf")
   };
@@ -598,6 +619,32 @@ async function main() {
   appendTelemetry({ event: "run_start", plan: live.plan });
 
   let failed = null;
+  // T-032: fold a deliverable into its edition the moment its phase passes. A run stopped
+  // later (owner reorder, crash, kill) used to lose a SAD that had already passed, because
+  // the edition was only written after the last phase.
+  const foldDeliverable = (kind) => {
+    try {
+      const inv = JSON.parse(fs.readFileSync(stateDir("inventory.json"), "utf8"));
+      const { editionDir } = writeEdition({
+        dataOut: workspaceDir("data_out"),
+        opusDir: config.OPUS_DIR,
+        produced: [kind],
+        inventory: inv,
+        cardsDir: stateDir("cards"),
+        role: record.role,
+        generated: new Date().toISOString(),
+        release,
+        agent,
+        promptVersion: promptVersion(path.join(__dirname, "prompts"))
+      });
+      record.edition = { dir: editionDir, produced: [...new Set([...(record.edition?.produced || []), kind])] };
+      console.log(`  edition      : ${kind} folded into ${editionDir} (MANIFEST.json · LATEST.json updated)`);
+    } catch (e) {
+      record.edition = { ...(record.edition || {}), error: e.message };
+      console.error(`  edition      : ⚠ ${kind} not folded — ${e.message}`);
+    }
+    persist();
+  };
   outer: for (const [i, phase] of plan.entries()) {
     let attempt = 0;
     const phaseEmbed = needsEmbed(phase.id);
@@ -681,7 +728,11 @@ async function main() {
       else if (gate.verdict === "warn")
         console.log(`\x1b[33m⚠ ${phase.id} (${mins} min) · ${gate.warnings.join("; ")}\x1b[0m`);
       else console.log(`\x1b[31m✗ ${phase.id} (${mins} min) · ${gate.problem}\x1b[0m`);
-      if (res.ok) break; // phase complete → next phase
+      if (res.ok) {
+        if (phase.id === "sad") foldDeliverable("sad");
+        if (phase.id === "pdf") foldDeliverable("book");
+        break; // phase complete → next phase
+      }
       if (has("continue-on-error")) break; // press on to the next phase despite failure
       if (!autoResume) {
         failed = phase.id;
@@ -728,35 +779,11 @@ async function main() {
   record.finishedAt = new Date().toISOString();
   record.outcome = failed ? `failed at ${failed}` : "ok";
 
-  // Edition manifest + data_out/LATEST.json for whatever this run produced (lib/edition.mjs).
-  // A deliverable counts only if its own phase succeeded in THIS run.
-  const okIds = new Set(record.phases.filter((p) => p.ok).map((p) => p.id));
-  const produced = [okIds.has("sad") && "sad", okIds.has("pdf") && "book"].filter(Boolean);
-  if (produced.length) {
-    try {
-      const inv = JSON.parse(fs.readFileSync(stateDir("inventory.json"), "utf8"));
-      const { editionDir } = writeEdition({
-        dataOut: workspaceDir("data_out"),
-        opusDir: config.OPUS_DIR,
-        produced,
-        inventory: inv,
-        cardsDir: stateDir("cards"),
-        role: process.env.LONGVIEW_EDITION_ROLE || "champion",
-        generated: record.finishedAt,
-        release,
-        agent,
-        promptVersion: promptVersion(path.join(__dirname, "prompts"))
-      });
-      record.edition = { dir: editionDir, produced };
-      console.log(`  edition      : ${editionDir} (MANIFEST.json · LATEST.json updated)`);
-    } catch (e) {
-      record.edition = { error: e.message };
-      console.error(`  edition      : ⚠ manifest not written — ${e.message}`);
-    }
-  }
+  // Edition manifest + data_out/LATEST.json: folded per deliverable as each sad/pdf phase
+  // passed (foldDeliverable, T-032) — a deliverable counts only if its own phase passed here.
   record.deliverables = {
     data_out: workspaceDir("data_out"),
-    sad_pdf: workspaceDir("data_out", "TOGAF_EPIC_V7_SAD_binary16.pdf"),
+    sad_pdf: workspaceDir("data_out", `${sadGenerator().base}.pdf`),
     book_dir: workspaceDir("data_out", config.OPUS_DIR)
   };
   persist();

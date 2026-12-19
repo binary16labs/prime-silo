@@ -1102,6 +1102,38 @@ async def get_embedding(
         return await _get_generic_local_embedding(text, provider, model)
 
 
+EMBED_TRANSIENT_RETRIES = 2
+EMBED_RETRY_BACKOFF_S = 0.5
+
+
+def _is_failed_embedding(vec) -> bool:
+    """The [0.0]*768 fallback marks an embed FAILURE — never persist it or count it as done."""
+    return not vec or not any(vec)
+
+
+def _save_embedding_sync(workspace: str, concept: str, embedding: List[float]) -> None:
+    """Blocking Neo4j write of one embedding. Callers run it OFF the event loop (T-030): run
+    inline, this label-less MATCH over a large workspace froze the loop long enough for the
+    other in-flight embedding requests to hit their connect timeout."""
+    from ..core.graph_db import write_session
+
+    is_symbol = ": " in concept
+    name = concept.split(": ")[0] if is_symbol else concept
+    summary = concept.split(": ")[1] if is_symbol else None
+    with write_session() as w_session:
+        w_session.run(
+            """
+            MATCH (n {workspace: $ws, name: $name})
+            WHERE ($summary IS NULL OR n.summary = $summary)
+            SET n.embedding = $embedding
+            """,
+            ws=workspace,
+            name=name,
+            summary=summary,
+            embedding=embedding,
+        )
+
+
 async def _get_generic_local_embedding(text: str, provider: str, model: str = None) -> List[float]:
     """Get embedding from an OpenAI-compatible local AI endpoint (e.g. Lemonade)."""
     from ..core.endpoints import resolve_endpoint
@@ -1120,17 +1152,32 @@ async def _get_generic_local_embedding(text: str, provider: str, model: str = No
         model_name = "nomic-embed-text-v1-GGUF"
 
     client = _get_shared_client()
-    try:
-        response = await client.post(url, json={"model": model_name, "input": text})
-        if response.status_code == 200:
-            data = response.json()
-            return data["data"][0]["embedding"]
-        else:
+    # T-030: transient transport errors (a connect timeout while the loop was busy, a dropped
+    # keep-alive) are retried; the error is logged with its type — httpx timeouts stringify to "".
+    attempts = EMBED_TRANSIENT_RETRIES + 1
+    for attempt in range(1, attempts + 1):
+        try:
+            response = await client.post(url, json={"model": model_name, "input": text})
+            if response.status_code == 200:
+                data = response.json()
+                return data["data"][0]["embedding"]
             logger.warning(f"{provider} embedding failed ({response.status_code}): {response.text}")
             return [0.0] * 768
-    except Exception as e:
-        logger.error(f"Failed to connect to {provider} embedding endpoint: {e}")
-        return [0.0] * 768
+        except httpx.TransportError as e:
+            if attempt < attempts:
+                await asyncio.sleep(EMBED_RETRY_BACKOFF_S * attempt)
+                continue
+            logger.error(
+                f"Failed to connect to {provider} embedding endpoint after {attempts} attempts: "
+                f"{type(e).__name__}: {e!r}"
+            )
+            return [0.0] * 768
+        except Exception as e:
+            logger.error(
+                f"Failed to connect to {provider} embedding endpoint: {type(e).__name__}: {e!r}"
+            )
+            return [0.0] * 768
+    return [0.0] * 768
 
 
 async def _get_ollama_embedding(text: str, model: str = "nomic-embed-text") -> List[float]:
@@ -1176,7 +1223,7 @@ async def batch_embed_concepts(
     2. Only send missing ones to the LLM provider.
     3. Save newly generated embeddings back to Neo4j.
     """
-    from ..core.graph_db import read_session, write_session
+    from ..core.graph_db import read_session
 
     results: Dict[str, List[float]] = {}
     missing_concepts: List[str] = []
@@ -1242,26 +1289,10 @@ async def batch_embed_concepts(
                         )
                     )
 
-                # 3. Save back to Neo4j (Async/Background)
-                if workspace:
-                    # We determine if it's a Concept or CodeEntity by splitting
-                    is_symbol = ": " in concept
-                    name = concept.split(": ")[0] if is_symbol else concept
-                    summary = concept.split(": ")[1] if is_symbol else None
-
-                    with write_session() as w_session:
-                        save_query = """
-                        MATCH (n {workspace: $ws, name: $name})
-                        WHERE ($summary IS NULL OR n.summary = $summary)
-                        SET n.embedding = $embedding
-                        """
-                        w_session.run(
-                            save_query,
-                            ws=workspace,
-                            name=name,
-                            summary=summary,
-                            embedding=embedding,
-                        )
+                # 3. Save back to Neo4j — in a worker thread, never on the event loop, and
+                # never a failure vector (T-030).
+                if workspace and not _is_failed_embedding(embedding):
+                    await asyncio.to_thread(_save_embedding_sync, workspace, concept, embedding)
 
             except Exception as e:
                 logger.error(f"Failed to embed '{concept[:30]}...': {e}")
