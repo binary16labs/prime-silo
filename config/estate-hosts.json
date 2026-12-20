@@ -11,13 +11,13 @@
       "role": "hub",
       "benny_api_host": "127.0.0.1",
       "benny_api_port": "8005",
-      "lm_endpoint": "http://192.168.68.125:1234/v1",
-      "embed_base": "http://192.168.68.125:1234/v1",
+      "lm_endpoint": "http://localhost:1234/v1",
+      "embed_base": "http://localhost:1234/v1",
       "embed_model": "nomic-ai/text-embedding-nomic-embed-text-v1.5",
       "neo4j_uri": "bolt://localhost:7687",
-      "workspace_root": "D:/benny-home/benny",
-      "neo4j_data_dir": "D:/benny-home/benny/data/graph",
-      "note": "16 GB RAM — tight when LM Studio (gemma+embedder) + Neo4j + benny run together; prefer offloading heavy runs to the ASUS."
+      "workspace_root": "F:/benny-home/app",
+      "neo4j_data_dir": "F:/benny-home/app/data/graph",
+      "note": "16 GB RAM — tight when LM Studio (gemma+embedder) + Neo4j + benny run together; prefer offloading heavy runs to the ASUS. LM Studio is served on THIS machine, so agents reach it on localhost (never the LAN address). Benny home lives on the F: Elements drive (D: is the USB shuttle, not a store)."
     },
     "asus": {
       "role": "satellite / compute — runs prime-silo (pipeline + benny + Neo4j)",
