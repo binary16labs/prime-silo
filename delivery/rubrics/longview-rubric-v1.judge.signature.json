@@ -1,0 +1,35 @@
+{
+  "schema": "longview.judge-signature/1",
+  "rubric": "longview-rubric-v1.json",
+  "judge_schema": "longview.judge_bundle/1",
+  "judge_bundle_sha256": "8e13882a753d352d8e5f9b605a433759e74644dd2200b73356137d618c7835b8",
+  "files": [
+    {
+      "path": "delivery/rubrics/longview-rubric-v1.json",
+      "sha256": "c320fae6fc3edacfbdc5e4b42eb8f7c6d6f5cf846d77485d4183b81d7b35189c"
+    },
+    {
+      "path": "scripts/longview/lib/carry.mjs",
+      "sha256": "0d5fa4826fb75152d78d53aabae1d909b638cbb9e3ba9ee72e39927f30e30ccc"
+    },
+    {
+      "path": "scripts/longview/lib/eras.mjs",
+      "sha256": "fd025ac25a8c1ea4e57d2e0851e8a83e709794d07c554df8af85748bce572039"
+    },
+    {
+      "path": "scripts/longview/lib/judge_bundle.mjs",
+      "sha256": "a761a987fb59c7d22002cf4aad8f00e9b31ae120fac6bde5c0354f2e0426bd34"
+    },
+    {
+      "path": "scripts/longview/lib/scorecard.mjs",
+      "sha256": "95f9b4fad2496466c19fd86a3803deb4c50ae487e9936d5360c9124f9b3609f5"
+    }
+  ],
+  "signed_by": "owner",
+  "signed_quote": "I sign judge_bundle_sha256 8e13882a753d352d8e5f9b605a433759e74644dd2200b73356137d618c7835b8 for the LONGVIEW rubric v1.",
+  "signed_at": "2026-12-20T01:10:45Z",
+  "channel": "owner chat with claude (t480)",
+  "transcribed_by": "claude (t480)",
+  "scope": "board-scope signature transcribed from the owner's own words, not a KEL signature",
+  "note": "Any change to the rubric or to any file in the scorer's import closure unsigns the judge (INVALID_JUDGE_TAMPER, fail closed). A new judge is a new signature."
+}
