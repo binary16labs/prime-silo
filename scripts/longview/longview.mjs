@@ -55,6 +55,13 @@ import { validateCard } from "./lib/gate.mjs";
 import { buildCardTriples } from "./lib/card_triples.mjs";
 import { Progress } from "./lib/eta.mjs";
 import { runtimePython, runtimeEnv } from "./lib/runtime_py.mjs";
+import {
+  CODE_PHASE_SKIP_TASKS,
+  codeEnrichArgs,
+  codePhaseBackstopMs,
+  hitBackstop,
+  innerTaskCapS
+} from "./lib/code_phase.mjs";
 import { repairMarkdown, fallbackDiagrams } from "./lib/md_fences.mjs";
 import { appendLedger, readLedger, mapVerdicts, writeStatus, readStatus } from "./lib/ledger.mjs";
 import { sadGenerator } from "./lib/edition.mjs";
@@ -1542,16 +1549,27 @@ async function runCode() {
   // bundle's site-packages on PYTHONPATH; subprocessEnv adds the repo .env.
   const runtimeDir = path.join(projectRoot, "runtime");
   const rp = runtimePython();
-  const r = spawnSync(
-    rp.py,
-    ["benny_cli.py", "enrich", "--workspace", config.WORKSPACE, "--src", "src/prime-silo", "--run"],
-    {
-      cwd: runtimeDir,
-      encoding: "utf8",
-      timeout: 3600000,
-      env: runtimeEnv(runtimeDir, rp, subprocessEnv())
-    }
+  // T-050: code tasks only (F1), and one time owner (F2): benny_cli's progress-aware waits
+  // decide "stuck"; the backstop below is always later than their cap (C2 was killed at a
+  // fixed 60 min while the CLI was correctly following a server task with a 6 h cap).
+  const childEnv = runtimeEnv(runtimeDir, rp, subprocessEnv());
+  const backstopMs = codePhaseBackstopMs(childEnv);
+  console.log(
+    `[code] skipping ${CODE_PHASE_SKIP_TASKS.join(", ")} (graph phase indexed the cards); backstop ${(backstopMs / 3600000).toFixed(1)} h, after the inner cap of ${(innerTaskCapS(childEnv) / 3600).toFixed(1)} h`
   );
+  const r = spawnSync(rp.py, codeEnrichArgs(config.WORKSPACE), {
+    cwd: runtimeDir,
+    encoding: "utf8",
+    timeout: backstopMs,
+    maxBuffer: 64 * 1024 * 1024, // hours of CLI output must not hit the 1 MB default (ENOBUFS)
+    env: childEnv
+  });
+  if (hitBackstop(r)) {
+    console.log(
+      `[code] BACKSTOP hit after ${((Date.now() - started) / 3600000).toFixed(2)} h: the inner time owner (BENNY_TASK_CAP_S) should have ended this first. This is a bug, not a slow run (T-050).`
+    );
+    appendLedger({ phase: "code", ok: false, error: "backstop", backstop_ms: backstopMs });
+  }
   const ok = r.status === 0;
   const tail = ((r.stdout || "") + (r.stderr || ""))
     .split("\n")

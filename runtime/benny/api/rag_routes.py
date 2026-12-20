@@ -76,6 +76,36 @@ def _is_llm_connectivity_error(exc: BaseException) -> bool:
     return False
 
 
+def file_content_sha256(path: Path) -> str:
+    """T-050 F1: content identity of a source file (bytes, not mtime)."""
+    import hashlib
+
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def unchanged_in_index(collection, source: str, sha: str) -> bool:
+    """T-050 F1: True only when the index already holds chunks of this exact content.
+
+    C2, 2026-12-20: the code phase re-ingested all 447 unchanged cards (clear + re-embed each,
+    about 2.5 h) and outlived its caller. Chunks now carry content_sha256, and an unchanged
+    file is skipped. Chunks written before this fix have no sha, so they re-embed once. Any
+    lookup error means "not known to be unchanged" (re-ingest), never a silent skip.
+    """
+    if not sha:
+        return False
+    try:
+        got = collection.get(where={"source": source}, limit=1, include=["metadatas"])
+    except Exception:
+        return False
+    metas = (got or {}).get("metadatas") or []
+    first = metas[0] if metas else None
+    return isinstance(first, dict) and first.get("content_sha256") == sha
+
+
 class IngestRequest(BaseModel):
     workspace: str = "default"
     files: Optional[List[str]] = None
@@ -83,6 +113,7 @@ class IngestRequest(BaseModel):
     batch_size: Optional[int] = 500
     run_id: Optional[str] = None  # Optional existing run/nexus ID
     deep_synthesis: bool = False  # Whether to extract triples and run clustering
+    force: bool = False  # T-050 F1: re-embed even when the file content is unchanged
     strategy: str = "safe"  # Heuristic layer: 'safe' or 'aggressive'
     correlation_threshold: float = (
         0.82  # Similarity threshold for aggressive mode (raised from 0.70 — the 0.70 knee produced ~36× noise-tail edges)
@@ -397,6 +428,7 @@ async def ingest_files(request: IngestRequest):
         total_triples_extracted = 0
         sum_confidence = 0.0
         cancelled = False
+        unchanged_files = 0  # T-050 F1
         llm_conn_failures = 0  # consecutive host-connectivity failures; a success resets
         llm_host_down = False
         for idx, file_path in enumerate(file_paths):
@@ -418,6 +450,25 @@ async def ingest_files(request: IngestRequest):
                     current_step=idx + 1,
                     metadata={"stage": "EXTRACTING", "current_file": file_path.name},
                 )
+
+                # T-050 F1: skip a file whose exact content is already indexed (no clear,
+                # no re-extract, no re-embed). deep_synthesis needs the text, so it never skips.
+                try:
+                    content_sha = file_content_sha256(file_path)
+                except OSError:
+                    content_sha = ""
+                if (
+                    not request.force
+                    and not request.deep_synthesis
+                    and unchanged_in_index(collection, file_path.name, content_sha)
+                ):
+                    logger.info(f"Unchanged since last ingest, skipping {file_path.name} (T-050)")
+                    unchanged_files += 1
+                    ingested.append(
+                        {"file": file_path.name, "chunks": 0, "indexed": True, "unchanged": True}
+                    )
+                    ingest_registry.progress(run_id, idx + 1)
+                    continue
 
                 # Emit AER for extraction
                 try:
@@ -476,7 +527,12 @@ async def ingest_files(request: IngestRequest):
                                 for j in range(i, i + len(batch_chunks))
                             ]
                             batch_metadatas = [
-                                {"source": file_path.name, "chunk_index": j, "run_id": run_id}
+                                {
+                                    "source": file_path.name,
+                                    "chunk_index": j,
+                                    "run_id": run_id,
+                                    **({"content_sha256": content_sha} if content_sha else {}),
+                                }
                                 for j in range(i, i + len(batch_chunks))
                             ]
                             collection.add(
@@ -805,6 +861,7 @@ async def ingest_files(request: IngestRequest):
             "cancelled": cancelled,
             "llm_host_aborted": llm_host_down,
             "docs_processed": len(ingested),
+            "unchanged_files": unchanged_files,  # T-050 F1
             "docs_total": len(file_paths),
         }
 

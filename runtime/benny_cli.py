@@ -380,6 +380,41 @@ async def _await_server_task(
         await sleep(poll_s)
 
 
+def _parse_skip_tasks(raw: Optional[str], known_ids: List[str]) -> set:
+    """T-050 F1: parse --skip-tasks "a,b" into a set; an unknown id is an error, not a no-op."""
+    wanted = {s.strip() for s in (raw or "").split(",") if s.strip()}
+    unknown = sorted(wanted - set(known_ids))
+    if unknown:
+        raise ValueError(
+            f"--skip-tasks: unknown task id(s) {', '.join(unknown)}; known: {', '.join(known_ids)}"
+        )
+    return wanted
+
+
+def _split_wave(wave_tids, prior_results, skip_tasks, skip_statuses, always_rerun):
+    """Split one wave into (to_execute, reused_map, caller_skipped).
+
+    T-050 F1 (C2, 2026-12-20): LONGVIEW's code phase reused this whole enrichment plan and so
+    re-ran rag_ingest over all 447 cards (about 2.5 h) inside a 60 min caller. A task named in
+    --skip-tasks is never executed; it counts as satisfied for its dependents and is recorded
+    as skipped_by_caller (never as done). --resume reuse is unchanged.
+    """
+    to_execute: List[str] = []
+    reused_map: Dict[str, Dict[str, Any]] = {}
+    caller_skipped: set = set()
+    for tid in wave_tids:
+        if tid in skip_tasks:
+            reused_map[tid] = {"status": "skipped_by_caller", "reason": "--skip-tasks (T-050)"}
+            caller_skipped.add(tid)
+            continue
+        pr = prior_results.get(tid)
+        if pr and pr["status"] in skip_statuses and tid not in always_rerun:
+            reused_map[tid] = pr["result"] or {}
+        else:
+            to_execute.append(tid)
+    return to_execute, reused_map, caller_skipped
+
+
 async def cmd_enrich(args: argparse.Namespace) -> int:  # noqa: C901 — intentionally long; each section is a clear phase
     """Knowledge enrichment pipeline with Rich live display, OpenLineage events,
     local run folder, and GDPR-compliant audit trail.
@@ -843,6 +878,14 @@ async def cmd_enrich(args: argparse.Namespace) -> int:  # noqa: C901 — intenti
         {"id": "validate_enrichment","wave": 4, "desc": "Assert CORRELATES_WITH edges exist"},
         {"id": "generate_report",    "wave": 4, "desc": "Write enrichment_report.md"},
     ]
+
+    try:
+        _skip_tasks = _parse_skip_tasks(getattr(args, "skip_tasks", None), [t["id"] for t in TASK_DEFS])
+    except ValueError as _skip_err:
+        console.print(f"[bold red]{_skip_err}[/]")
+        return 2
+    if _skip_tasks:
+        console.print(f"[dim]Skipping by request (T-050): {', '.join(sorted(_skip_tasks))}[/]")
 
     task_status:  Dict[str, str]             = {t["id"]: "pending"  for t in TASK_DEFS}
     task_elapsed: Dict[str, Optional[float]] = {t["id"]: None       for t in TASK_DEFS}
@@ -1407,13 +1450,15 @@ async def cmd_enrich(args: argparse.Namespace) -> int:  # noqa: C901 — intenti
                 description=f"[cyan]Wave {wave_num}[/]  [dim]{', '.join(wave_tids)}[/]",
             )
 
-            # --- Resume: split this wave into (reused, to_execute) ---
-            to_execute: List[str] = []
-            reused_map: Dict[str, Dict[str, Any]] = {}
+            # --- Resume / --skip-tasks: split this wave into (reused, to_execute) ---
+            to_execute, reused_map, caller_skipped = _split_wave(
+                wave_tids, prior_results, _skip_tasks, _resume_skip_statuses, _always_rerun
+            )
             for tid in wave_tids:
                 pr = prior_results.get(tid)
-                if pr and pr["status"] in _resume_skip_statuses and tid not in _always_rerun:
-                    reused_map[tid] = pr["result"] or {}
+                if tid in caller_skipped:
+                    task_status[tid] = "running"  # cosmetic, set to 'skipped' below
+                elif tid in reused_map:
                     task_status[tid] = "running"  # cosmetic, updated to 'done' below
                     # Rehydrate known cross-task artefacts so dependents can run
                     if isinstance(pr["result"], dict):
@@ -1427,7 +1472,6 @@ async def cmd_enrich(args: argparse.Namespace) -> int:  # noqa: C901 — intenti
                         for _key in ("pdf_files", "staging_files"):
                             if _key in pr["result"] and pr["result"][_key] and _key not in task_results:
                                 task_results[_key] = pr["result"][_key]
-                    to_execute.append(tid)
                     task_status[tid] = "running"
             live.update(Group(progress, _make_table()))
 
@@ -1456,20 +1500,21 @@ async def cmd_enrich(args: argparse.Namespace) -> int:  # noqa: C901 — intenti
                 task_ts = datetime.now(timezone.utc).isoformat()
 
                 if is_reused:
-                    task_status[tid] = "reused"
+                    _by_caller = tid in caller_skipped
+                    task_status[tid] = "skipped" if _by_caller else "reused"
                     completed_tasks.append(tid)
-                    task_note[tid] = "reused from prior run"
+                    task_note[tid] = "skipped by caller (--skip-tasks)" if _by_caller else "reused from prior run"
                     # Persist a pointer so the new run folder records the reuse
                     try:
                         (run_folder / f"task_{tid}.json").write_text(
                             json.dumps({
                                 "task_id":     tid,
                                 "wave":        wave_num,
-                                "status":      "reused",
+                                "status":      "skipped_by_caller" if _by_caller else "reused",
                                 "timestamp":   task_ts,
                                 "elapsed_s":   0.0,
                                 "result":      result,
-                                "reused_from": args.resume_run_id,
+                                "reused_from": None if _by_caller else args.resume_run_id,
                                 "lineage_ref": manifest_id,
                                 "run_id":      run_id,
                             }, indent=2, default=str),
@@ -1855,6 +1900,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_enrich.add_argument("--run", dest="run_after", action="store_true", default=False, help="Execute the manifest immediately after building it")
     p_enrich.add_argument("--json", action="store_true", help="Emit the final RunRecord as JSON (implies --run)")
     p_enrich.add_argument("--manifest", default=None, help="Load a declarative manifest from disk (e.g. manifests/templates/knowledge_enrichment_pipeline.json) instead of building one inline. Variables (workspace, src_path, model, threshold, strategy, api_base, api_key, benny_home, resume_from_run_id) are substituted from CLI flags + env.")
+    p_enrich.add_argument("--skip-tasks", dest="skip_tasks", default=None, help="Comma-separated task ids NOT to run (they count as satisfied for dependents and are recorded as skipped_by_caller). LONGVIEW's code phase passes pdf_extract,rag_ingest,deep_synthesis: the graph phase already indexed the cards (T-050).")
     p_enrich.add_argument("--resume", dest="resume_run_id", default=None, help="Reuse already-completed tasks from a prior run (e.g. --resume 6d0856035fe6). Reads workspace/<ws>/runs/enrich-<run_id>/task_*.json and skips any task whose status is in execution.resume.skip_if_status.")
 
     p_enrich_graph = sub.add_parser(
