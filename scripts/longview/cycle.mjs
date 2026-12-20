@@ -6,6 +6,7 @@
 //   node scripts/longview/cycle.mjs manifest --run <record.json> [--run ...] [--edition <dir>]
 //        [--cycle C<n>] [--evidence O8=pass:<ref>] [--dry-run]
 //   node scripts/longview/cycle.mjs show [C<n>]              # one-line-per-output view
+//   node scripts/longview/cycle.mjs judge [--rubric <file>] [--json]   # T-047 judge bundle sha (CTQ-5)
 //   node scripts/longview/cycle.mjs score --edition <dir> [--run <record>] [--cycle Cn] [--against <dir>] [--save] [--json]   # Y2 scorecard
 //   node scripts/longview/cycle.mjs preflight [--for C<n>] [--only a,b] [--save] [--json]   # Y1: every check pass/fail, exit 1 on any fail
 // Carry-forward ledger (Y3, cycles/CARRY.jsonl, append-only):
@@ -147,6 +148,12 @@ if (cmd === "outputs") {
       console.log(`recommendation: ${r.recommend ? "PROMOTE (owner signs)" : "keep the champion"} — ${r.why}`);
     }
   } else print(s);
+  // T-047 CTQ-5: fail closed when the judge changed after the owner signed it.
+  for (const r of results)
+    if (r.status === "INVALID_JUDGE_TAMPER") {
+      console.error(`refused: INVALID_JUDGE_TAMPER — ${r.judge.why}`);
+      process.exitCode = 1;
+    }
   if (has("json")) console.log(JSON.stringify(results.map(({ _manifest, ...r }) => r), null, 2));
   if (has("save"))
     for (const r of results) {
@@ -155,6 +162,20 @@ if (cmd === "outputs") {
       fs.writeFileSync(p, JSON.stringify(rec, null, 2) + "\n", { flag: "wx" });
       console.log(`saved ${p}`);
     }
+} else if (cmd === "judge") {
+  // T-047 CTQ-5: print the judge bundle (rubric + scorer import closure) and its signed state.
+  // The owner signs the printed judge_bundle_sha256; nothing here writes a signature.
+  const { judgeBundleStatus, signatureFileFor } = await import("./lib/judge_bundle.mjs");
+  const { projectRoot } = await import("./lib/config.mjs");
+  const rubricFile = opt("rubric") ? path.resolve(opt("rubric")) : path.join(projectRoot, "delivery", "rubrics", "longview-rubric-v1.json");
+  const st = judgeBundleStatus(rubricFile);
+  if (has("json")) console.log(JSON.stringify({ verdict: st.verdict, judge_bundle_sha256: st.sha256, files: st.bundle.files, why: st.why, changed: st.changed || [] }, null, 2));
+  else {
+    console.log(`judge ${st.verdict} · judge_bundle_sha256 ${st.sha256}${st.why ? ` · ${st.why}` : ""}`);
+    for (const f of st.bundle.files) console.log(`  ${f.sha256.slice(0, 12)}  ${f.path}`);
+    if (!st.signed) console.log(`  signature file (owner-signed, transcribed): ${path.relative(projectRoot, signatureFileFor(rubricFile))}`);
+  }
+  if (st.verdict === "INVALID_JUDGE_TAMPER") process.exitCode = 1;
 } else if (cmd === "preflight") {
   const { realPreflight, printPreflight } = await import("./lib/preflight_ctx.mjs");
   const only = opt("only") ? opt("only").split(",").map((s) => s.trim()) : null;
