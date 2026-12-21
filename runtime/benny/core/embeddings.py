@@ -33,6 +33,29 @@ def _get_sync_client() -> httpx.Client:
 _embed_model_cache: dict = {}
 
 
+_last_embed_model = {"id": None}
+
+
+def _note_embed_model(provider: str, model) -> None:
+    """Record the provider/model that actually returned the last embedding."""
+    if model:
+        _last_embed_model["id"] = f"{provider}/{model}"
+
+
+def current_embedding_model_id():
+    """T-050 F1b: the embedding model that made our vectors, or None if unknown.
+
+    The BENNY_EMBED_MODEL pin wins; otherwise the provider/model that actually answered
+    the last embedding call in this process (not every model the cascade looked up).
+    Derived data (chunks, correlations) records it so a new model is never mistaken
+    for 'unchanged'.
+    """
+    pin = os.environ.get("BENNY_EMBED_MODEL")
+    if pin:
+        return pin
+    return _last_embed_model["id"]
+
+
 def _embed_probe_ok(base: str, model_id: str) -> bool:
     """Return True iff `model_id` actually returns a vector at `base`.
 
@@ -180,6 +203,7 @@ async def get_embedding_async(
             if response.status_code == 200:
                 emb = _extract_embedding(response.json())
                 if emb:
+                    _note_embed_model(current_provider, payload.get("model"))
                     return emb
                 logger.warning(
                     f"{current_provider} returned an empty embedding; trying next provider."
@@ -234,6 +258,7 @@ def get_embedding_sync(
             if response.status_code == 200:
                 emb = _extract_embedding(response.json())
                 if emb:
+                    _note_embed_model(current_provider, payload.get("model"))
                     return emb
                 # 200 but no vector — usually an over-limit input echoed in body.
                 logger.warning(

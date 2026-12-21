@@ -7,7 +7,7 @@ import asyncio
 import logging
 import os
 from collections import Counter
-from typing import Any, Dict, List
+from typing import Callable, Any, Dict, List, Optional
 
 import anyio
 
@@ -36,7 +36,10 @@ logger = logging.getLogger(__name__)
 class ClusteringService:
     @staticmethod
     async def run_lpa_on_workspace(
-        workspace: str, iterations: int = 5, auto_layout: bool = True
+        workspace: str,
+        iterations: int = 5,
+        auto_layout: bool = True,
+        on_progress: Optional[Callable[[str], None]] = None,
     ) -> Dict[str, Any]:
         """
         Runs Label Propagation Algorithm on the graph for a specific workspace.
@@ -157,9 +160,14 @@ class ClusteringService:
         chosen = communities_to_name(community_members, naming_limit())
         sem = asyncio.Semaphore(1)
 
+        named = {"n": 0}
+
         async def _one(c_id, members):
             async with sem:
                 await name_and_update(c_id, members)
+                named["n"] += 1
+                if on_progress:  # T-050 F6e: real progress for the code_scan task
+                    on_progress(f"naming {named['n']}/{len(chosen)}")
 
         if chosen:
             logger.info(
@@ -169,6 +177,8 @@ class ClusteringService:
 
         # 5. Trigger Gravity Re-Indexing (Phase 4, D.1.3)
         if auto_layout:
+            if on_progress:
+                on_progress("layout")
             try:
                 from .gravity_index import GravityIndex
 

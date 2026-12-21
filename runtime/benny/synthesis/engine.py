@@ -726,7 +726,9 @@ async def name_community(
     """
     prompt = COMMUNITY_NAMING_PROMPT.format(concepts=", ".join(concepts[:50]))
     try:
-        raw = await call_llm(prompt, run_id=run_id, workspace=workspace)
+        # T-050 F6c: a structured role, so reasoning models answer in content
+        # instead of spending the reply on hidden reasoning (0-char outputs).
+        raw = await call_llm(prompt, run_id=run_id, workspace=workspace, role="community_naming")
         data, thinking = _parse_json_from_llm(raw)
         if isinstance(data, dict) and "community_name" in data:
             return data
@@ -1223,41 +1225,62 @@ async def batch_embed_concepts(
     2. Only send missing ones to the LLM provider.
     3. Save newly generated embeddings back to Neo4j.
     """
-    from ..core.graph_db import read_session
-
     results: Dict[str, List[float]] = {}
-    missing_concepts: List[str] = []
 
     # 1. Check Cache (Neo4j)
     if workspace:
         logger.info("Embedding Cache: checking Neo4j for %d existing vectors...", len(concepts))
-        with read_session() as session:
-            # We check both Concepts (by name) and CodeEntities (by name: summary)
-            # This is a broad check for anything in the workspace with an embedding.
-            query = """
-            MATCH (n {workspace: $ws})
-            WHERE n.embedding IS NOT NULL AND (n.name IN $names OR (n.name + ': ' + coalesce(n.summary, '')) IN $names)
-            RETURN n.name as name, n.summary as summary, n.embedding as embedding
-            """
-            cache_res = session.run(query, ws=workspace, names=concepts)
-            for rec in cache_res:
-                # A zero vector is a persisted embed FAILURE (the except branch
-                # below used to leak them into storage) — treat as cache miss or
-                # merge/similarity silently degenerate to 0 pairs forever.
-                if not rec["embedding"] or not any(rec["embedding"]):
-                    continue
-                key = rec["name"]
-                # Match the 'name: summary' format used in correlation
-                if rec["summary"] and f"{rec['name']}: {rec['summary']}" in concepts:
-                    key = f"{rec['name']}: {rec['summary']}"
-                results[key] = rec["embedding"]
-
+        # T-050 F6b: this query scans the workspace; run it in a worker thread so
+        # the API keeps answering (it used to block the event loop for minutes).
+        results.update(await asyncio.to_thread(_embedding_cache_lookup, workspace, concepts))
         logger.info("Embedding Cache: found %d/%d vectors in Neo4j", len(results), len(concepts))
 
     missing_concepts = [c for c in concepts if c not in results]
     if not missing_concepts:
         return results
+    return await _embed_missing(
+        results, missing_concepts, provider, model, batch_size, event_callback, workspace
+    )
 
+
+def _embedding_cache_lookup(workspace: str, concepts: List[str]) -> Dict[str, List[float]]:
+    """Blocking Neo4j lookup of stored vectors (worker thread only)."""
+    from ..core.graph_db import read_session
+
+    results: Dict[str, List[float]] = {}
+    wanted = set(concepts)
+    with read_session() as session:
+        # We check both Concepts (by name) and CodeEntities (by name: summary)
+        # This is a broad check for anything in the workspace with an embedding.
+        query = """
+        MATCH (n {workspace: $ws})
+        WHERE n.embedding IS NOT NULL AND (n.name IN $names OR (n.name + ': ' + coalesce(n.summary, '')) IN $names)
+        RETURN n.name as name, n.summary as summary, n.embedding as embedding
+        """
+        cache_res = session.run(query, ws=workspace, names=concepts)
+        for rec in cache_res:
+            # A zero vector is a persisted embed FAILURE (the except branch
+            # below used to leak them into storage) — treat as cache miss or
+            # merge/similarity silently degenerate to 0 pairs forever.
+            if not rec["embedding"] or not any(rec["embedding"]):
+                continue
+            key = rec["name"]
+            # Match the 'name: summary' format used in correlation
+            if rec["summary"] and f"{rec['name']}: {rec['summary']}" in wanted:
+                key = f"{rec['name']}: {rec['summary']}"
+            results[key] = rec["embedding"]
+    return results
+
+
+async def _embed_missing(
+    results: Dict[str, List[float]],
+    missing_concepts: List[str],
+    provider: str,
+    model: Optional[str],
+    batch_size: int,
+    event_callback: Optional[Any],
+    workspace: Optional[str],
+) -> Dict[str, List[float]]:
     # 2. Embed Missing via LLM
     logger.info(
         "Embedding: sending %d missing items to %s provider...", len(missing_concepts), provider

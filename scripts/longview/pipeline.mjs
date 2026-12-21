@@ -75,6 +75,7 @@ import { promptVersion } from "./lib/provenance.mjs";
 import { checkPhase } from "./lib/phase_gate.mjs";
 import { checkRuntimePython } from "./lib/runtime_py.mjs";
 import { readLedger } from "./lib/ledger.mjs";
+import { bennyState, probeErrorCode, notListeningGraceMs, trackNotListening } from "./lib/infra_state.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const runner = path.join(__dirname, "longview.mjs");
@@ -178,7 +179,7 @@ async function probe(url, ms = 4000) {
     const res = await fetch(url, { signal: ctrl.signal });
     return { ok: res.ok, status: res.status };
   } catch (e) {
-    return { ok: false, error: String(e.message || e) };
+    return { ok: false, error: String(e.message || e), code: probeErrorCode(e) };
   } finally {
     clearTimeout(t);
   }
@@ -217,7 +218,7 @@ async function probeInfra(agent) {
   const lm = await probe(`${agent.endpoint.replace(/\/+$/, "")}/models`);
   const benny = await probe(`${agent.benny_api}/api/health`);
   const embed = await probeEmbed(agent);
-  return { lm: lm.ok, benny: benny.ok, embed: embed.ok };
+  return { lm: lm.ok, benny: benny.ok, benny_state: bennyState(benny), embed: embed.ok };
 }
 
 // Ready = generation host + benny up, plus the embedder IFF this run needs it
@@ -228,14 +229,26 @@ const infraReady = (h, needEmbed) => h.lm && h.benny && (!needEmbed || h.embed);
 // Poll until infra is ready (embedder included when needed), or give up.
 async function waitForRecovery(agent, maxWaitMs, needEmbed, pollMs = 30000) {
   const deadline = Date.now() + maxWaitMs;
+  const graceMs = notListeningGraceMs();
+  let since = null;
   while (Date.now() < deadline) {
     const h = await probeInfra(agent);
     if (infraReady(h, needEmbed)) {
       process.stdout.write("\n");
       return true;
     }
+    // T-050 F6d: a server that refuses connections for longer than the supervisor's
+    // restart window is down or deaf and will not recover by waiting.
+    const nl = trackNotListening(since, h.benny_state, Date.now(), graceMs);
+    since = nl.since;
+    if (nl.giveUp) {
+      console.error(
+        `\n[wait] benny has refused connections for ${Math.round(graceMs / 60000)}m — nothing is listening on ${agent.benny_api} (down, or alive but deaf). It will not recover by waiting: restart Benny (owner: service.restart), then resume.`
+      );
+      return false;
+    }
     process.stdout.write(
-      `\r[wait] LM=${h.lm ? "up" : "DOWN"} benny=${h.benny ? "up" : "DOWN"}${needEmbed ? ` embed=${h.embed ? "up" : "DOWN"}` : ""} · ${Math.round((deadline - Date.now()) / 60000)}m left   `
+      `\r[wait] LM=${h.lm ? "up" : "DOWN"} benny=${h.benny ? "up" : h.benny_state === "busy" ? "BUSY" : h.benny_state === "not_listening" ? "NOT-LISTENING" : "DOWN"}${needEmbed ? ` embed=${h.embed ? "up" : "DOWN"}` : ""} · ${Math.round((deadline - Date.now()) / 60000)}m left   `
     );
     await sleep(pollMs);
   }

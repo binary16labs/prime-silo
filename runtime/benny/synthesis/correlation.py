@@ -9,8 +9,12 @@ Phase 1 Refactor (6-Sigma):
   - run_full_correlation_suite passes correlation_threshold from IngestRequest.
 """
 
+import asyncio
+import hashlib
+import json
 import logging
-from typing import Any, Dict, List
+import os
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 
@@ -30,12 +34,9 @@ async def run_safe_correlation(workspace: str) -> int:
     eliminating the silent zero-row failure when the graph uses separate
     labels (:File, :Class) rather than CodeEntity {type: ...}.
     """
-    from .schema_adapter import SchemaAdapter
-
-    adapter = SchemaAdapter(workspace)
-    valid_types = adapter.get_valid_entity_types()
+    # T-050 F6b: every Neo4j call here is blocking; run it in a worker thread.
+    valid_types, schema_mode = await asyncio.to_thread(_adapter_info, workspace)
     type_list = ", ".join(f"'{t}'" for t in valid_types)
-    schema_mode = adapter.get_schema_mode()
 
     logger.info(
         "Safe Correlation: workspace='%s', schema_mode='%s', entity_types=%s",
@@ -64,15 +65,40 @@ async def run_safe_correlation(workspace: str) -> int:
     RETURN count(r) as links
     """
 
-    driver = get_driver()
-    with driver.session() as session:
-        result = session.run(query, workspace=workspace)
-        summary = result.single()
-        link_count = summary["links"] if summary else 0
-        logger.info(
-            "Safe Correlation: created/updated %d links in workspace '%s'", link_count, workspace
-        )
-        return link_count
+    def _run() -> int:
+        driver = get_driver()
+        with driver.session() as session:
+            summary = session.run(query, workspace=workspace).single()
+            return summary["links"] if summary else 0
+
+    link_count = await asyncio.to_thread(_run)
+    logger.info(
+        "Safe Correlation: created/updated %d links in workspace '%s'", link_count, workspace
+    )
+    return link_count
+
+
+def _adapter_info(workspace: str):
+    """Blocking: resolve entity types + schema mode (worker thread only)."""
+    from .schema_adapter import SchemaAdapter
+
+    adapter = SchemaAdapter(workspace)
+    return adapter.get_valid_entity_types(), adapter.get_schema_mode()
+
+
+def _fetch_inputs(workspace: str):
+    """Blocking: the concepts and code symbols correlation compares (worker thread only)."""
+    valid_types, _mode = _adapter_info(workspace)
+    type_list = ", ".join(f"'{t}'" for t in valid_types)
+    concept_query = "MATCH (c:Concept {workspace: $workspace}) RETURN c.name as name, id(c) as id"
+    symbol_query = (
+        f"MATCH (s:CodeEntity {{workspace: $workspace}}) WHERE s.type IN [{type_list}] "
+        "RETURN s.name as name, s.summary as summary, id(s) as id, s.type as type"
+    )
+    with read_session() as session:
+        concepts = [dict(r) for r in session.run(concept_query, workspace=workspace)]
+        symbols = [dict(r) for r in session.run(symbol_query, workspace=workspace)]
+    return valid_types, concepts, symbols
 
 
 @aer_tracked("aggressive_correlation")
@@ -103,19 +129,9 @@ async def run_aggressive_correlation(
                             use the numpy fallback.
     """
     from .engine import batch_embed_concepts
-    from .schema_adapter import SchemaAdapter
 
-    adapter = SchemaAdapter(workspace)
-    valid_types = adapter.get_valid_entity_types()
-    type_list = ", ".join(f"'{t}'" for t in valid_types)
-
-    # 1. Fetch data
-    concept_query = "MATCH (c:Concept {workspace: $workspace}) RETURN c.name as name, id(c) as id"
-    symbol_query = f"MATCH (s:CodeEntity {{workspace: $workspace}}) WHERE s.type IN [{type_list}] RETURN s.name as name, s.summary as summary, id(s) as id, s.type as type"
-
-    with read_session() as session:
-        concepts = [dict(r) for r in session.run(concept_query, workspace=workspace)]
-        symbols = [dict(r) for r in session.run(symbol_query, workspace=workspace)]
+    # 1. Fetch data (T-050 F6b: blocking Neo4j reads run in a worker thread)
+    _types, concepts, symbols = await asyncio.to_thread(_fetch_inputs, workspace)
 
     if not concepts or not symbols:
         return 0
@@ -149,6 +165,33 @@ async def run_aggressive_correlation(
 
     logger.info("Aggressive Correlation: Embeddings generated. Running kNN search...")
 
+    hits, ann_used = await asyncio.to_thread(
+        _top_k_hits,
+        concept_names,
+        symbol_texts,
+        concept_embeddings_kv,
+        symbol_embeddings_kv,
+        threshold,
+        top_k_per_concept,
+        use_ann,
+    )
+    return await _write_links(
+        workspace, concepts, symbols, hits, ann_used, threshold, top_k_per_concept
+    )
+
+
+def _top_k_hits(
+    concept_names,
+    symbol_texts,
+    concept_embeddings_kv,
+    symbol_embeddings_kv,
+    threshold: float,
+    top_k_per_concept: int,
+    use_ann: bool,
+):
+    """CPU-bound kNN (worker thread only). Returns ([(c_idx, s_idx, sim)], ann_used)."""
+    concepts = concept_names
+    symbols = symbol_texts
     # Convert to matrices for vectorized math
     C_matrix = np.array(
         [concept_embeddings_kv.get(name, [0.0] * 768) for name in concept_names], dtype=np.float32
@@ -213,7 +256,12 @@ async def run_aggressive_correlation(
                 sim = float(sim_matrix[c_idx, s_idx])
                 if sim >= threshold:
                     hits.append((c_idx, int(s_idx), sim))
+    return hits, ann_used
 
+
+async def _write_links(
+    workspace, concepts, symbols, hits, ann_used, threshold: float, top_k_per_concept: int
+) -> int:
     batch_data: List[Dict[str, Any]] = []
     for c_idx, s_idx, sim in hits:
         c = concepts[c_idx]
@@ -255,17 +303,91 @@ async def run_aggressive_correlation(
 
     # Process in chunks of 500 to avoid locking issues on massive graphs
     chunk_size = 500
-    links_created = 0
-    with write_session() as session:
-        for i in range(0, len(batch_data), chunk_size):
-            chunk = batch_data[i : i + chunk_size]
-            session.run(write_query, batch=chunk)
-            links_created += len(chunk)
+
+    def _write() -> int:
+        written = 0
+        with write_session() as session:
+            for i in range(0, len(batch_data), chunk_size):
+                chunk = batch_data[i : i + chunk_size]
+                session.run(write_query, batch=chunk)
+                written += len(chunk)
+        return written
+
+    links_created = await asyncio.to_thread(_write)
 
     logger.info(
         "Aggressive Correlation: created %d links in workspace '%s'", links_created, workspace
     )
     return links_created
+
+
+def correlation_fingerprint(
+    concept_names: List[str],
+    symbol_texts: List[str],
+    entity_types: List[str],
+    threshold: float,
+    top_k_per_concept: int,
+    use_ann: bool,
+    embed_model: Optional[str],
+) -> str:
+    """T-050 F6b/F1b: what a correlation result depends on. Same inputs + same embedding
+    model = same edges, so the suite is not re-run (owner rule 2026-12-21: redo derived
+    work only when its inputs or its model change)."""
+    h = hashlib.sha256()
+    payload = {
+        "concepts": sorted(concept_names),
+        "symbols": sorted(symbol_texts),
+        "types": sorted(entity_types),
+        "threshold": round(float(threshold), 6),
+        "top_k": int(top_k_per_concept),
+        "use_ann": bool(use_ann),
+        "embed_model": embed_model or "",
+    }
+    h.update(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8"))
+    return h.hexdigest()
+
+
+def _fingerprint_path(workspace: str):
+    from ..core.workspace import get_workspace_path
+
+    return get_workspace_path(workspace) / ".benny" / "correlation_fingerprint.json"
+
+
+def _load_fingerprint(workspace: str) -> dict:
+    try:
+        return json.loads(_fingerprint_path(workspace).read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _save_fingerprint(workspace: str, record: dict) -> None:
+    p = _fingerprint_path(workspace)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(record, indent=2), encoding="utf-8")
+
+
+def _count_links(workspace: str) -> int:
+    with read_session() as session:
+        rec = session.run(
+            "MATCH (c:Concept {workspace: $workspace})-[r:CORRELATES_WITH]->() RETURN count(r) AS n",
+            workspace=workspace,
+        ).single()
+        return int(rec["n"]) if rec else 0
+
+
+async def _embedding_model_id(workspace: str) -> Optional[str]:
+    from ..core.embeddings import current_embedding_model_id
+
+    model = current_embedding_model_id()
+    if model:
+        return model
+    try:  # one embed call resolves (and caches) the model the provider serves
+        from .engine import get_embedding
+
+        await get_embedding("embedding model probe", provider="local", workspace=workspace)
+    except Exception as e:
+        logger.warning("Correlation: could not resolve the embedding model (%s)", e)
+    return current_embedding_model_id()
 
 
 @aer_tracked("full_correlation_suite")
@@ -274,6 +396,8 @@ async def run_full_correlation_suite(
     threshold: float = 0.82,
     top_k_per_concept: int = 32,
     use_ann: bool = True,
+    force: bool = False,
+    on_progress=None,
 ) -> dict:
     """
     Run all correlation strategies in sequence and return combined results.
@@ -281,10 +405,50 @@ async def run_full_correlation_suite(
     """
     from .schema_adapter import SchemaAdapter
 
+    def _say(msg: str) -> None:
+        if on_progress:
+            try:
+                on_progress(msg)
+            except Exception:
+                pass
+
     # Invalidate adapter cache so we pick up freshly ingested nodes
     SchemaAdapter.invalidate(workspace)
 
+    _say("checking inputs")
+    types, concepts, symbols = await asyncio.to_thread(_fetch_inputs, workspace)
+    embed_model = await _embedding_model_id(workspace)
+    fp = correlation_fingerprint(
+        [c["name"] for c in concepts],
+        [f"{s['name']}: {s.get('summary', '') or ''}" for s in symbols],
+        types,
+        threshold,
+        top_k_per_concept,
+        use_ann,
+        embed_model,
+    )
+    prior = await asyncio.to_thread(_load_fingerprint, workspace)
+    if not force and embed_model and prior.get("fingerprint") == fp:
+        existing = await asyncio.to_thread(_count_links, workspace)
+        if existing > 0:
+            logger.info(
+                "Correlation suite skipped: inputs and embedding model unchanged (%d links kept)",
+                existing,
+            )
+            return {
+                "status": "unchanged",
+                "safe_links": 0,
+                "aggressive_links": 0,
+                "total_links": existing,
+                "threshold": threshold,
+                "top_k_per_concept": top_k_per_concept,
+                "embed_model": embed_model,
+                "fingerprint": fp,
+            }
+
+    _say("safe correlation")
     safe_count = await run_safe_correlation(workspace)
+    _say("aggressive correlation")
     aggressive_count = await run_aggressive_correlation(
         workspace,
         threshold=threshold,
@@ -299,10 +463,22 @@ async def run_full_correlation_suite(
         aggressive_count,
         total,
     )
+    if embed_model:  # only a known model can vouch for "unchanged" next time
+        try:
+            await asyncio.to_thread(
+                _save_fingerprint,
+                workspace,
+                {"fingerprint": fp, "embed_model": embed_model, "total_links": total},
+            )
+        except Exception as e:
+            logger.warning("Correlation: fingerprint not saved (%s)", e)
     return {
+        "status": "completed",
         "safe_links": safe_count,
         "aggressive_links": aggressive_count,
         "total_links": total,
         "threshold": threshold,
         "top_k_per_concept": top_k_per_concept,
+        "embed_model": embed_model,
+        "fingerprint": fp,
     }

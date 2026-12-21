@@ -2,6 +2,7 @@
 RAG Routes - Document ingestion and semantic search
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -87,8 +88,11 @@ def file_content_sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def unchanged_in_index(collection, source: str, sha: str) -> bool:
-    """T-050 F1: True only when the index already holds chunks of this exact content.
+def unchanged_in_index(collection, source: str, sha: str, embed_model: Optional[str] = None) -> bool:
+    """T-050 F1/F1b: True only when the index already holds chunks of this exact content
+    embedded by this exact model. A new embedding model is never "unchanged" (owner rule
+    2026-12-21: redo derived work only when its input or its model changes); an unknown
+    current model cannot vouch for anything, so it re-embeds.
 
     C2, 2026-12-20: the code phase re-ingested all 447 unchanged cards (clear + re-embed each,
     about 2.5 h) and outlived its caller. Chunks now carry content_sha256, and an unchanged
@@ -103,7 +107,31 @@ def unchanged_in_index(collection, source: str, sha: str) -> bool:
         return False
     metas = (got or {}).get("metadatas") or []
     first = metas[0] if metas else None
-    return isinstance(first, dict) and first.get("content_sha256") == sha
+    return (
+        isinstance(first, dict)
+        and bool(embed_model)
+        and first.get("content_sha256") == sha
+        and first.get("embed_model") == embed_model
+    )
+
+
+def index_model_conflict(collection, embed_model: Optional[str]) -> Optional[str]:
+    """T-050 F1b: the model that built this index, if it is NOT the current one.
+
+    Mixing two embedding models in one collection makes search compare vectors from two
+    different spaces. Returns the stored model id when it differs, else None (empty index,
+    unstamped legacy chunks, or same model).
+    """
+    if not embed_model:
+        return None
+    try:
+        got = collection.get(where={"embed_model": {"$ne": embed_model}}, limit=1, include=["metadatas"])
+    except Exception:
+        return None
+    metas = (got or {}).get("metadatas") or []
+    first = metas[0] if metas else None
+    other = first.get("embed_model") if isinstance(first, dict) else None
+    return other or None
 
 
 class IngestRequest(BaseModel):
@@ -415,6 +443,21 @@ async def ingest_files(request: IngestRequest):
         # so the zero-install exe needs no manual chromadb cleanup.
         collection = heal_collection_dimension(client, collection, collection_name, probe_vec)
 
+        # T-050 F1b: one index = one embedding model. A new model builds a new index; the
+        # old one is kept. Refuse to mix unless the caller forces it.
+        from ..core.embeddings import current_embedding_model_id
+
+        embed_model = current_embedding_model_id()
+        other_model = index_model_conflict(collection, embed_model)
+        if other_model and not request.force:
+            msg = (
+                f"Index '{collection_name}' was built with embedding model {other_model}; "
+                f"the current model is {embed_model}. A new model builds a new index (the old "
+                f"one is kept) — re-run with force=true to re-embed into this index on purpose."
+            )
+            task_manager.update_task(run_id, status="failed", message=msg)
+            raise HTTPException(409, msg)
+
         # Update task total steps
         task_manager.update_task(run_id, total_steps=len(file_paths), progress=10)
 
@@ -460,7 +503,7 @@ async def ingest_files(request: IngestRequest):
                 if (
                     not request.force
                     and not request.deep_synthesis
-                    and unchanged_in_index(collection, file_path.name, content_sha)
+                    and unchanged_in_index(collection, file_path.name, content_sha, embed_model)
                 ):
                     logger.info(f"Unchanged since last ingest, skipping {file_path.name} (T-050)")
                     unchanged_files += 1
@@ -532,6 +575,7 @@ async def ingest_files(request: IngestRequest):
                                     "chunk_index": j,
                                     "run_id": run_id,
                                     **({"content_sha256": content_sha} if content_sha else {}),
+                                    **({"embed_model": embed_model} if embed_model else {}),
                                 }
                                 for j in range(i, i + len(batch_chunks))
                             ]
@@ -1678,27 +1722,70 @@ async def adaptive_rag_query(request: AdaptiveRAGRequest, response: Response):
         raise HTTPException(500, f"Adaptive RAG failed: {str(e)}")
 
 
+_BACKGROUND_JOBS: set = set()  # strong refs so background tasks are not garbage-collected
+
+
 @router.post("/rag/correlate")
 async def manual_correlate(
     workspace: str = "default",
     threshold: float = 0.82,
     top_k: int = 32,
     use_ann: bool = True,
+    background: bool = False,
+    force: bool = False,
 ):
     """Manually trigger the correlation suite (Neural Spark) for a workspace.
 
     Raised default threshold 0.70 → 0.82 and added top_k (bounds edges per
     concept). Set use_ann=false to force the numpy fallback even when hnswlib
     is installed.
-    """
-    try:
-        from ..synthesis.correlation import run_full_correlation_suite
 
+    T-050 F6b: background=true returns at once with a task_id (poll
+    GET /api/tasks/{task_id}); a correlation can outlast any client read
+    timeout, and a held request is what started the C2 listener loss.
+    The suite is skipped when its inputs and embedding model are unchanged
+    (force=true re-runs it).
+    """
+    from ..synthesis.correlation import run_full_correlation_suite
+
+    if background:
+        task_id = str(uuid.uuid4())
+        task_manager.create_task(workspace, "correlate", task_id=task_id)
+        task_manager.update_task(task_id, message="correlating")
+
+        async def _job() -> None:
+            try:
+                res = await run_full_correlation_suite(
+                    workspace,
+                    threshold=threshold,
+                    top_k_per_concept=top_k,
+                    use_ann=use_ann,
+                    force=force,
+                    on_progress=lambda m: task_manager.update_task(task_id, message=m),
+                )
+                task_manager.update_task(
+                    task_id,
+                    status="completed",
+                    progress=100,
+                    message=json.dumps(res, default=str)[:2000],
+                    metadata={"result": res},
+                )
+            except Exception as e:  # recorded on the task; the poller reports it
+                logger.error("Background correlation failed: %s", e, exc_info=True)
+                task_manager.update_task(task_id, status="failed", message=f"Correlation failed: {e}")
+
+        job = asyncio.create_task(_job())
+        _BACKGROUND_JOBS.add(job)
+        job.add_done_callback(_BACKGROUND_JOBS.discard)
+        return {"status": "accepted", "task_id": task_id, "workspace": workspace}
+
+    try:
         results = await run_full_correlation_suite(
             workspace,
             threshold=threshold,
             top_k_per_concept=top_k,
             use_ann=use_ann,
+            force=force,
         )
         return {
             "status": "completed",

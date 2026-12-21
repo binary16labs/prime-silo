@@ -489,6 +489,19 @@ def _thinking_disabled(model: str, actual_model: str, workspace_id: str) -> bool
     return _operator_thinking_override(model, actual_model, workspace_id) is True
 
 
+def thinking_off_extra(model: Optional[str]) -> Dict[str, Any]:
+    """Request keys that turn hidden reasoning off for this model's server.
+
+    Qwen-style templates read chat_template_kwargs.enable_thinking. LM Studio ignores
+    that and honours reasoning_effort "none" (T-050 F6c: without it gemma-4-e4b-agent
+    returned its whole community-naming reply as reasoning, 0-char content).
+    """
+    extra: Dict[str, Any] = {"chat_template_kwargs": {"enable_thinking": False}}
+    if str(model or "").lower().startswith("lmstudio/"):
+        extra["reasoning_effort"] = "none"
+    return extra
+
+
 def _operator_thinking_override(model: str, actual_model: str, workspace_id: str):
     """Tri-state operator override from manifest.model_thinking: True ('off' →
     suppress), False ('on' → keep), or None (no explicit override → defer to the
@@ -612,7 +625,7 @@ async def call_model(
                 else:
                     messages[i]["content"] = "/no_think\n" + content
                 break
-        think_extra = {"chat_template_kwargs": {"enable_thinking": False}}
+        think_extra = thinking_off_extra(model)
 
     # 3. RESOLVE TIMEOUT
     actual_timeout = timeout

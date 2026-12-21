@@ -619,7 +619,22 @@ async def generate_code_graph(request: CodeGraphGenerateRequest, background_task
     manifest = load_manifest(request.workspace)
     deep_scan = getattr(manifest, "deep_scan", True)
 
+    # T-050 F6e: the scan, clustering, naming and layout run in the background after this
+    # returns. Register a task so a caller can wait for the REAL end; "code nodes exist"
+    # was true from earlier scans, so LONGVIEW correlated a half-written graph (C2).
+    task_manager.create_task(request.workspace, "code_scan", task_id=run_id)
+
+    def _step(step: str, progress: Optional[int] = None) -> None:
+        kw: Dict[str, Any] = {"message": step}  # current_step is an int field
+        if progress is not None:
+            kw["progress"] = progress
+        try:
+            task_manager.update_task(run_id, **kw)
+        except Exception:
+            pass
+
     async def _run_analyzer():
+        _step("analyzing", 5)
         try:
             # We use the actual workspace path
             ws_path = get_workspace_path(request.workspace)
@@ -632,19 +647,24 @@ async def generate_code_graph(request: CodeGraphGenerateRequest, background_task
                 analyzer.save_to_neo4j(request.workspace, run_id, name=request.name)
 
             await anyio.to_thread.run_sync(_analyze)
+            _step("clustering", 40)
 
             # --- PHASE 3: TOPOLOGICAL LOGIC (LPA Clustering) ---
             try:
                 from ..graph.clustering_service import ClusteringService
 
-                await ClusteringService.run_lpa_on_workspace(request.workspace)
+                await ClusteringService.run_lpa_on_workspace(
+                    request.workspace, on_progress=lambda s: _step(s)
+                )
                 logger.info(f"Clustering complete for {request.workspace}")
             except Exception as ce:
                 logger.error(f"Clustering failed: {ce}")
 
             logger.info(f"Code graph snapshot generated for {request.workspace} (ID: {run_id})")
+            task_manager.update_task(run_id, status="completed", progress=100, message="code graph ready")
         except Exception as e:
             logger.error(f"Code graph generation failed: {e}", exc_info=True)
+            task_manager.update_task(run_id, status="failed", message=f"code scan failed: {e}")
 
     background_tasks.add_task(_run_analyzer)
 

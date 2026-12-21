@@ -62,6 +62,7 @@ import {
   hitBackstop,
   innerTaskCapS
 } from "./lib/code_phase.mjs";
+import { cardModelCounts, modelMixVerdict, modelMixMessage } from "./lib/model_lineage.mjs";
 import { repairMarkdown, fallbackDiagrams } from "./lib/md_fences.mjs";
 import { appendLedger, readLedger, mapVerdicts, writeStatus, readStatus } from "./lib/ledger.mjs";
 import { sadGenerator } from "./lib/edition.mjs";
@@ -561,6 +562,19 @@ async function runMap({ deltaMode = false, limitOverride = null } = {}) {
   const limit = limitOverride ?? (Number(opt("limit", 0)) || Infinity);
   const verdicts = mapVerdicts();
   const fragmentSystem = prompt("window_fragment");
+
+  // T-050 F1b: one card set = one model's conclusions (owner rule 2026-12-21).
+  const byModel = cardModelCounts(stateDir("cards"));
+  const mix = modelMixVerdict(byModel, config.LONGVIEW_MODEL, flag("allow-model-mix"));
+  if (!mix.ok) {
+    console.error(modelMixMessage(byModel, config.LONGVIEW_MODEL, config.WORKSPACE));
+    appendLedger({ phase: "map", event: "error", error: "model_mix_refused", by_model: byModel });
+    process.exitCode = 2;
+    return;
+  }
+  if (mix.other > 0) {
+    appendLedger({ phase: "map", event: "model_mix_allowed", by_model: byModel, model: config.LONGVIEW_MODEL });
+  }
 
   const queue = inventory.filter((item) => {
     if (!fs.existsSync(evidencePath(item.id))) return false;

@@ -86,6 +86,9 @@ def _sha(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+MODEL = "lmstudio/nomic-test"
+
+
 def _collection(index):
     """index: {source: sha or None}; None = chunks exist but were written before the fix."""
     col = MagicMock()
@@ -97,6 +100,7 @@ def _collection(index):
         meta = {"source": src, "chunk_index": 0}
         if index[src]:
             meta["content_sha256"] = index[src]
+            meta["embed_model"] = MODEL  # F1b: chunks carry the model that embedded them
         return {"metadatas": [meta]}
 
     col.get.side_effect = get
@@ -106,14 +110,14 @@ def _collection(index):
 
 def test_unchanged_in_index_truth_table():
     col = _collection({"a.md": _sha("A"), "old.md": None})
-    assert rag_routes.unchanged_in_index(col, "a.md", _sha("A")) is True
-    assert rag_routes.unchanged_in_index(col, "a.md", _sha("A2")) is False   # content changed
-    assert rag_routes.unchanged_in_index(col, "old.md", _sha("X")) is False  # pre-fix chunk: re-embed once
-    assert rag_routes.unchanged_in_index(col, "new.md", _sha("N")) is False  # never indexed
-    assert rag_routes.unchanged_in_index(col, "a.md", "") is False           # unreadable file
+    assert rag_routes.unchanged_in_index(col, "a.md", _sha("A"), MODEL) is True
+    assert rag_routes.unchanged_in_index(col, "a.md", _sha("A2"), MODEL) is False   # content changed
+    assert rag_routes.unchanged_in_index(col, "old.md", _sha("X"), MODEL) is False  # pre-fix chunk: re-embed once
+    assert rag_routes.unchanged_in_index(col, "new.md", _sha("N"), MODEL) is False  # never indexed
+    assert rag_routes.unchanged_in_index(col, "a.md", "", MODEL) is False           # unreadable file
     boom = MagicMock()
     boom.get.side_effect = RuntimeError("chroma down")
-    assert rag_routes.unchanged_in_index(boom, "a.md", _sha("A")) is False   # error = re-ingest, never a silent skip
+    assert rag_routes.unchanged_in_index(boom, "a.md", _sha("A"), MODEL) is False   # error = re-ingest, never a silent skip
 
 
 @pytest.fixture
@@ -145,7 +149,8 @@ def _ingest(ws, files, index, **body):
          patch("benny.api.rag_routes.get_knowledge_collection", return_value=col), \
          patch("benny.api.rag_routes.heal_collection_dimension", side_effect=lambda c, coll, n, v: coll), \
          patch("benny.api.rag_routes.extract_structured_text", side_effect=lambda p: p.read_text(encoding="utf-8")) as ex, \
-         patch("benny.core.embeddings.get_embedding_sync", return_value=[0.1] * 768):
+         patch("benny.core.embeddings.get_embedding_sync", return_value=[0.1] * 768), \
+         patch("benny.core.embeddings.current_embedding_model_id", return_value=MODEL):
         r = TestClient(app).post("/api/rag/ingest", json={"workspace": "w", "files": sorted(files), **body})
     assert r.status_code == 200, r.text
     source_deletes = [c for c in col.delete.call_args_list if "where" in c.kwargs]

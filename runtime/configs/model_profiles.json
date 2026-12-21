@@ -1,7 +1,7 @@
 {
   "_comment": "Model capability profiles for thinking-aware routing. Layered: built-in defaults (benny/core/model_profiles.py) < this file < <workspace>/.benny/model_profiles.json (Agents screen). thinking: 'capable' = reasons but safe to /no_think (auto-suppressed for synthesis); 'fragile' = /no_think EMPTIES it, never suppress (FLM family); 'none' = not a reasoning model. Select the active profile per provider in 'providers'.",
   "schema": "prime-silo.model-profiles/1",
-  "suppress_thinking_roles": ["graph_synthesis"],
+  "suppress_thinking_roles": ["graph_synthesis", "community_naming"],
   "profiles": {
     "default": {
       "description": "Auto-suppress hidden reasoning for synthesis on thinking-capable models; never suppress fragile FLM models.",
@@ -11,6 +11,7 @@
         "deepseek-r1": { "thinking": "capable" },
         "deepseek-r1:8b": { "thinking": "capable" },
         "gemma-4-12b-qat": { "thinking": "capable" },
+        "gemma-4-e4b-agent": { "thinking": "capable" },
         "qwen3.5-9b-FLM": { "thinking": "fragile" },
         "qwen3-tk-4b-FLM": { "thinking": "fragile" },
         "Qwen3-8B-Instruct-FLM": { "thinking": "fragile" },

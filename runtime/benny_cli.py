@@ -380,6 +380,70 @@ async def _await_server_task(
         await sleep(poll_s)
 
 
+def _task_getter(client, api_base: str, headers: Dict[str, str], task_id: str):
+    """Build get_task() for _await_server_task against GET /api/tasks/{task_id}."""
+
+    async def _get_task():
+        try:
+            tr = await client.get(f"{api_base}/api/tasks/tasks/{task_id}", headers=headers, timeout=15.0)
+        except httpx.HTTPError:
+            return (0, {"status": "unreachable"})  # transient: counts as no progress
+        if tr.status_code != 200:
+            return (tr.status_code, None)  # 404 = missing; 5xx etc. = no movement
+        try:
+            return (200, tr.json())
+        except ValueError:
+            return (0, {"status": "unreachable"})
+
+    return _get_task
+
+
+def _task_wait_limits() -> Dict[str, float]:
+    return {
+        "stall_s": float(os.environ.get("BENNY_TASK_STALL_S", "1200")),
+        "cap_s": float(os.environ.get("BENNY_TASK_CAP_S", str(6 * 3600))),
+    }
+
+
+async def _wait_code_scan(client, api_base: str, headers: Dict[str, str], workspace: str, scan_run_id: str, **limits):
+    """T-050 F6e: wait for the scan's own server task (scan + clustering + naming + layout).
+
+    "Code nodes exist" was already true from earlier scans, so C2 moved on after 5 s and
+    correlated a half-written graph while the scan kept writing. Returns the task result,
+    or None when the server has no such task (older server: caller falls back to polling).
+    Raises RuntimeError when the scan fails, stalls or passes the cap.
+    """
+    if not scan_run_id:
+        return None
+    get_scan = _task_getter(client, api_base, headers, scan_run_id)
+    code, _first = await get_scan()
+    if code == 404:
+        return None
+    print(f"  code_scan: waiting for server task {scan_run_id} (scan, clustering, naming, layout)…", flush=True)
+    td = await _await_server_task(get_scan, scan_run_id, **{**_task_wait_limits(), **limits})
+    gr = await client.get(f"{api_base}/api/graph/code", headers=headers, params={"workspace": workspace}, timeout=60.0)
+    gr.raise_for_status()
+    return {
+        "code_nodes": len((gr.json() or {}).get("nodes", [])),
+        "run_id": scan_run_id,
+        "status": "complete",
+        "message": td.get("message", ""),
+    }
+
+
+async def _follow_correlate(client, api_base: str, headers: Dict[str, str], body: Dict[str, Any], **limits):
+    """T-050 F6b: follow a background correlation task to its end (or return a sync result)."""
+    corr_task = body.get("task_id") if body.get("status") == "accepted" else None
+    if not corr_task:
+        return body  # older server: ran synchronously
+    print(f"  semantic_correlate: following server task {corr_task}…", flush=True)
+    td = await _await_server_task(
+        _task_getter(client, api_base, headers, corr_task), corr_task, **{**_task_wait_limits(), **limits}
+    )
+    result = (td.get("metadata") or {}).get("result") or {}
+    return {**result, "task_id": corr_task, "status": result.get("status", "completed")}
+
+
 def _parse_skip_tasks(raw: Optional[str], known_ids: List[str]) -> set:
     """T-050 F1: parse --skip-tasks "a,b" into a set; an unknown id is an error, not a no-op."""
     wanted = {s.strip() for s in (raw or "").split(",") if s.strip()}
@@ -1043,7 +1107,13 @@ async def cmd_enrich(args: argparse.Namespace) -> int:  # noqa: C901 — intenti
                 raise await _diagnose_dead_server(e)
             r.raise_for_status()
             scan_run_id = r.json().get("run_id", "")
-            # Poll GET /api/graph/code until nodes appear
+            # T-050 F6e: wait for the scan's own task (scan + clustering + naming + layout).
+            # "Code nodes exist" was already true from earlier scans, so C2 moved on after
+            # 5 s and correlated a half-written graph while the scan kept writing.
+            waited = await _wait_code_scan(client, API_BASE, _H, args.workspace, scan_run_id)
+            if waited is not None:
+                return waited
+            # Older server without a scan task: legacy poll until nodes appear.
             for _attempt in range(72):
                 await asyncio.sleep(5)
                 try:
@@ -1169,11 +1239,13 @@ async def cmd_enrich(args: argparse.Namespace) -> int:  # noqa: C901 — intenti
                         "threshold": args.threshold,
                         "top_k":     getattr(args, "top_k", 32),
                         "use_ann":   str(getattr(args, "use_ann", True)).lower(),
+                        # T-050 F6b: never hold one request open for the whole suite.
+                        "background": "true",
                     },
                     timeout=httpx.Timeout(connect=10.0, read=1800.0, write=60.0, pool=10.0)
                 )
                 r.raise_for_status()
-                return r.json()
+                return await _follow_correlate(client, API_BASE, _H, r.json())
             except (httpx.ReadTimeout, httpx.RemoteProtocolError, httpx.ConnectError) as net_err:
                 # Fallback A: look for a correlation task on the task manager.
                 try:
