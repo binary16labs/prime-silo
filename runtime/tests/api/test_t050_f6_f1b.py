@@ -691,7 +691,9 @@ def test_safe_links_write_in_bounded_transactions():
     concepts = [{"id": i, "name": f"n{i}"} for i in range(4500)]
     symbols = [{"id": 100000 + i, "name": f"N{i}"} for i in range(4500)]
     rsess = MagicMock()
-    rsess.run.side_effect = [concepts, symbols]
+    no_scan = MagicMock()
+    no_scan.single.return_value = None  # no CodeScan: unscoped
+    rsess.run.side_effect = [concepts, no_scan, symbols]
     rctx = MagicMock()
     rctx.__enter__.return_value = rsess
     wsess = MagicMock()
@@ -721,3 +723,106 @@ def test_safe_correlation_uses_the_batched_path_and_returns_its_count():
          patch.object(corr, "_safe_links_batched", return_value=42) as batched:
         assert _a.run(corr.run_safe_correlation("w")) == 42
     batched.assert_called_once_with("w", ["Function"])
+
+
+# ── F6j correlation: newest snapshot only, cache keyed by the embedded text, progress ──
+
+
+def _rows(*dicts):
+    return [d for d in dicts]
+
+
+def test_symbol_without_summary_is_found_in_the_cache_again():
+    # replay: correlation embeds 'name: ' for a summary-less symbol; the old lookup keyed it 'name'
+    from benny.synthesis import engine
+
+    sess = MagicMock()
+    sess.run.side_effect = [
+        _rows(),  # Concept chunk
+        _rows({"name": "TaskManager", "summary": None, "embedding": [0.1, 0.2]}),  # CodeEntity chunk
+    ]
+    ctx = MagicMock()
+    ctx.__enter__.return_value = sess
+    with patch("benny.core.graph_db.read_session", return_value=ctx), patch.object(engine, "_ensure_name_indexes"):
+        got = engine._embedding_cache_lookup("w", ["TaskManager: "])
+    assert got == {"TaskManager: ": [0.1, 0.2]}
+    q = sess.run.call_args_list[1].args[0]
+    assert "MATCH (n:CodeEntity {workspace: $ws})" in q  # labelled, not a whole-workspace scan
+
+
+def test_cache_lookup_is_chunked_and_labelled():
+    from benny.synthesis import engine
+
+    sess = MagicMock()
+    sess.run.return_value = []
+    ctx = MagicMock()
+    ctx.__enter__.return_value = sess
+    texts = [f"c{i}" for i in range(4500)] + [f"s{i}: " for i in range(2500)]
+    with patch("benny.core.graph_db.read_session", return_value=ctx), patch.object(engine, "_ensure_name_indexes"):
+        engine._embedding_cache_lookup("w", texts)
+    sizes = [len(c.kwargs["names"]) for c in sess.run.call_args_list]
+    assert max(sizes) <= 2000 and len(sizes) == 4 + 2  # 7000 texts, 2500 symbol names
+    assert all(":" in c.args[0].split("{")[0] or "MATCH (n:" in c.args[0] for c in sess.run.call_args_list)
+
+
+def test_save_matches_a_summaryless_symbol_and_is_labelled():
+    from benny.synthesis import engine
+
+    sess = MagicMock()
+    ctx = MagicMock()
+    ctx.__enter__.return_value = sess
+    with patch("benny.core.graph_db.write_session", return_value=ctx):
+        engine._save_embedding_sync("w", "TaskManager: ", [0.5])
+    queries = [c.args[0] for c in sess.run.call_args_list]
+    assert all("MATCH (n {" not in q for q in queries)
+    sym = sess.run.call_args_list[1]
+    assert "coalesce(n.summary, '') = $summary" in sym.args[0]
+    assert sym.kwargs["name"] == "TaskManager" and sym.kwargs["summary"] == ""
+
+
+def test_each_distinct_text_is_embedded_once():
+    import asyncio as _a
+    from benny.synthesis import engine
+
+    seen = []
+
+    async def fake_missing(results, missing, *a, **k):
+        seen.extend(missing)
+        return results
+
+    with patch.object(engine, "_embed_missing", side_effect=fake_missing):
+        _a.run(engine.batch_embed_concepts(["a: ", "a: ", "b: "], workspace=None))
+    assert seen == ["a: ", "b: "]
+
+
+def test_correlation_reads_only_the_newest_snapshot():
+    import os
+    from benny.synthesis import correlation as corr
+
+    sess = MagicMock()
+    sess.run.return_value.single.return_value = {"id": "snap-new"}
+    clause, params = corr._symbol_scope(sess, "w")
+    assert clause == " AND s.snapshot_id = $snap" and params == {"snap": "snap-new"}
+    with patch.dict(os.environ, {"BENNY_CORRELATE_ALL_SNAPSHOTS": "1"}):
+        assert corr._symbol_scope(sess, "w") == ("", {})
+
+
+def test_aggressive_correlation_reports_embedding_progress():
+    import asyncio as _a
+    from benny.synthesis import correlation as corr
+
+    calls = []
+
+    async def fake_embed(texts, provider="local", workspace=None, event_callback=None):
+        from types import SimpleNamespace as NS
+
+        for i in range(1, 401):
+            await event_callback(NS(data={"current": i, "total": 400}))
+        return {}
+
+    progress = []
+    with patch.object(corr, "_fetch_inputs", return_value=(["Function"], [{"name": "a", "id": 1}], [{"name": "b", "summary": None, "id": 2, "type": "Function"}])), \
+         patch("benny.synthesis.engine.batch_embed_concepts", side_effect=fake_embed), \
+         patch.object(corr, "_top_k_hits", return_value=([], False)):
+        _a.run(corr.run_aggressive_correlation("w", on_progress=progress.append))
+    assert "concepts: embedded 200/400" in progress and "symbols: embedded 400/400" in progress

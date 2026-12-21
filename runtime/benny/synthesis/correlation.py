@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 
 SAFE_BATCH = 2000
+PROGRESS_EVERY = 200
 
 _SAFE_WRITE = """
 UNWIND $rows AS row
@@ -68,13 +69,15 @@ def _safe_links_batched(workspace: str, valid_types, batch: int = SAFE_BATCH) ->
                 workspace=workspace,
             )
         ]
+        scope, params = _symbol_scope(session, workspace)
         symbols = [
             {"id": r["id"], "name": r["name"]}
             for r in session.run(
-                "MATCH (s:CodeEntity {workspace: $workspace}) WHERE s.type IN $types "
+                "MATCH (s:CodeEntity {workspace: $workspace}) WHERE s.type IN $types" + scope + " "
                 "RETURN id(s) AS id, s.name AS name",
                 workspace=workspace,
                 types=list(valid_types),
+                **params,
             )
         ]
     pairs = _safe_pairs(concepts, symbols)
@@ -128,18 +131,45 @@ def _adapter_info(workspace: str):
     return adapter.get_valid_entity_types(), adapter.get_schema_mode()
 
 
+def _latest_snapshot(session, workspace: str) -> Optional[str]:
+    """The newest code scan of the workspace (T-050 F6j), or None (no scans / opted out).
+
+    Correlation is derived work: only new input re-derives it (owner rule 2026-12-21). Older code
+    snapshots keep the links they already have; the newest snapshot is the new input.
+    """
+    if os.getenv("BENNY_CORRELATE_ALL_SNAPSHOTS", "").strip() in ("1", "true", "yes"):
+        return None
+    rec = session.run(
+        "MATCH (s:CodeScan {workspace: $workspace}) RETURN s.scan_id AS id "
+        "ORDER BY s.created_at DESC LIMIT 1",
+        workspace=workspace,
+    ).single()
+    return rec["id"] if rec and rec["id"] else None
+
+
+def _symbol_scope(session, workspace: str):
+    """(extra WHERE clause, params) limiting CodeEntities to the newest snapshot, if there is one."""
+    snap = _latest_snapshot(session, workspace)
+    if not snap:
+        return "", {}
+    return " AND s.snapshot_id = $snap", {"snap": snap}
+
+
 def _fetch_inputs(workspace: str):
     """Blocking: the concepts and code symbols correlation compares (worker thread only)."""
     valid_types, _mode = _adapter_info(workspace)
-    type_list = ", ".join(f"'{t}'" for t in valid_types)
     concept_query = "MATCH (c:Concept {workspace: $workspace}) RETURN c.name as name, id(c) as id"
-    symbol_query = (
-        f"MATCH (s:CodeEntity {{workspace: $workspace}}) WHERE s.type IN [{type_list}] "
-        "RETURN s.name as name, s.summary as summary, id(s) as id, s.type as type"
-    )
     with read_session() as session:
+        scope, params = _symbol_scope(session, workspace)
+        symbol_query = (
+            "MATCH (s:CodeEntity {workspace: $workspace}) WHERE s.type IN $types" + scope + " "
+            "RETURN s.name as name, s.summary as summary, id(s) as id, s.type as type"
+        )
         concepts = [dict(r) for r in session.run(concept_query, workspace=workspace)]
-        symbols = [dict(r) for r in session.run(symbol_query, workspace=workspace)]
+        symbols = [
+            dict(r)
+            for r in session.run(symbol_query, workspace=workspace, types=list(valid_types), **params)
+        ]
     return valid_types, concepts, symbols
 
 
@@ -149,6 +179,7 @@ async def run_aggressive_correlation(
     threshold: float = 0.82,
     top_k_per_concept: int = 32,
     use_ann: bool = True,
+    on_progress=None,
 ) -> int:
     """
     Connects Concepts to Code Symbols using embedding cosine similarity.
@@ -191,9 +222,23 @@ async def run_aggressive_correlation(
 
     # 2. Compute embeddings
     logger.info("Aggressive Correlation: Generating embeddings for %d concepts...", len(concepts))
+    def _progress_cb(label: str):
+        # T-050 F6j: embedding is the long part; report every PROGRESS_EVERY items.
+        async def _cb(ev) -> None:
+            data = getattr(ev, "data", None) or {}
+            cur, tot = data.get("current", 0), data.get("total", 0)
+            if on_progress and (cur % PROGRESS_EVERY == 0 or cur == tot):
+                try:
+                    on_progress(f"{label}: embedded {cur}/{tot}")
+                except Exception:
+                    pass
+
+        return _cb
+
     concept_names = [c["name"] for c in concepts]
     concept_embeddings_kv = await batch_embed_concepts(
-        concept_names, provider="local", workspace=workspace
+        concept_names, provider="local", workspace=workspace,
+        event_callback=_progress_cb("concepts"),
     )
 
     logger.info(
@@ -202,8 +247,11 @@ async def run_aggressive_correlation(
     )
     symbol_texts = [f"{s['name']}: {s.get('summary', '') or ''}" for s in symbols]
     symbol_embeddings_kv = await batch_embed_concepts(
-        symbol_texts, provider="local", workspace=workspace
+        symbol_texts, provider="local", workspace=workspace,
+        event_callback=_progress_cb("symbols"),
     )
+    if on_progress:
+        on_progress("nearest-neighbour search")
 
     logger.info("Aggressive Correlation: Embeddings generated. Running kNN search...")
 
@@ -496,6 +544,7 @@ async def run_full_correlation_suite(
         threshold=threshold,
         top_k_per_concept=top_k_per_concept,
         use_ann=use_ann,
+        on_progress=_say,
     )
 
     total = safe_count + aggressive_count

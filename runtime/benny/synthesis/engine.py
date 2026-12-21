@@ -1119,21 +1119,25 @@ def _save_embedding_sync(workspace: str, concept: str, embedding: List[float]) -
     other in-flight embedding requests to hit their connect timeout."""
     from ..core.graph_db import write_session
 
-    is_symbol = ": " in concept
-    name = concept.split(": ")[0] if is_symbol else concept
-    summary = concept.split(": ")[1] if is_symbol else None
+    # T-050 F6j: labelled + indexed (was a label-less scan of the whole workspace per vector), and a
+    # symbol with no summary ('name: ') now matches its node (summary '' == null).
     with write_session() as w_session:
         w_session.run(
-            """
-            MATCH (n {workspace: $ws, name: $name})
-            WHERE ($summary IS NULL OR n.summary = $summary)
-            SET n.embedding = $embedding
-            """,
+            "MATCH (n:Concept {workspace: $ws, name: $name}) SET n.embedding = $embedding",
             ws=workspace,
-            name=name,
-            summary=summary,
+            name=concept,
             embedding=embedding,
         )
+        if ": " in concept:
+            name, summary = _split_symbol(concept)
+            w_session.run(
+                "MATCH (n:CodeEntity {workspace: $ws, name: $name}) "
+                "WHERE coalesce(n.summary, '') = $summary SET n.embedding = $embedding",
+                ws=workspace,
+                name=name,
+                summary=summary,
+                embedding=embedding,
+            )
 
 
 async def _get_generic_local_embedding(text: str, provider: str, model: str = None) -> List[float]:
@@ -1235,7 +1239,8 @@ async def batch_embed_concepts(
         results.update(await asyncio.to_thread(_embedding_cache_lookup, workspace, concepts))
         logger.info("Embedding Cache: found %d/%d vectors in Neo4j", len(results), len(concepts))
 
-    missing_concepts = [c for c in concepts if c not in results]
+    # T-050 F6j: each distinct text is embedded once (code names repeat across files)
+    missing_concepts = list(dict.fromkeys(c for c in concepts if c not in results))
     if not missing_concepts:
         return results
     return await _embed_missing(
@@ -1243,32 +1248,81 @@ async def batch_embed_concepts(
     )
 
 
+CACHE_CHUNK = 2000
+_NAME_INDEXES_READY = False
+
+
+def _symbol_key(name: Any, summary: Any) -> str:
+    """The text correlation embeds for a code symbol — the cache key must be exactly this."""
+    return f"{name}: {summary or ''}"
+
+
+def _split_symbol(text: str):
+    """'name: summary' -> (name, summary); summary '' when absent. Splits on the FIRST ': ' only."""
+    name, _sep, summary = text.partition(": ")
+    return name, summary
+
+
+def _ensure_name_indexes() -> None:
+    """(workspace, name) indexes so cache reads and writes are lookups, not 400k-node scans."""
+    global _NAME_INDEXES_READY
+    if _NAME_INDEXES_READY:
+        return
+    from ..core.graph_db import write_session
+
+    try:
+        with write_session() as session:
+            session.run(
+                "CREATE INDEX concept_ws_name IF NOT EXISTS FOR (n:Concept) ON (n.workspace, n.name)"
+            )
+            session.run(
+                "CREATE INDEX code_entity_ws_name IF NOT EXISTS FOR (n:CodeEntity) ON (n.workspace, n.name)"
+            )
+        _NAME_INDEXES_READY = True
+    except Exception as e:  # an index is a speed-up, never a reason to fail
+        logger.warning("Embedding cache indexes not created: %s", e)
+
+
 def _embedding_cache_lookup(workspace: str, concepts: List[str]) -> Dict[str, List[float]]:
-    """Blocking Neo4j lookup of stored vectors (worker thread only)."""
+    """Blocking Neo4j lookup of stored vectors (worker thread only).
+
+    T-050 F6j (C2, 2026-12-21): the old query was one label-less MATCH over the whole workspace
+    (~400k nodes) with two list-membership tests per node, and it keyed a symbol with no summary
+    as 'name' while correlation embeds 'name: ' — so code vectors were never found again and every
+    run re-embedded every symbol. Now: labelled, indexed, chunked, keyed by the embedded text.
+    """
     from ..core.graph_db import read_session
 
+    _ensure_name_indexes()
     results: Dict[str, List[float]] = {}
     wanted = set(concepts)
+    plain = sorted(wanted)
+    symbol_names = sorted({_split_symbol(t)[0] for t in wanted if ": " in t})
+
+    def _ok(vec) -> bool:
+        # A zero vector is a persisted embed FAILURE — treat as a cache miss.
+        return bool(vec) and any(vec)
+
     with read_session() as session:
-        # We check both Concepts (by name) and CodeEntities (by name: summary)
-        # This is a broad check for anything in the workspace with an embedding.
-        query = """
-        MATCH (n {workspace: $ws})
-        WHERE n.embedding IS NOT NULL AND (n.name IN $names OR (n.name + ': ' + coalesce(n.summary, '')) IN $names)
-        RETURN n.name as name, n.summary as summary, n.embedding as embedding
-        """
-        cache_res = session.run(query, ws=workspace, names=concepts)
-        for rec in cache_res:
-            # A zero vector is a persisted embed FAILURE (the except branch
-            # below used to leak them into storage) — treat as cache miss or
-            # merge/similarity silently degenerate to 0 pairs forever.
-            if not rec["embedding"] or not any(rec["embedding"]):
-                continue
-            key = rec["name"]
-            # Match the 'name: summary' format used in correlation
-            if rec["summary"] and f"{rec['name']}: {rec['summary']}" in wanted:
-                key = f"{rec['name']}: {rec['summary']}"
-            results[key] = rec["embedding"]
+        for i in range(0, len(plain), CACHE_CHUNK):
+            for rec in session.run(
+                "MATCH (n:Concept {workspace: $ws}) WHERE n.name IN $names AND n.embedding IS NOT NULL "
+                "RETURN n.name AS name, n.embedding AS embedding",
+                ws=workspace,
+                names=plain[i : i + CACHE_CHUNK],
+            ):
+                if _ok(rec["embedding"]):
+                    results[rec["name"]] = rec["embedding"]
+        for i in range(0, len(symbol_names), CACHE_CHUNK):
+            for rec in session.run(
+                "MATCH (n:CodeEntity {workspace: $ws}) WHERE n.name IN $names AND n.embedding IS NOT NULL "
+                "RETURN n.name AS name, n.summary AS summary, n.embedding AS embedding",
+                ws=workspace,
+                names=symbol_names[i : i + CACHE_CHUNK],
+            ):
+                key = _symbol_key(rec["name"], rec["summary"])
+                if key in wanted and key not in results and _ok(rec["embedding"]):
+                    results[key] = rec["embedding"]
     return results
 
 
