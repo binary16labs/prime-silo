@@ -334,6 +334,9 @@ def test_code_scan_registers_a_task_and_completes_it_after_clustering():
     statuses = [k.get("status") for _a, k in tmg.update_task.call_args_list]
     assert order == ["scan", "cluster"] and statuses[-1] == "completed"
     assert any(k.get("message") == "naming 1/1" for _a, k in tmg.update_task.call_args_list)
+    # F6f: the long stages report progress into the same task
+    assert callable(an.return_value.analyze_workspace.call_args.kwargs.get("on_progress"))
+    assert callable(an.return_value.save_to_neo4j.call_args.kwargs.get("on_progress"))
 
 
 def _client(routes):
@@ -549,3 +552,56 @@ def test_correlation_database_work_runs_off_the_event_loop():
 
     asyncio.run(go())
     assert seen["fetch"] != seen["loop"] and seen["load"] != seen["loop"]
+
+
+# ── F6f code scan writes in batches and reports progress ─────────────────────
+
+
+def _analyzer_with(n_nodes, n_edges):
+    from benny.graph import code_analyzer as ca
+
+    an = ca.CodeGraphAnalyzer.__new__(ca.CodeGraphAnalyzer)
+    an.workspace_root = "."
+    an.nodes = {f"n{i}": ca.CodeNode(f"n{i}", f"name{i}", "Function", f"f{i}.py") for i in range(n_nodes)}
+    an.edges = [ca.CodeEdge(f"n{i}", f"n{i + 1}", "CALLS") for i in range(n_edges)]
+    return an
+
+
+def test_scan_save_is_batched_and_reports_progress():
+    an = _analyzer_with(1200, 1001)
+    session = MagicMock()
+    ctx = MagicMock()
+    ctx.__enter__.return_value = session
+    progress = []
+    with patch("benny.core.graph_db.write_session", return_value=ctx), \
+         patch("benny.core.graph_db.create_code_scan"):
+        an.save_to_neo4j("w", "snap", on_progress=progress.append, batch_size=500)
+    unwinds = [c for c in session.run.call_args_list if "UNWIND $rows" in c.args[0]]
+    assert len(unwinds) == 3 + 3  # ceil(1200/500) node batches + ceil(1001/500) edge batches
+    assert sum(len(c.kwargs["rows"]) for c in unwinds[:3]) == 1200
+    assert progress[2] == "saving nodes: 1200/1200" and progress[-1] == "saving links: 1001/1001"
+    assert any("CREATE INDEX" in c.args[0] for c in session.run.call_args_list)
+
+
+def test_scan_analysis_reports_progress_every_100_files(tmp_path):
+    from benny.graph import code_analyzer as ca
+
+    for i in range(250):
+        (tmp_path / f"f{i}.txt").write_bytes(b"x")
+    an = ca.CodeGraphAnalyzer(str(tmp_path))
+    progress = []
+    an.analyze_workspace("", deep_scan=False, on_progress=progress.append)
+    assert progress == ["analyzing: 100 files", "analyzing: 200 files"]
+
+
+def test_scan_save_default_is_batched_not_row_by_row():
+    # the route calls save_to_neo4j without batch_size: the default must batch
+    an = _analyzer_with(1200, 0)
+    session = MagicMock()
+    ctx = MagicMock()
+    ctx.__enter__.return_value = session
+    with patch("benny.core.graph_db.write_session", return_value=ctx), \
+         patch("benny.core.graph_db.create_code_scan"):
+        an.save_to_neo4j("w", "snap")
+    unwinds = [c for c in session.run.call_args_list if "UNWIND $rows" in c.args[0]]
+    assert 1 <= len(unwinds) <= 3

@@ -19,6 +19,7 @@ import {
   trackNotListening
 } from "../scripts/longview/lib/infra_state.mjs";
 import { cardModelCounts, modelMixMessage, modelMixVerdict } from "../scripts/longview/lib/model_lineage.mjs";
+import { desiredCodeSrc, ensureJunction, junctionPlan } from "../scripts/longview/lib/code_src.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 let n = 0;
@@ -151,6 +152,55 @@ await t("map wiring: the guard runs before the queue and stops the phase", () =>
   const queue = src.indexOf("const queue = inventory.filter");
   assert.ok(guard > 0 && guard < queue, "guard must run before the map queue is built");
   assert.match(src.slice(guard, queue), /if \(!mix\.ok\)[\s\S]*return;/);
+});
+
+// ── F6g ──────────────────────────────────────────────────────────────────────
+await t("code source is explicit: env wins, else the repo running the pipeline", () => {
+  assert.equal(desiredCodeSrc({ LONGVIEW_CODE_SRC: "C:/x/C2" }, "C:/y/T050b"), path.resolve("C:/x/C2"));
+  assert.equal(desiredCodeSrc({}, "C:/y/T050b"), path.resolve("C:/y/T050b"));
+});
+
+await t("replay 11-17 link: a junction to the wrong tree is re-pointed; its old target is untouched", () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "lv-src-"));
+  const oldTree = path.join(d, "onedrive-main");
+  const newTree = path.join(d, "C2");
+  fs.mkdirSync(oldTree);
+  fs.mkdirSync(newTree);
+  fs.writeFileSync(path.join(oldTree, "keep.txt"), "must survive");
+  const link = path.join(d, "prime-silo");
+  fs.symlinkSync(oldTree, link, "junction");
+  assert.equal(junctionPlan(link, newTree).action, "retarget");
+  const r = ensureJunction(link, newTree);
+  assert.equal(r.ok, true);
+  assert.equal(r.action, "retarget");
+  assert.equal(junctionPlan(link, newTree).action, "keep");
+  assert.equal(fs.readFileSync(path.join(oldTree, "keep.txt"), "utf8"), "must survive");
+});
+
+await t("a real folder in the link place is refused, never deleted", () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "lv-src-"));
+  const real = path.join(d, "prime-silo");
+  fs.mkdirSync(real);
+  fs.writeFileSync(path.join(real, "x.txt"), "x");
+  const r = ensureJunction(real, d);
+  assert.equal(r.ok, false);
+  assert.equal(r.action, "refuse");
+  assert.ok(fs.existsSync(path.join(real, "x.txt")));
+});
+
+await t("missing link is created", () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "lv-src-"));
+  const tree = path.join(d, "C2");
+  fs.mkdirSync(tree);
+  const r = ensureJunction(path.join(d, "prime-silo"), tree);
+  assert.equal(r.ok, true);
+  assert.equal(r.action, "create");
+});
+
+await t("runCode wiring: the link is ensured every run, not only when missing", () => {
+  const src = fs.readFileSync(path.join(root, "scripts/longview/longview.mjs"), "utf8");
+  assert.match(src, /const link = ensureJunction\(target, codeSrc\);/);
+  assert.doesNotMatch(src, /if \(!fs\.existsSync\(target\)\) \{\s*\/\/ Junction/);
 });
 
 console.log(`${n} passed`);

@@ -62,6 +62,7 @@ import {
   hitBackstop,
   innerTaskCapS
 } from "./lib/code_phase.mjs";
+import { desiredCodeSrc, ensureJunction } from "./lib/code_src.mjs";
 import { cardModelCounts, modelMixVerdict, modelMixMessage } from "./lib/model_lineage.mjs";
 import { repairMarkdown, fallbackDiagrams } from "./lib/md_fences.mjs";
 import { appendLedger, readLedger, mapVerdicts, writeStatus, readStatus } from "./lib/ledger.mjs";
@@ -1543,17 +1544,18 @@ async function runCode() {
   const srcRoot = workspaceDir("src");
   const target = path.join(srcRoot, "prime-silo");
   fs.mkdirSync(srcRoot, { recursive: true });
-  if (!fs.existsSync(target)) {
-    // Junction (no admin needed on Windows), so the scan sees the live repo.
-    const r = spawnSync("cmd", ["/c", "mklink", "/J", target, projectRoot], { encoding: "utf8" });
-    if (!fs.existsSync(target)) {
-      console.log(`[code] junction failed (${(r.stderr || "").trim()}) — skipping code graph`);
-      appendLedger({ phase: "code", ok: false, error: "junction failed" });
-      process.exitCode = 1; // the pipeline's stage gate must see this as a failure
-      return;
-    }
-    console.log(`[code] junction: ${target} → ${projectRoot}`);
+  // T-050 F6g: scan the code this run is about (LONGVIEW_CODE_SRC, else this repo), and
+  // re-point a link left by an earlier run — it pointed at the OneDrive tree since 11-17.
+  const codeSrc = desiredCodeSrc(process.env, projectRoot);
+  const link = ensureJunction(target, codeSrc);
+  if (!link.ok) {
+    console.log(`[code] code source link failed (${link.reason || link.action}) — ${target} → ${codeSrc}`);
+    appendLedger({ phase: "code", ok: false, error: `code source link: ${link.reason || link.action}` });
+    process.exitCode = 1; // the pipeline's stage gate must see this as a failure
+    return;
   }
+  console.log(`[code] code source: ${target} → ${codeSrc} (${link.action}${link.previous ? `, was ${link.previous}` : ""})`);
+  appendLedger({ phase: "code", event: "code_source", target: codeSrc, action: link.action, previous: link.previous || null });
   writeStatus({ phase: "code" });
   const started = Date.now();
   console.log("[code] benny enrich (Tree-Sitter scan → code graph → correlate)…");

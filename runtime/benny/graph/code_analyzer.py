@@ -13,6 +13,10 @@ from benny.core.workspace import load_manifest
 
 logger = logging.getLogger(__name__)
 
+# T-050 F6f: progress cadence and write batch size for the code scan.
+PROGRESS_EVERY_FILES = 100
+SAVE_BATCH = 500
+
 # --- Language Setup ---
 LANGUAGES = {
     ".py": Language(tspython.language()),
@@ -169,11 +173,18 @@ class CodeGraphAnalyzer:
             return f"{rel_path}::{name}".replace("\\", "/")
         return rel_path.replace("\\", "/")
 
-    def analyze_workspace(self, sub_dir: str = "", deep_scan: bool = True) -> Dict[str, Any]:
-        """Recursively analyze the workspace starting from sub_dir"""
+    def analyze_workspace(
+        self, sub_dir: str = "", deep_scan: bool = True, on_progress=None
+    ) -> Dict[str, Any]:
+        """Recursively analyze the workspace starting from sub_dir.
+
+        on_progress(msg) is called every PROGRESS_EVERY_FILES files (T-050 F6f) so a
+        long scan shows it is alive; a caller's stall detector needs real movement.
+        """
         start_path = self.workspace_root / sub_dir
         if not start_path.exists():
             raise ValueError(f"Path does not exist: {start_path}")
+        seen_files = 0
 
         for root, dirs, files in os.walk(start_path):
             # Dynamic Ignore Check for Directories
@@ -202,6 +213,9 @@ class CodeGraphAnalyzer:
                     continue
 
                 ext = os.path.splitext(file)[1].lower()
+                seen_files += 1
+                if on_progress and seen_files % PROGRESS_EVERY_FILES == 0:
+                    on_progress(f"analyzing: {seen_files} files")
                 if ext in self.parsers:
                     file_node_id = self._analyze_file(full_path, ext, deep_scan=deep_scan)
                     # Link Folder -> File
@@ -340,62 +354,94 @@ class CodeGraphAnalyzer:
 
         return file_node_id
 
-    def save_to_neo4j(self, workspace: str, snapshot_id: str, name: Optional[str] = None):
-        """Sync the analyzed graph to Neo4j as a unique snapshot"""
+    def save_to_neo4j(
+        self,
+        workspace: str,
+        snapshot_id: str,
+        name: Optional[str] = None,
+        on_progress=None,
+        batch_size: int = SAVE_BATCH,
+    ):
+        """Sync the analyzed graph to Neo4j as a unique snapshot.
+
+        T-050 F6f (C2, 2026-12-21): this used one round trip per node and per edge (tens of
+        thousands for prime-silo) and matched edge ends with no index on CodeEntity.id. Rows
+        now go in UNWIND batches of batch_size, behind an index, with progress per batch.
+        """
         from ..core.graph_db import create_code_scan, write_session
 
         # 1. Register the scan snapshot
         create_code_scan(snapshot_id, workspace, str(self.workspace_root), name)
 
+        node_rows = [
+            {
+                "id": node.id,
+                "name": node.name,
+                "type": node.type,
+                "path": node.file_path,
+                "ast_start": node.ast_range_start,
+                "ast_end": node.ast_range_end,
+            }
+            for node in self.nodes.values()
+        ]
+        edge_rows = [{"src": e.source, "tgt": e.target, "rel_type": e.type} for e in self.edges]
+
         with write_session() as session:
+            try:
+                session.run(
+                    "CREATE INDEX code_entity_scan_id IF NOT EXISTS "
+                    "FOR (n:CodeEntity) ON (n.id, n.workspace, n.snapshot_id)"
+                )
+            except Exception as e:  # an index is a speed-up, never a reason to fail the scan
+                logger.warning("CodeEntity index not created: %s", e)
+
             # 2. Add CodeEntity Nodes and link to Concepts
-            for node in self.nodes.values():
+            for i in range(0, len(node_rows), batch_size):
                 session.run(
                     """
-                    MERGE (n:CodeEntity {id: $id, workspace: $ws, snapshot_id: $snap})
-                    ON CREATE SET n.name = $name, n.type = $type, n.file_path = $path,
+                    UNWIND $rows AS row
+                    MERGE (n:CodeEntity {id: row.id, workspace: $ws, snapshot_id: $snap})
+                    ON CREATE SET n.name = row.name, n.type = row.type, n.file_path = row.path,
                                   n.created_at = datetime(),
-                                  n.ast_range_start = $ast_start,
-                                  n.ast_range_end   = $ast_end
-                    ON MATCH SET  n.name = $name, n.type = $type, n.file_path = $path,
+                                  n.ast_range_start = row.ast_start,
+                                  n.ast_range_end   = row.ast_end
+                    ON MATCH SET  n.name = row.name, n.type = row.type, n.file_path = row.path,
                                   n.updated_at = datetime(),
-                                  n.ast_range_start = $ast_start,
-                                  n.ast_range_end   = $ast_end
-                    WITH n
+                                  n.ast_range_start = row.ast_start,
+                                  n.ast_range_end   = row.ast_end
+                    WITH n, row
                     // Auto-align Documentation nodes to Document label for Knowledge Graph unify
-                    FOREACH (ignoreMe IN CASE WHEN $type = 'Documentation' THEN [1] ELSE [] END | SET n:Document)
+                    FOREACH (ignoreMe IN CASE WHEN row.type = 'Documentation' THEN [1] ELSE [] END | SET n:Document)
 
-                    MERGE (c:Concept {name: $name, workspace: $ws})
+                    MERGE (c:Concept {name: row.name, workspace: $ws})
                     ON CREATE SET c.node_type = 'Concept', c.created_at = datetime()
                     ON MATCH SET  c.updated_at = datetime()
                     MERGE (n)-[:REPRESENTS]->(c)
                 """,
-                    id=node.id,
+                    rows=node_rows[i : i + batch_size],
                     ws=workspace,
-                    name=node.name,
-                    type=node.type,
-                    path=node.file_path,
                     snap=snapshot_id,
-                    ast_start=node.ast_range_start,
-                    ast_end=node.ast_range_end,
                 )
+                if on_progress:
+                    on_progress(f"saving nodes: {min(i + batch_size, len(node_rows))}/{len(node_rows)}")
 
             # 3. Add internal code relationships (DEFINES, CALLS, etc)
-            for edge in self.edges:
+            for i in range(0, len(edge_rows), batch_size):
                 session.run(
                     """
-                    MATCH (s:CodeEntity {id: $src, workspace: $ws, snapshot_id: $snap})
-                    MATCH (t:CodeEntity {id: $tgt, workspace: $ws, snapshot_id: $snap})
-                    MERGE (s)-[r:CODE_REL {type: $rel_type}]->(t)
+                    UNWIND $rows AS row
+                    MATCH (s:CodeEntity {id: row.src, workspace: $ws, snapshot_id: $snap})
+                    MATCH (t:CodeEntity {id: row.tgt, workspace: $ws, snapshot_id: $snap})
+                    MERGE (s)-[r:CODE_REL {type: row.rel_type}]->(t)
                     ON CREATE SET r.snapshot_id = $snap, r.created_at = datetime()
                     ON MATCH SET  r.snapshot_id = $snap, r.updated_at = datetime()
                 """,
-                    src=edge.source,
-                    tgt=edge.target,
+                    rows=edge_rows[i : i + batch_size],
                     ws=workspace,
-                    rel_type=edge.type,
                     snap=snapshot_id,
                 )
+                if on_progress:
+                    on_progress(f"saving links: {min(i + batch_size, len(edge_rows))}/{len(edge_rows)}")
 
 
 def get_workspace_graph(

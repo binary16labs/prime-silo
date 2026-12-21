@@ -642,9 +642,9 @@ async def generate_code_graph(request: CodeGraphGenerateRequest, background_task
             # Offload CPU-bound analyzer to a thread
             def _analyze():
                 analyzer = CodeGraphAnalyzer(str(ws_path))
-                analyzer.analyze_workspace(request.root_dir, deep_scan=deep_scan)
+                analyzer.analyze_workspace(request.root_dir, deep_scan=deep_scan, on_progress=_step)
                 # Save as a distinct snapshot
-                analyzer.save_to_neo4j(request.workspace, run_id, name=request.name)
+                analyzer.save_to_neo4j(request.workspace, run_id, name=request.name, on_progress=_step)
 
             await anyio.to_thread.run_sync(_analyze)
             _step("clustering", 40)
