@@ -672,3 +672,52 @@ def test_layout_progress_reaches_the_scan_task():
     from benny.graph import clustering_service
 
     assert "GravityIndex(workspace, on_progress=on_progress)" in inspect.getsource(clustering_service)
+
+
+# ── F6i safe correlation: streamed join, bounded write transactions ──────────
+
+
+def test_safe_pairs_match_names_case_insensitively_only():
+    from benny.synthesis.correlation import _safe_pairs
+
+    concepts = [{"id": 1, "name": "TaskManager"}, {"id": 2, "name": "graph"}, {"id": 3, "name": None}]
+    symbols = [{"id": 10, "name": "taskmanager"}, {"id": 11, "name": "Graph"}, {"id": 12, "name": "other"}]
+    assert _safe_pairs(concepts, symbols) == [{"c": 1, "s": 10}, {"c": 2, "s": 11}]
+
+
+def test_safe_links_write_in_bounded_transactions():
+    from benny.synthesis import correlation as corr
+
+    concepts = [{"id": i, "name": f"n{i}"} for i in range(4500)]
+    symbols = [{"id": 100000 + i, "name": f"N{i}"} for i in range(4500)]
+    rsess = MagicMock()
+    rsess.run.side_effect = [concepts, symbols]
+    rctx = MagicMock()
+    rctx.__enter__.return_value = rsess
+    wsess = MagicMock()
+    wsess.run.return_value.single.side_effect = lambda: {"links": 0}
+    wctx = MagicMock()
+    wctx.__enter__.return_value = wsess
+    with patch.object(corr, "read_session", return_value=rctx), patch.object(corr, "write_session", return_value=wctx):
+        corr._safe_links_batched("w", ["Function"])
+    sizes = [len(c.kwargs["rows"]) for c in wsess.run.call_args_list]
+    assert sizes == [2000, 2000, 500]
+
+
+def test_safe_correlation_has_no_cartesian_query():
+    import inspect
+    from benny.synthesis import correlation as corr
+
+    src = inspect.getsource(corr.run_safe_correlation) + corr._SAFE_WRITE
+    assert "MATCH (s:CodeEntity {{workspace: $workspace}})\n    WHERE" not in src
+    assert "UNWIND $rows AS row" in corr._SAFE_WRITE
+
+
+def test_safe_correlation_uses_the_batched_path_and_returns_its_count():
+    import asyncio as _a
+    from benny.synthesis import correlation as corr
+
+    with patch.object(corr, "_adapter_info", return_value=(["Function"], "property-based")), \
+         patch.object(corr, "_safe_links_batched", return_value=42) as batched:
+        assert _a.run(corr.run_safe_correlation("w")) == 42
+    batched.assert_called_once_with("w", ["Function"])

@@ -24,6 +24,68 @@ from ..governance.aer_decorator import aer_tracked
 logger = logging.getLogger(__name__)
 
 
+SAFE_BATCH = 2000
+
+_SAFE_WRITE = """
+UNWIND $rows AS row
+MATCH (c) WHERE id(c) = row.c
+MATCH (s) WHERE id(s) = row.s
+MERGE (c)-[r:CORRELATES_WITH]->(s)
+ON CREATE SET
+    r.strategy    = 'safe',
+    r.confidence  = 1.0,
+    r.rationale   = 'Exact name match between Concept and CodeEntity',
+    r.created_at  = timestamp()
+ON MATCH SET
+    r.strategy    = 'safe',
+    r.confidence  = 1.0,
+    r.rationale   = 'Exact name match between Concept and CodeEntity',
+    r.updated_at  = timestamp()
+RETURN count(r) AS links
+"""
+
+
+def _safe_pairs(concepts, symbols) -> List[Dict[str, int]]:
+    """Concept/CodeEntity id pairs whose names match case-insensitively (exact, zero false positives)."""
+    by_name: Dict[str, List[int]] = {}
+    for c in concepts:
+        if c.get("name"):
+            by_name.setdefault(str(c["name"]).lower(), []).append(c["id"])
+    pairs: List[Dict[str, int]] = []
+    for s in symbols:
+        if s.get("name"):
+            for c_id in by_name.get(str(s["name"]).lower(), ()):
+                pairs.append({"c": c_id, "s": s["id"]})
+    return pairs
+
+
+def _safe_links_batched(workspace: str, valid_types, batch: int = SAFE_BATCH) -> int:
+    with read_session() as session:
+        concepts = [
+            {"id": r["id"], "name": r["name"]}
+            for r in session.run(
+                "MATCH (c:Concept {workspace: $workspace}) RETURN id(c) AS id, c.name AS name",
+                workspace=workspace,
+            )
+        ]
+        symbols = [
+            {"id": r["id"], "name": r["name"]}
+            for r in session.run(
+                "MATCH (s:CodeEntity {workspace: $workspace}) WHERE s.type IN $types "
+                "RETURN id(s) AS id, s.name AS name",
+                workspace=workspace,
+                types=list(valid_types),
+            )
+        ]
+    pairs = _safe_pairs(concepts, symbols)
+    links = 0
+    with write_session() as session:
+        for i in range(0, len(pairs), batch):
+            rec = session.run(_SAFE_WRITE, rows=pairs[i : i + batch]).single()
+            links += int(rec["links"]) if rec else 0
+    return links
+
+
 @aer_tracked("safe_correlation")
 async def run_safe_correlation(workspace: str) -> int:
     """
@@ -36,7 +98,6 @@ async def run_safe_correlation(workspace: str) -> int:
     """
     # T-050 F6b: every Neo4j call here is blocking; run it in a worker thread.
     valid_types, schema_mode = await asyncio.to_thread(_adapter_info, workspace)
-    type_list = ", ".join(f"'{t}'" for t in valid_types)
 
     logger.info(
         "Safe Correlation: workspace='%s', schema_mode='%s', entity_types=%s",
@@ -45,31 +106,12 @@ async def run_safe_correlation(workspace: str) -> int:
         valid_types,
     )
 
-    # Dynamic query — works for both label-based and property-based graphs
-    query = f"""
-    MATCH (c:Concept {{workspace: $workspace}})
-    MATCH (s:CodeEntity {{workspace: $workspace}})
-    WHERE s.type IN [{type_list}]
-      AND toLower(c.name) = toLower(s.name)
-    MERGE (c)-[r:CORRELATES_WITH]->(s)
-    ON CREATE SET
-        r.strategy    = 'safe',
-        r.confidence  = 1.0,
-        r.rationale   = 'Exact name match between Concept and CodeEntity',
-        r.created_at  = timestamp()
-    ON MATCH SET
-        r.strategy    = 'safe',
-        r.confidence  = 1.0,
-        r.rationale   = 'Exact name match between Concept and CodeEntity',
-        r.updated_at  = timestamp()
-    RETURN count(r) as links
-    """
-
+    # T-050 F6i (C2, 2026-12-21): this was one Concept x CodeEntity cartesian MATCH + MERGE in a single
+    # transaction. With ~400k nodes (five code snapshots, a same-name Concept per code entity) it hit
+    # Neo4j's dbms.memory.transaction.total.max (1.4 GiB) and failed the code phase. Now: stream both
+    # lists, join on the lower-cased name here, write in SAFE_BATCH-row transactions.
     def _run() -> int:
-        driver = get_driver()
-        with driver.session() as session:
-            summary = session.run(query, workspace=workspace).single()
-            return summary["links"] if summary else 0
+        return _safe_links_batched(workspace, valid_types)
 
     link_count = await asyncio.to_thread(_run)
     logger.info(
