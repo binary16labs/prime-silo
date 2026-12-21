@@ -826,3 +826,53 @@ def test_aggressive_correlation_reports_embedding_progress():
          patch.object(corr, "_top_k_hits", return_value=([], False)):
         _a.run(corr.run_aggressive_correlation("w", on_progress=progress.append))
     assert "concepts: embedded 200/400" in progress and "symbols: embedded 400/400" in progress
+
+
+# ── F6k: enrich merge must repoint links that carry no predicate ─────────────
+# C2 resume #7 stopped at enrich: the private YouTube workspace links its concepts
+# to same-named concepts elsewhere with RELATES_TO {via:'name-match'} (no predicate).
+# The merge stage re-created every RELATES_TO keyed on r.predicate -> Neo4j refuses
+# to MERGE on a null property. Each link shape is now repointed by its own key.
+
+import re as _re
+
+from benny.graph import graph_enrichment as _ge
+
+
+def _call_blocks(q):
+    return _re.findall(r"CALL \{(.*?)\n\}", q, flags=_re.S)
+
+
+def test_predicate_keyed_merges_only_see_links_that_have_a_predicate():
+    blocks = [b for b in _call_blocks(_ge.MERGE_VARIANT_QUERY) if "predicate: r.predicate" in b]
+    assert len(blocks) == 2  # outgoing + incoming
+    for b in blocks:
+        assert "r.predicate IS NOT NULL" in b
+
+
+def test_links_without_a_predicate_are_repointed_both_ways_by_via():
+    blocks = [b for b in _call_blocks(_ge.MERGE_VARIANT_QUERY) if "r.predicate IS NULL" in b]
+    assert len(blocks) == 2
+    assert any("MATCH (v)-[r:RELATES_TO]->(o)" in b and "MERGE (c)-[nr:RELATES_TO {via:" in b for b in blocks)
+    assert any("MATCH (o)-[r:RELATES_TO]->(v)" in b and "MERGE (o)-[nr:RELATES_TO {via:" in b for b in blocks)
+    for b in blocks:
+        assert "ON CREATE SET nr += properties(r)" in b
+
+
+def test_stage_merge_runs_the_null_safe_query():
+    import numpy as np
+
+    concepts = [
+        {"id": 1, "name": "graph enrichment", "sources": ["a", "b"], "_vec": np.array([1.0, 0.0])},
+        {"id": 2, "name": "graph enrichments", "sources": ["a"], "_vec": np.array([1.0, 0.0])},
+    ]
+    session = MagicMock()
+    cm = MagicMock()
+    cm.__enter__.return_value = session
+    with patch.object(_ge, "write_session", return_value=cm), \
+         patch.object(_ge, "_token_set", side_effect=lambda n: {"graph", "enrichment"}):
+        res = asyncio.run(_ge.stage_merge("ws", concepts, dry_run=False))
+    assert res["merged_away"] == 1
+    first = session.run.call_args_list[0]
+    assert first.args[0] == _ge.MERGE_VARIANT_QUERY
+    assert first.kwargs == {"cid": 1, "vid": 2}
