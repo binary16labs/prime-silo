@@ -605,3 +605,70 @@ def test_scan_save_default_is_batched_not_row_by_row():
         an.save_to_neo4j("w", "snap")
     unwinds = [c for c in session.run.call_args_list if "UNWIND $rows" in c.args[0]]
     assert 1 <= len(unwinds) <= 3
+
+
+# ── F6h layout scales: anchored above EXACT_MAX, budgeted exact below, progress throughout ──
+
+
+def _gravity(n, **kw):
+    from benny.graph.gravity_index import GravityIndex
+
+    g = GravityIndex("w", **kw)
+    g.nodes = [{"id": i, "community": i % 7} for i in range(n)]
+    g.communities = {i: i % 7 for i in range(n)}
+    return g
+
+
+def test_layout_large_graph_is_anchored_one_pass_and_fast():
+    import time as _t
+
+    g = _gravity(200_000, exact_max=3000)
+    t0 = _t.monotonic()
+    g._anchor_layout()
+    assert _t.monotonic() - t0 < 30  # the pairwise layout would need ~4e10 comparisons a pass here
+    assert len(g.positions) == 200_000
+    assert all(-100 <= x <= 100 for p in list(g.positions.values())[:1000] for x in p)
+    # deterministic across processes (crc32, not hash())
+    g2 = _gravity(10, exact_max=3000)
+    g2._anchor_layout()
+    g3 = _gravity(10, exact_max=3000)
+    g3._anchor_layout()
+    assert g2.positions == g3.positions
+
+
+def test_layout_run_chooses_anchored_above_exact_max():
+    import asyncio as _a
+
+    g = _gravity(0, exact_max=5)
+    progress = []
+    g.on_progress = progress.append
+    with patch.object(g, "_count_nodes", return_value=6), \
+         patch.object(g, "_load_nodes_only", side_effect=lambda: g.nodes.extend({"id": i, "community": 0} for i in range(6))), \
+         patch.object(g, "load_graph") as full_load, \
+         patch.object(g, "_compute_forces") as exact, \
+         patch.object(g, "_save_layout_sync"):
+        res = _a.run(g.run())
+    assert res["mode"] == "anchored" and not exact.called and not full_load.called
+    assert progress[0] == "layout: 6 nodes (anchored)"
+    assert len(g.positions) == 6
+
+
+def test_layout_exact_stops_at_budget_and_reports_passes():
+    import time as _t
+
+    g = _gravity(2500, exact_max=3000, budget_s=0.5)
+    for i in range(2500):
+        g.positions[i] = [float(i % 50), float(i % 30), float(i % 20)]
+    progress = []
+    g.on_progress = progress.append
+    t0 = _t.monotonic()
+    g._compute_forces()
+    assert _t.monotonic() - t0 < 10
+    assert progress and progress[0] == "layout: pass 1/25"
+
+
+def test_layout_progress_reaches_the_scan_task():
+    import inspect
+    from benny.graph import clustering_service
+
+    assert "GravityIndex(workspace, on_progress=on_progress)" in inspect.getsource(clustering_service)

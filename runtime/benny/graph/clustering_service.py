@@ -182,7 +182,7 @@ class ClusteringService:
             try:
                 from .gravity_index import GravityIndex
 
-                engine = GravityIndex(workspace)
+                engine = GravityIndex(workspace, on_progress=on_progress)
                 await engine.run()
                 logger.info(f"GravityIndex: Auto-layout completed for {workspace}")
             except Exception as e:
