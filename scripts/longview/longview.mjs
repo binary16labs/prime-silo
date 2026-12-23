@@ -1185,9 +1185,9 @@ async function runGraph() {
   const pending = cards.filter((c) => !doneSet.has(sid8(c.session_id)));
   console.log(`[graph] ${pending.length}/${cards.length} cards pending graph upsert`);
 
-  const prog = new Progress(stateDir("progress.json"), { phase: "graph", total: cards.length });
-  // Pre-count already-done cards so the dashboard total/ETA stay honest on resume.
-  for (let i = 0; i < doneSet.size; i++) prog.state.done = doneSet.size;
+  // Cards already in the graph are CARRIED: they count toward done/total, never toward this
+  // run's good/blank/errored (T-050 F5).
+  const prog = new Progress(stateDir("progress.json"), { phase: "graph", total: cards.length, carried: doneSet.size });
 
   for (const c of pending) {
     if (interrupted) break;
