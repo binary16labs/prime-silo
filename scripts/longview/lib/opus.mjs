@@ -251,46 +251,85 @@ async function buildOutline(interrupted) {
         continue;
       }
       console.log(`[opus] sections for part ${part.n} ch ${ch.n}: ${ch.title}`);
-      // FAULT-ISOLATE THE PLANNING CALL, like the writing loop below already does. An
-      // unparseable reply was handled (the chapter regenerates on rerun) but a THROW
-      // escaped planOutline and killed the whole phase — which is exactly how the
-      // 2026-08-02 V2 build died at part 1 ch 2 after completing the entire outline.
-      // One chapter's planning failing must cost that chapter, not the run.
-      let spec = null;
-      try {
-        spec = await jsonCall(
-          `sections:p${part.n}c${ch.n}`,
-          prompt("vampire_chapter_sections"),
-          [
-            `## Book\n${JSON.stringify({ title: outline.title, metaphor: outline.metaphor, arc: outline.arc }).slice(0, 1500)}`,
-            `## Part ${part.n}: ${part.title} — ${part.theme}`,
-            `## Chapter (write sections for THIS one)\n${JSON.stringify({ part: part.n, chapter: ch.n, title: ch.title, brief: ch.brief, projects: ch.projects, motifs: ch.motifs })}`,
-            `## Evidence available\n${foundationDigest().slice(0, 3000)}`
-          ].join("\n\n"),
-          1400,
-          "sections",
-          3
-        );
-      } catch (e) {
+      if (!(await planChapterSections(outline, outlinePath, part, ch, 3000)))
         console.log(
-          `[opus] WARN sections for p${part.n}c${ch.n} FAILED — ${e.message} (rerun resumes here)`
+          `[opus] WARN sections for p${part.n}c${ch.n} did not parse — retried in this run below`
         );
-      }
-      if (spec?.sections?.length) {
-        // Section ids become filenames — never let a missing id collide.
-        ch.sections = spec.sections.map((s, i) => ({
-          ...s,
-          id: s.id || `p${part.n}c${ch.n}s${i + 1}`
-        }));
-        fs.writeFileSync(outlinePath, JSON.stringify(outline, null, 2));
-      } else {
-        console.log(
-          `[opus] WARN sections for p${part.n}c${ch.n} did not parse — chapter will be regenerated on rerun`
-        );
-      }
     }
   }
+
+  // T-050 F7 (2026-12-22): "the chapter will be regenerated on rerun" was a retry that
+  // nobody triggered. V3 shipped Part 1 Chapter 2 as a bare heading: its plan never
+  // parsed, the phase still said ok, and no rerun came. Retry IN THIS RUN with a
+  // smaller evidence digest (the usual cause is an output budget overrun), and let
+  // whatever is still unplanned surface in COVERAGE + the opus phase gate (hard fail).
+  const retries = Math.max(0, Number(process.env.LONGVIEW_OPUS_PLAN_RETRIES ?? 2));
+  for (let round = 1; round <= retries; round++) {
+    const left = unplannedChapters(outline);
+    if (!left.length || interrupted()) break;
+    console.log(`[opus] plan retry ${round}/${retries}: ${left.length} chapter(s) still unplanned`);
+    for (const { part, ch } of left) {
+      if (interrupted()) break;
+      if (!ch) continue; // a part with no chapters is re-planned by the chapter loop on resume
+      await planChapterSections(outline, outlinePath, part, ch, Math.max(800, 3000 - round * 1000));
+    }
+  }
+  const still = unplannedChapters(outline);
+  if (still.length)
+    console.log(
+      `[opus] WARN ${still.length} chapter(s) have no sections after ${retries} retr${retries === 1 ? "y" : "ies"}: ${still.map(({ part, ch }) => (ch ? `p${part.n}c${ch.n}` : `p${part.n}`)).join(", ")} — the opus gate will fail`
+    );
   return outline;
+}
+
+/**
+ * Plan one chapter's sections. Fault-isolated like the writing loop: an unparseable reply
+ * or a THROW costs this chapter, never the run (the 2026-08-02 V2 build died at p1c2 when a
+ * throw escaped). Returns true when sections were planned and persisted.
+ */
+async function planChapterSections(outline, outlinePath, part, ch, digestChars) {
+  let spec = null;
+  try {
+    spec = await jsonCall(
+      `sections:p${part.n}c${ch.n}`,
+      prompt("vampire_chapter_sections"),
+      [
+        `## Book\n${JSON.stringify({ title: outline.title, metaphor: outline.metaphor, arc: outline.arc }).slice(0, 1500)}`,
+        `## Part ${part.n}: ${part.title} — ${part.theme}`,
+        `## Chapter (write sections for THIS one)\n${JSON.stringify({ part: part.n, chapter: ch.n, title: ch.title, brief: ch.brief, projects: ch.projects, motifs: ch.motifs })}`,
+        `## Evidence available\n${foundationDigest().slice(0, digestChars)}`
+      ].join("\n\n"),
+      1400,
+      "sections",
+      3
+    );
+  } catch (e) {
+    console.log(`[opus] WARN sections for p${part.n}c${ch.n} FAILED — ${e.message}`);
+  }
+  if (!spec?.sections?.length) return false;
+  // Section ids become filenames — never let a missing id collide.
+  ch.sections = spec.sections.map((s, i) => ({
+    ...s,
+    id: s.id || `p${part.n}c${ch.n}s${i + 1}`
+  }));
+  fs.writeFileSync(outlinePath, JSON.stringify(outline, null, 2));
+  return true;
+}
+
+/**
+ * Pure: the holes in a book plan — chapters with no sections, and parts with no chapters
+ * ({part, ch: null}). Reflection chapters are planned deterministically, but an empty one
+ * is still a hole. This is what made V3's empty chapter invisible: a chapter with zero
+ * planned sections contributes zero to every "missing section" count.
+ */
+export function unplannedChapters(outline) {
+  const out = [];
+  for (const part of outline?.parts || []) {
+    const chs = Array.isArray(part.chapters) ? part.chapters : [];
+    if (!chs.length) out.push({ part, ch: null });
+    for (const ch of chs) if (!Array.isArray(ch.sections) || !ch.sections.length) out.push({ part, ch });
+  }
+  return out;
 }
 
 // Deterministic craft gate — the prompt's rules (length, inline citations) are
@@ -782,11 +821,14 @@ function writeCoverage(outline, sections, words) {
   }
   const coverage = totalCards ? sids.size / totalCards : 0;
   const min = Number(process.env.LONGVIEW_OPUS_MIN_CITE_COVERAGE || 0.35);
+  // F7: holes in the PLAN, which no per-section count can see (V3 p1c2).
+  const holes = unplannedChapters(outline);
   const md = [
     "# Book coverage report (deterministic)",
     "",
     `- words: ${words} (~${Math.round(words / 350)} pages)`,
     `- sections: ${pass} pass gate, ${gateFail} gate-fail (kept best draft), ${missing} missing`,
+    `- chapters with no planned sections: ${holes.length}${holes.length ? ` (${holes.map(({ part, ch }) => (ch ? `p${part.n}c${ch.n}` : `p${part.n}`)).join(", ")}) — rerun opus to plan them` : ""}`,
     `- reflection interludes: ${reflections}`,
     `- distinct sessions cited: ${sids.size} of ${totalCards} cards (${(coverage * 100).toFixed(1)}%)`,
     `- dossiers referenced in text: ${dossiersReferenced} of ${dossiers.length}`,
@@ -801,6 +843,7 @@ function writeCoverage(outline, sections, words) {
     sections_pass: pass,
     sections_gate_fail: gateFail,
     sections_missing: missing,
+    chapters_unplanned: holes.length,
     reflections,
     sessions_cited: sids.size,
     cards_total: totalCards,
