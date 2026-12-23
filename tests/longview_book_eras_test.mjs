@@ -15,7 +15,8 @@ import {
   sessionIndex,
   sidOfSource
 } from "../scripts/longview/lib/eras.mjs";
-import { CHALLENGER_METHODS, METHODS, methodFor } from "../scripts/longview/lib/edition.mjs";
+import { CHALLENGER_METHODS, METHODS, RETIRED_METHODS, methodFor } from "../scripts/longview/lib/edition.mjs";
+import { bookMethodFor } from "../scripts/longview/lib/opus.mjs";
 
 const TODAY = new Date("2026-11-22T12:00:00Z");
 const ERAS = [
@@ -38,10 +39,19 @@ const check = (name, fn) => {
   console.log(`  ok  ${name}`);
 };
 
-check("method registry: champion book stays V2; challenger is V3", () => {
-  assert.equal(METHODS.book.id, "ai_vampire_v2");
-  assert.equal(CHALLENGER_METHODS.book.id, BOOK_ERA_METHOD);
-  assert.equal(methodFor("book", "challenger").id, "ai_vampire_v3");
+check("method registry (T-052, C2 promotion): champion book is V3; no book challenger; V2 retired", () => {
+  assert.equal(METHODS.book.id, BOOK_ERA_METHOD);
+  assert.equal(methodFor("book", "champion").id, "ai_vampire_v3");
+  assert.equal(CHALLENGER_METHODS.book, undefined);
+  assert.throws(() => methodFor("book", "challenger"), /no challenger method for book/);
+  assert.equal(RETIRED_METHODS.book[0].id, "ai_vampire_v2");
+});
+
+check("opus era mode follows the ROLE's method (champion → V3; challenger with none → null, refused)", () => {
+  assert.equal(bookMethodFor("champion").id, BOOK_ERA_METHOD);
+  assert.equal(bookMethodFor("challenger"), null);
+  // the old wiring (era mode only for a challenger) would have built the promoted champion as V2:
+  assert.equal(bookMethodFor("champion", { book: { id: "ai_vampire_v2" } }).id, "ai_vampire_v2");
 });
 
 check("eraOf: inclusive spans, 'present' runs to today, outside = null", () => {

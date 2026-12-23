@@ -198,7 +198,7 @@ try {
 
   check("NEGATIVE: unknown role / no challenger method → refused before anything is written", () => {
     assert.throws(() => methodFor("sad", "winner"), /champion\|challenger/);
-    // (Y5 registered a book challenger, ai_vampire_v3; a kind with no challenger is still refused.)
+    // (After the C2 promotion the book has no challenger either; a kind with no challenger is refused.)
     assert.throws(
       () => writeEdition({ ...common, opusDir: "iterations/dossier-challenger", produced: ["dossier"], role: "challenger" }),
       /no challenger method for dossier/

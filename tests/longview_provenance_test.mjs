@@ -143,7 +143,7 @@ assert.equal(
     files: []
   });
   assert.equal(m.methods.sad.label, "TOGAF EPIC V7 SAD");
-  assert.equal(m.methods.book.label, "The AI Vampire — V2 method");
+  assert.equal(m.methods.book.label, "The AI Vampire — V3 by era");
   assert.equal(m.edition, "2026-11-21-t480+optimus");
   assert.deepEqual(m.inputs.by_machine_agent, { "t480/Claude": 1, "optimus/Antigravity": 1, "optimus/Claude": 1 });
   assert.equal(m.inputs.carded, 3);

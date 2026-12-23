@@ -12,7 +12,7 @@ import { chat, lastBalancedJson, repairTruncatedJson } from "./llm.mjs";
 import { appendLedger, writeStatus } from "./ledger.mjs";
 import { evidenceForWithSources } from "./retrieve.mjs";
 import { buildArcs, arcsForChapter, arcBriefs } from "./arcs.mjs";
-import { CHALLENGER_METHODS } from "./edition.mjs";
+import { CHALLENGER_METHODS, METHODS } from "./edition.mjs";
 import { knownSids, shownSids, checkCitations, stripInvalidCitations, allowedBlock } from "./citations.mjs";
 import { BOOK_ERA_METHOD, chunkTag, eraCounts, eraOutline, loadEras, scopeChunks, sessionIndex } from "./eras.mjs";
 
@@ -148,7 +148,7 @@ async function buildOutline(interrupted) {
   }
   if (!outline && ERA_MODE) {
     // V3 (challenger): the parts ARE the five eras — deterministic, never planned by the model.
-    outline = eraOutline(ERA.eras, ERA.counts);
+    outline = eraOutline(era().eras, era().counts);
     console.log(`[opus] V3 outline: ${outline.parts.length} era parts (${outline.arc})`);
     fs.writeFileSync(outlinePath, JSON.stringify(outline, null, 2));
   }
@@ -193,7 +193,7 @@ async function buildOutline(interrupted) {
         `## THIS part\n${JSON.stringify({ n: part.n, title: part.title, theme: part.theme })}`,
         ...(part.era
           ? [
-              `## Era window\n${part.era} (${part.date_span}). Plan chapters about what happened IN this era only; name the machines that carried the work (sessions by machine: ${JSON.stringify(ERA.counts[part.era] || {})}).`
+              `## Era window\n${part.era} (${part.date_span}). Plan chapters about what happened IN this era only; name the machines that carried the work (sessions by machine: ${JSON.stringify(era().counts[part.era] || {})}).`
             ]
           : []),
         `## Chapter numbering starts at ${nextChapter}`,
@@ -350,10 +350,18 @@ const SEEN_SOURCES = new Set();
 
 // V3 by-era mode: only when the book runs as the CHALLENGER and the challenger method is V3.
 // The champion (V2) path is untouched. Era data is loaded once, from the ontology + inventory.
-const ERA_MODE =
-  (process.env.LONGVIEW_EDITION_ROLE || "champion") === "challenger" &&
-  (CHALLENGER_METHODS.book || {}).id === BOOK_ERA_METHOD;
-const ERA = ERA_MODE ? loadEraContext() : null;
+// T-052: keyed on the method the ROLE runs, not on "challenger" — after the C2 promotion the
+// champion runs V3. A role with no book method gets null here and runOpus refuses at once.
+const BOOK_ROLE = process.env.LONGVIEW_EDITION_ROLE || "champion";
+export function bookMethodFor(role, methods = METHODS, challengers = CHALLENGER_METHODS) {
+  return (role === "challenger" ? challengers.book : methods.book) || null;
+}
+const BOOK_METHOD = bookMethodFor(BOOK_ROLE);
+const ERA_MODE = (BOOK_METHOD || {}).id === BOOK_ERA_METHOD;
+// Lazy (T-052): the champion now runs V3, so an eager load would make EVERY import of this
+// module (every longview phase, every test) depend on the era data. Loaded once, on first use.
+let ERA_CTX = null;
+const era = () => (ERA_CTX ||= loadEraContext());
 
 // T-031: the sessions a citation may name (inventory minus quarantined, plus superseded copies).
 let KNOWN = null;
@@ -512,6 +520,9 @@ function allSections(outline) {
 }
 
 export async function runOpus({ interrupted = () => false } = {}) {
+  // Fail before any GPU call, not after hours of drafting (writeEdition would refuse it at the end).
+  if (!BOOK_METHOD) throw new Error(`no ${BOOK_ROLE} book method registered (edition.mjs) — run the book as champion or register a challenger`);
+  if (ERA_MODE) era(); // V3 needs the five eras: refuse now if they are missing
   fs.mkdirSync(opusDir("sections"), { recursive: true });
   const outline = await buildOutline(interrupted);
   // Timeline-walked arcs: the cross-project through-lines every chapter draws on.
@@ -564,7 +575,7 @@ export async function runOpus({ interrupted = () => false } = {}) {
         // V3: keep the section inside its era's dates (when the era has cards) and tag each
         // source with the machine it came from, so the prose can name t480 / optimus.
         ...(ERA_MODE && part.era
-          ? { scope: (cs) => scopeChunks(cs, part.era, ERA.index), tag: chunkTag }
+          ? { scope: (cs) => scopeChunks(cs, part.era, era().index), tag: chunkTag }
           : {})
       });
       // Lever 2: surface which retrieved sources are NEW to the book (not yet cited)

@@ -34,7 +34,7 @@ export const OUTPUTS = [
     acceptance: "phase status honest (no pass on a failed phase)" },
   { id: "O5", name: "TOGAF SAD", phases: ["sad"], deliverable: "sad", source: "sad (champion V7, challenger V8 on the fixed slice)",
     acceptance: "rubric score + citation validity" },
-  { id: "O6", name: "The AI Vampire", phases: ["reduce", "opus", "pdf"], deliverable: "book", source: "reduce -> opus -> pdf (V2 method)",
+  { id: "O6", name: "The AI Vampire", phases: ["reduce", "opus", "pdf"], deliverable: "book", source: "reduce -> opus -> pdf (champion method; V3 by era since the C2 promotion)",
     acceptance: "coverage %, 5/5 eras, 2/2 machines present" },
   { id: "O7", name: "Reports (portfolio, themes, timeline, PRD)", phases: ["reduce"], source: "reduce",
     acceptance: "each regenerated or explicitly carried" },

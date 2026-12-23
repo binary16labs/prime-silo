@@ -10,17 +10,24 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 
+// T-052 (2026-12-23): the owner promoted the book challenger (edition 2026-12-22-vampire-v3.1,
+// method ai_vampire_v3) — record: <ws>/longview/cycles/C2.promotion.json, rollback = ai_vampire_v2.
 export const METHODS = {
   sad: { id: "togaf_epic_v7", label: "TOGAF EPIC V7 SAD" },
-  book: { id: "ai_vampire_v2", label: "The AI Vampire — V2 method" }
+  book: { id: "ai_vampire_v3", label: "The AI Vampire — V3 by era" }
+};
+// Methods a promotion retired: kept so old editions still resolve and a rollback is one line.
+export const RETIRED_METHODS = {
+  book: [{ id: "ai_vampire_v2", label: "The AI Vampire — V2 method", retired: "2026-12-23", by: "C2 promotion" }]
 };
 
 // EP-Y (V8 plan §7): a challenger method runs beside the champion on the same
 // inputs and is listed next to it in LATEST.json — never instead of it. Only a
 // signed promotion (Y5, G3) moves a challenger into METHODS.
+// The book has no challenger after the C2 promotion: the next one is ONE change class picked
+// from the retro (plan §6) and registered here — until then a challenger book run is refused.
 export const CHALLENGER_METHODS = {
-  sad: { id: "togaf_epic_v8", label: "TOGAF EPIC V8 SAD (challenger)" },
-  book: { id: "ai_vampire_v3", label: "The AI Vampire — V3 by era (challenger)" }
+  sad: { id: "togaf_epic_v8", label: "TOGAF EPIC V8 SAD (challenger)" }
 };
 export const ROLES = ["champion", "challenger"];
 
