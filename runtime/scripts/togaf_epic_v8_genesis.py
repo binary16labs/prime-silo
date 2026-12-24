@@ -38,7 +38,8 @@ MIN_BLOB_BYTES = 200   # boilerplate floor: tiny files are shared by accident
 MIN_EDGE_FILES = 3     # fewer identical files than this is not called lineage
 UPSTREAM_AUTHORS = 20  # a history with this many authors is imported upstream code (e.g. a tool's own repo),
                        # listed and linked but never the estate's genesis, spine or era audit trail
-DEFAULT_ARCHIVES = (r"F:\17_labs\archive\260419\code",)  # 2026-04-19 local archive of OneDrive\code (.git included)
+DEFAULT_ARCHIVES = (r"F:\17_labs\archive\260419\code",  # 2026-04-19 local archive of OneDrive\code (.git included)
+                    r"D:\optimus")  # portable 1TB SSD: benny's fuller history (154 commits to 2026-04-30); absent drive = skipped
 
 
 def archive_repos(roots=None, env=os.environ) -> list:
@@ -49,6 +50,9 @@ def archive_repos(roots=None, env=os.environ) -> list:
     for root in roots:
         rp = Path(root)
         try:
+            if (rp / ".git").exists():  # the root is itself a repo (a single-repo backup)
+                out.append({"key": f"archive-{rp.name}", "path": str(rp)})
+                continue
             kids = sorted(rp.iterdir()) if rp.exists() else []
         except OSError:
             continue

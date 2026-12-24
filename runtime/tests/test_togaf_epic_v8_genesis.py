@@ -99,6 +99,9 @@ def test_archive_repos_found_and_env_can_disable():
         (root / "plain").mkdir()
         assert gen.archive_repos([str(root)], env={}) == [{"key": "archive-260419/proj", "path": str(root / "proj")}]
         assert gen.archive_repos([str(root)], env={"LONGVIEW_CODE_ARCHIVES": ";"}) == []
+        single = Path(t) / "optimus"
+        (single / ".git").mkdir(parents=True)
+        assert gen.archive_repos([str(single), str(Path(t) / "unplugged")], env={}) == [{"key": "archive-optimus", "path": str(single)}]
 
 
 def test_cloud_only_repo_is_read_through_its_archive_copy_and_says_so():
