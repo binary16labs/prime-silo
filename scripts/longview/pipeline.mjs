@@ -44,6 +44,7 @@
  *   --no-sad             skip the SAD phase
  *   --limit N            forward --limit N to the map phase (smoke tests only)
  *   --resume             forward --resume to the SAD phase
+ *   --allow-model-mix    forward to map: top up a card set that already holds another model's cards (ledger-recorded)
  *   --privacy <mode>     content-level privacy gate before model/graph: enforce (default, auto-quarantine) | gate (halt for review) | report
  *   --auto-resume        self-heal transient wedges: waits at preflight for missing infra (LM host,
  *                        benny/Neo4j, and the EMBEDDER when the plan has model/enrich), and if a phase
@@ -144,7 +145,14 @@ function selectPhases() {
 
 // per-phase extra args forwarded to the underlying `longview` subcommand
 function phaseArgs(id) {
-  if (id === "map" && opt("limit")) return ["--limit", opt("limit")];
+  if (id === "map") {
+    // T-050 F1b's model-mix guard offers --allow-model-mix; the pipeline must be able to pass it on
+    // (C3 12-24: 425 E4B + 5 legacy gemma-12b cards, topped up with E4B = the set's own model).
+    const a = [];
+    if (opt("limit")) a.push("--limit", opt("limit"));
+    if (has("allow-model-mix")) a.push("--allow-model-mix");
+    return a;
+  }
   if (id === "sad" && has("resume")) return ["--resume"];
   // Privacy gate mode: --enforce (default: auto-quarantine CV/PII), --gate (halt
   // for human review), or --report. Set via pipeline `--privacy <mode>`.
