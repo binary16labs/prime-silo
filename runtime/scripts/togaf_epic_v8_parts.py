@@ -115,6 +115,133 @@ def _total(tree: dict) -> int:
     return sum(n for agents in tree.values() for n in agents.values())
 
 
+# --------------------------------------------------------------------------- era records
+# T-055 (owner 12-24): "the SAD V8 does not have era 1 and era 2 — I would like all the sessions and
+# raw data and audit and lineage". V8 drew each era from session counts alone, so an era whose
+# sessions never reached the store printed "no sessions" and nothing else. Every era now carries a
+# deterministic RECORD of every evidence class — sessions, cards, raw sources, code, audit, lineage —
+# and each missing class is named as a gap with its reason, never silently absent. Counts only (R31).
+def _date_of(v) -> _dt.date | None:
+    if v in (None, "", 0):
+        return None
+    try:
+        if isinstance(v, (int, float)):
+            return _dt.datetime.fromtimestamp(v / 1000, _dt.timezone.utc).date()
+        return _dt.date.fromisoformat(str(v)[:10])
+    except Exception:
+        return None
+
+
+def _era_for_date(d: _dt.date | None, spans: list) -> str | None:
+    if d is None:
+        return None
+    for era_id, s, e in spans:
+        if s <= d <= e:
+            return era_id
+    return None
+
+
+def git_state(path: str) -> str:
+    """'local' | 'cloud-only' | 'none'. Reads Windows attributes only — never opens the repo."""
+    if not path:
+        return "none"
+    head = Path(path) / ".git" / "HEAD"
+    try:
+        if not head.exists():
+            return "none"
+    except OSError:
+        return "none"
+    return "cloud-only" if is_online_only(head) else "local"
+
+
+def era_records(ws: Path, inv: list, quarantined: set, spans: list, eras: list, twin: dict) -> dict:
+    lv = Path(ws) / "longview"
+    rec = {e["era_id"]: {"sessions": 0, "cards": 0, "raw_sources_listed": len(e.get("memory_substrates") or []),
+                         "code_organs": len(e.get("signature_organs") or []), "code_git_local": 0,
+                         "code_git_cloud_only": 0, "code_no_git": 0, "code_not_catalogued": 0,
+                         "audit_executions": 0, "audit_ledger_events": 0, "lineage_runs": 0}
+           for e in eras if e.get("era_id")}
+    for it in inv or []:
+        if it.get("id") in quarantined:
+            continue
+        era = era_of(it.get("timestamp") or 0, spans)
+        if era not in rec:
+            continue
+        rec[era]["sessions"] += 1
+        try:
+            if (lv / "cards" / f"{it['id']}.json").exists():
+                rec[era]["cards"] += 1
+        except OSError:
+            pass
+    projects = {str(p.get("name", "")).lower(): p for p in (twin.get("code_estate_projects") or [])}
+    for e in eras:
+        r = rec.get(e.get("era_id"))
+        if r is None:
+            continue
+        for organ in e.get("signature_organs") or []:
+            p = projects.get(str(organ).lower())
+            if not p:
+                r["code_not_catalogued"] += 1
+                continue
+            st = git_state(p.get("path", "")) if p.get("hasGit") else "none"
+            r[{"local": "code_git_local", "cloud-only": "code_git_cloud_only", "none": "code_no_git"}[st]] += 1
+    reg, _ = read_local_json(lv / "lineage" / "execution_register.json")
+    for x in (reg or {}).get("executions") or []:
+        era = _era_for_date(_date_of(x.get("started")), spans)
+        if era in rec:
+            rec[era]["audit_executions"] += 1
+    led, _ = read_local_text(lv / "ledger.jsonl")
+    for line in (led or "").split("\n"):
+        try:
+            era = _era_for_date(_date_of(json.loads(line).get("ts")), spans)
+        except Exception:
+            continue
+        if era in rec:
+            rec[era]["audit_ledger_events"] += 1
+    ol, _ = read_local_json(lv / "lineage" / "openlineage.json")
+    for x in ol if isinstance(ol, list) else []:
+        era = _era_for_date(_date_of(x.get("eventTime")), spans)
+        if era in rec:
+            rec[era]["lineage_runs"] += 1
+    for r in rec.values():
+        r["gaps"] = era_gaps(r)
+    return rec
+
+
+def era_gaps(r: dict) -> list:
+    g = []
+    if not r["sessions"]:
+        g.append("no sessions in the memo-ray store for this span")
+    elif r["cards"] < r["sessions"]:
+        g.append(f"{r['sessions'] - r['cards']} sessions without a card (thin or not yet mapped)")
+    if r["code_git_cloud_only"]:
+        g.append(f"{r['code_git_cloud_only']} repo histories are OneDrive cloud-only (not read)")
+    if r["code_not_catalogued"]:
+        g.append(f"{r['code_not_catalogued']} organs not in the code catalogue")
+    if not r["audit_executions"] and not r["audit_ledger_events"]:
+        g.append("no runtime audit trail in this span (the governance ledger starts later)")
+    if not r["lineage_runs"]:
+        g.append("no OpenLineage runs in this span")
+    return g
+
+
+def era_record_table(est: dict) -> str:
+    recs = est.get("records") or {}
+    rows = ["**Era record — every evidence class, counted** (gaps are named, never hidden)\n",
+            "| Era | Sessions | Cards | Raw sources listed | Code organs: git local / cloud-only / no git / uncatalogued "
+            "| Audit: executions / ledger events | Lineage runs | Gaps |",
+            "|---|---|---|---|---|---|---|---|"]
+    for e in est["eras"]:
+        r = recs.get(e["era_id"])
+        if not r:
+            continue
+        rows.append(f"| {e['era_id']} ({e.get('date_span', '')}) | {r['sessions']} | {r['cards']} | {r['raw_sources_listed']} "
+                    f"| {r['code_git_local']} / {r['code_git_cloud_only']} / {r['code_no_git']} / {r['code_not_catalogued']} "
+                    f"| {r['audit_executions']} / {r['audit_ledger_events']} | {r['lineage_runs']} "
+                    f"| {'; '.join(r['gaps']) or 'none'} |")
+    return "\n".join(rows) + "\n"
+
+
 # --------------------------------------------------------------------------- harvest
 def harvest_estate(workspace_dir: Path, home_code: Path | None, backup_root: Path,
                    hosts_file: Path, today: _dt.date | None = None) -> dict:
@@ -160,6 +287,7 @@ def harvest_estate(workspace_dir: Path, home_code: Path | None, backup_root: Pat
         except Exception:
             gaps.append(f"era {e.get('era_id')}: unparseable date_span")
     counts = count_sessions(inv, quarantined, spans)
+    records = era_records(ws, inv, quarantined, spans, eras, twin)
 
     # tickets: frontmatter only, local files only
     tickets = {"by_status": {}, "authors": {}, "verifiers": {}, "author_ne_verifier": 0, "total": 0, "online_only": 0, "owner_gated": 0}
@@ -239,6 +367,7 @@ def harvest_estate(workspace_dir: Path, home_code: Path | None, backup_root: Pat
 
     return {
         "eras": eras, "spans": [(a, s.isoformat(), e.isoformat()) for a, s, e in spans], "counts": counts,
+        "records": records,
         "machines": machines, "provenance_generated": prov.get("generated"),
         "ontology": {k: onto.get(k) for k in ("invariants", "process_taxonomy", "v8_cycle_architecture",
                                               "core_services", "factory_assemblies", "deterministic_ci_stages")},
@@ -359,10 +488,13 @@ def v8_inventory(est: dict) -> dict:
         heritage.append(_leaf(
             f"{e['era_id']} — {e.get('title', '')}",
             f"Tell the story of {e['era_id']} ({e.get('date_span')}): what was built (its signature organs), "
-            "where its memory lives, and which machines and agents carried the work, using the session counts.",
+            "where its memory lives, and which machines and agents carried the work, using the session counts. "
+            "Then walk its record class by class — sessions, cards, raw sources, code history, audit trail, "
+            "lineage — and for every class the record marks as a gap, say plainly what is missing and why.",
             {"era": e["era_id"], "title": e.get("title"), "date_span": e.get("date_span"),
              "signature_organs": e.get("signature_organs"), "memory_substrates": e.get("memory_substrates"),
-             "sessions_by_machine_agent": tree, "sessions_total": _total(tree)}))
+             "sessions_by_machine_agent": tree, "sessions_total": _total(tree),
+             "record": (est.get("records") or {}).get(e["era_id"])}))
     gap = est["counts"]["between_eras"]
     if gap:
         heritage.append(_leaf("Between the eras",

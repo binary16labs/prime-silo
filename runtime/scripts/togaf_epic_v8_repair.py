@@ -25,6 +25,8 @@ move a threshold.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 
 import scripts.togaf_epic as base
@@ -105,3 +107,21 @@ def needs_repair(rec: dict | None) -> bool:
         return False
     g = rec.get("gate") or {}
     return not g.get("ok", True) and not g.get("skeleton") and not g.get("deferred")
+
+
+def item_sha(leaf: dict) -> str | None:
+    """Fingerprint of a V8 leaf's deterministic input (its evidence item). None for planned leaves."""
+    if leaf.get("kind") != "v8" or "item" not in leaf:
+        return None
+    raw = json.dumps(leaf["item"], sort_keys=True, default=str, ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def input_changed(rec: dict | None, leaf: dict) -> bool:
+    """T-055: a stored V8 section is rewritten when its evidence item changed (new input -> new
+    section; the owner's input+model rule). A record written before fingerprints existed counts as
+    changed, because nothing proves it was written from today's input."""
+    sha = item_sha(leaf)
+    if sha is None or not rec or "txt" not in rec:
+        return False
+    return rec.get("item_sha") != sha

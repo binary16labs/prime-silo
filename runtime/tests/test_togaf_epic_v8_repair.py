@@ -100,6 +100,19 @@ def test_bad_citation_gate_still_fails():
     assert gate["ok"] is False and gate["bad_cites"] == ["[EV-SEC]"]
 
 
+def test_input_changed_rewrites_v8_leaf_only_when_its_evidence_moved():
+    """T-055: new input -> new section; same input -> reuse; planned (non-v8) leaves are never affected."""
+    leaf = {"kind": "v8", "item": {"era": "ERA-1", "record": {"sessions": 4}}}
+    sha = r.item_sha(leaf)
+    assert sha and sha == r.item_sha({"kind": "v8", "item": {"record": {"sessions": 4}, "era": "ERA-1"}})
+    assert not r.input_changed({"txt": "t", "item_sha": sha}, leaf)
+    assert r.input_changed({"txt": "t", "item_sha": sha}, {**leaf, "item": {"era": "ERA-1", "record": {"sessions": 5}}})
+    assert r.input_changed({"txt": "t"}, leaf)  # written before fingerprints: not proven current
+    assert not r.input_changed(None, leaf) and not r.input_changed({"gate": {}}, leaf)
+    assert r.item_sha({"kind": "chapter", "item": {"x": 1}}) is None
+    assert not r.input_changed({"txt": "t"}, {"kind": "chapter", "item": {"x": 1}})
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

@@ -176,6 +176,49 @@ def test_v8_main_never_calls_v7_names_unqualified():
     assert not (aliases & bound), aliases & bound
 
 
+def test_every_era_carries_a_record_of_every_evidence_class_with_named_gaps():
+    """T-055: an era with no sessions still shows its code, raw sources, audit and lineage — and names each gap."""
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        ws, hc, prov, hosts = world(tmp)
+        lv = ws / "longview"
+        (lv / "cards").mkdir()
+        (lv / "cards" / "a1.json").write_text("{}")
+        (lv / "cards" / "q1.json").write_text("{}")  # quarantined: never counted
+        (lv / "lineage").mkdir()
+        (lv / "lineage" / "execution_register.json").write_text(json.dumps({"executions": [{"started": "2026-11-20T10:00:00Z"}, {"started": None}]}))
+        (lv / "lineage" / "openlineage.json").write_text(json.dumps([{"eventTime": "2026-11-21T01:00:00Z"}]))
+        (lv / "ledger.jsonl").write_text(json.dumps({"ts": "2025-12-10T00:00:00Z"}) + "\nnot json\n" + json.dumps({"ts": "2026-11-21T00:00:00Z"}) + "\n")
+        repo = tmp / "LivingAssemblage"
+        (repo / ".git").mkdir(parents=True)
+        (repo / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+        (hc / "digital-twin-map.json").write_text(json.dumps({"code_estate_projects": [
+            {"name": "LivingAssemblage", "hasGit": True, "path": str(repo), "canonical_assembly": "prime-silo"}]}))
+        est = parts.harvest_estate(ws, hc, prov, hosts, today=TODAY)
+        r1, r5 = est["records"]["ERA-1"], est["records"]["ERA-5"]
+        assert (r1["sessions"], r1["cards"], r1["code_git_local"], r1["audit_ledger_events"], r1["lineage_runs"]) == (2, 1, 1, 1, 0)
+        assert "1 sessions without a card (thin or not yet mapped)" in r1["gaps"] and "no OpenLineage runs in this span" in r1["gaps"]
+        assert (r5["sessions"], r5["audit_executions"], r5["audit_ledger_events"], r5["lineage_runs"], r5["code_not_catalogued"]) == (2, 1, 1, 1, 1)
+        leaf = next(l for l in parts.v8_inventory(est)["heritage"] if l["title"].startswith("ERA-1"))
+        assert leaf["item"]["record"] == r1 and "gap" in leaf["goal"]
+        table = parts.era_record_table(est)
+        assert "| ERA-1 (2025-12-06..2025-12-21) | 2 | 1 |" in table
+        assert str(repo) not in table and "q1" not in table and "LivingAssemblage" not in table
+        empty = parts.era_gaps({**r1, "sessions": 0, "cards": 0, "audit_executions": 0, "audit_ledger_events": 0})
+        assert empty[0] == "no sessions in the memo-ray store for this span"
+        assert any("runtime audit" in g for g in empty)
+        if os.name == "nt":  # a cloud-only repo history is counted and named as a gap, never opened
+            h = repo / ".git" / "HEAD"
+            assert ctypes.windll.kernel32.SetFileAttributesW(str(h), 0x1000)
+            try:
+                assert parts.git_state(str(repo)) == "cloud-only"
+                est2 = parts.harvest_estate(ws, hc, prov, hosts, today=TODAY)
+                assert est2["records"]["ERA-1"]["code_git_cloud_only"] == 1
+                assert "1 repo histories are OneDrive cloud-only (not read)" in est2["records"]["ERA-1"]["gaps"]
+            finally:
+                ctypes.windll.kernel32.SetFileAttributesW(str(h), 0x80)
+
+
 if __name__ == "__main__":
     n = 0
     for name, fn in list(globals().items()):

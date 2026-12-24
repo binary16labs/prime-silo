@@ -151,7 +151,8 @@ async function runInventory() {
       console.log(`FAILED (${e.message}) — proceeding with the store as-is`);
     }
   }
-  const agents = (opt("agents", "antigravity,claude") || "")
+  // T-055: OpenCode is an agent too — its four Dec-2025 sessions are ERA-1's only sessions.
+  const agents = (opt("agents", "antigravity,claude,opencode") || "")
     .toLowerCase()
     .split(",")
     .filter(Boolean);

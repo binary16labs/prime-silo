@@ -214,6 +214,8 @@ def main() -> int:
             for fw, items in controls.items():
                 parts.append(v7.controls_table(fw, items))
         parts.extend(v8dia.get(ch["id"], []))
+        if ch["id"] == "heritage" and est.get("records"):
+            parts.append(v8p.era_record_table(est))  # T-055: every evidence class per era
 
         for leaf in plan:
             key = f"{ch['id']}::{leaf['title']}"
@@ -223,7 +225,8 @@ def main() -> int:
                     {"section": key[:60], "words": 0, "cites": 0, "refs_block": False,
                      "ok": True, "skeleton": True}, ""
             elif key in state["sections"] and "txt" in state["sections"][key] \
-                    and not (args.repair and v8r.needs_repair(state["sections"][key])):
+                    and not (args.repair and (v8r.needs_repair(state["sections"][key])
+                                             or v8r.input_changed(state["sections"][key], leaf))):
                 rec = state["sections"][key]
                 txt, gate, diagram = rec["txt"], rec["gate"], rec.get("diagram", "")
             elif args.max_leaves and written >= args.max_leaves:
@@ -241,6 +244,8 @@ def main() -> int:
                 else:
                     txt, gate, diagram = v5.write_leaf_v5(ch, leaf, ev, rob_compat, args.word_floor)
                 state["sections"][key] = {"txt": txt, "gate": gate, "diagram": diagram}
+                if v8r.item_sha(leaf):
+                    state["sections"][key]["item_sha"] = v8r.item_sha(leaf)
                 state_path.write_text(json.dumps(state, indent=1), encoding="utf-8")
                 written += 1
             gates.append(gate)
