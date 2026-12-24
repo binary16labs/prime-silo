@@ -1,5 +1,5 @@
 // EP-Y Y5: the edition ROLE picks the SAD generator. Champion → togaf_epic_v7 (unchanged);
-// challenger → togaf_epic_v8, which writes its own files and can never overwrite the champion's.
+// challenger → togaf_epic_v8_1 (V8 + section gate repair), which writes its own files and can never overwrite the champion's.
 //   node tests/longview_sad_generator_test.mjs
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -22,12 +22,15 @@ check("champion runs v7 exactly as before", () => {
   assert.deepEqual(g.args, []);
 });
 
-check("challenger runs v8, seeded from the champion's state, into its own files", () => {
+check("challenger runs v8.1 (T-053: section gate repair), seeded from the champion's state, into its own files", () => {
   const g = sadGenerator("challenger");
-  assert.equal(g.flow, "togaf_epic_v8");
+  assert.equal(g.flow, "togaf_epic_v8_1");
+  assert.equal(g.script, "togaf_epic_v8.py");
   assert.equal(g.base, "TOGAF_EPIC_V8_SAD_binary16");
-  assert.deepEqual(g.args, ["--seed-from-v7", "--resume"]);
+  assert.deepEqual(g.args, ["--seed-from-v7", "--resume", "--repair-below-gate"]);
   assert.notEqual(g.base, sadGenerator("champion").base);
+  // the C2 V8 generator stays registered exactly as it ran (lineage of the C2 challenger)
+  assert.deepEqual(SAD_GENERATORS.togaf_epic_v8.args, ["--seed-from-v7", "--resume"]);
 });
 
 check("NEGATIVE: unknown role refused; every registered method has a generator", () => {
@@ -39,7 +42,7 @@ check("default role comes from LONGVIEW_EDITION_ROLE", () => {
   const prev = process.env.LONGVIEW_EDITION_ROLE;
   try {
     process.env.LONGVIEW_EDITION_ROLE = "challenger";
-    assert.equal(sadGenerator().flow, "togaf_epic_v8");
+    assert.equal(sadGenerator().flow, "togaf_epic_v8_1");
     delete process.env.LONGVIEW_EDITION_ROLE;
     assert.equal(sadGenerator().flow, "togaf_epic_v7");
   } finally {

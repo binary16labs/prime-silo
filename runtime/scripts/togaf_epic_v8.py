@@ -31,6 +31,7 @@ import scripts.togaf_epic_v5 as v5
 import scripts.togaf_epic_v6 as v6
 import scripts.togaf_epic_v7 as v7
 import scripts.togaf_epic_v8_parts as v8p  # not "parts": v7's main loop has a local named parts
+import scripts.togaf_epic_v8_repair as v8r  # T-053: V8.1 section gate repair
 
 RUN_ID = f"togaf-epic-v8-{_dt.datetime.now().strftime('%Y%m%d%H%M%S')}"
 REPO = RUNTIME.parent
@@ -48,6 +49,9 @@ def main() -> int:
     ap.add_argument("--seed-from-v7", dest="seed", action="store_true",
                     help="Seed state from the completed v7 build (shared chapters reuse their narrative; only V8 chapters are written)")
     ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--repair-below-gate", dest="repair", action="store_true",
+                    help="V8.1 (T-053): with --resume, rewrite ONLY stored sections whose gate failed, "
+                         "with validated/repaired section queries and strict citation labels")
     ap.add_argument("--no-pdf", dest="pdf", action="store_false", default=True)
     args = ap.parse_args()
 
@@ -122,6 +126,10 @@ def main() -> int:
             g["diagrams"] = g["_object_arch"]
 
     state = json.loads(state_path.read_text(encoding="utf-8")) if (args.resume and state_path.exists()) else {"sections": {}}
+    query_runner = v8r.make_query_runner(v5.schema_card(ev)) if args.repair else None
+    if args.repair:
+        due = sum(1 for r in state["sections"].values() if v8r.needs_repair(r))
+        base._emit(f"V8.1 repair: {due} stored section(s) below gate will be rewritten; the rest are kept")
     gates, bibliography, chapters_md = [], set(), []
     written = 0
 
@@ -214,7 +222,8 @@ def main() -> int:
                 txt, gate, diagram = "*(skeleton build — narrative pending)*", \
                     {"section": key[:60], "words": 0, "cites": 0, "refs_block": False,
                      "ok": True, "skeleton": True}, ""
-            elif key in state["sections"] and "txt" in state["sections"][key]:
+            elif key in state["sections"] and "txt" in state["sections"][key] \
+                    and not (args.repair and v8r.needs_repair(state["sections"][key])):
                 rec = state["sections"][key]
                 txt, gate, diagram = rec["txt"], rec["gate"], rec.get("diagram", "")
             elif args.max_leaves and written >= args.max_leaves:
@@ -223,7 +232,14 @@ def main() -> int:
                         "ok": False, "deferred": True}
             else:
                 base._emit(f"Executing task: write_v8 [{ch['id']}/{leaf['title'][:45]}]")
-                txt, gate, diagram = v5.write_leaf_v5(ch, leaf, ev, rob_compat, args.word_floor)
+                if args.repair:
+                    prev = (state["sections"].get(key) or {}).get("gate")
+                    txt, gate, diagram = v5.write_leaf_v5(ch, leaf, ev, rob_compat, args.word_floor,
+                                                          query_runner=query_runner, strict_labels=True)
+                    if prev is not None:
+                        gate["repaired_from"] = {k: prev.get(k) for k in ("words", "cites", "bad_cites", "query", "ok")}
+                else:
+                    txt, gate, diagram = v5.write_leaf_v5(ch, leaf, ev, rob_compat, args.word_floor)
                 state["sections"][key] = {"txt": txt, "gate": gate, "diagram": diagram}
                 state_path.write_text(json.dumps(state, indent=1), encoding="utf-8")
                 written += 1

@@ -152,17 +152,57 @@ function driveInfo(letter) {
   return { drive: letter, present };
 }
 
+// T-053 (2026-12-24): the gauges used to read D:/backups and D:/asus_ingest — the
+// July layout, retired 2026-11-21. Those folders still existed (frozen), so the
+// estate reported "hub backup OVERDUE 148.8d" while the real backup ran daily.
+// Root cause: the gauge read a hardcoded PLACE, not the backup's own RECORD.
+// Now each gauge reads the record its producer writes:
+//   hub backup  <- closeout receipts (estate_session_closeout.mjs, backed_up:true)
+//   satellite   <- F:/backups/provenance.json (estate_satellite_merge.mjs)
+// and a missing record reads UNKNOWN ("no evidence"), never an age or OVERDUE.
+const USERDIR = (process.env.USERPROFILE || process.env.HOME || "").replace(/\\/g, "/");
+export const ESTATE_SOURCES = {
+  receipts: (process.env.ESTATE_CLOSEOUT_RECEIPTS || `${USERDIR}/.mem0ray/closeout/receipts.jsonl`).replace(/\\/g, "/"),
+  backupRoot: (process.env.ESTATE_BACKUP_ROOT || "F:/backups").replace(/\\/g, "/")
+};
+
+export function latestHubBackup(receiptsFile = ESTATE_SOURCES.receipts) {
+  let text;
+  try { text = fs.readFileSync(receiptsFile, "utf8"); } catch { return null; }
+  let best = null, n = 0;
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    let r; try { r = JSON.parse(line); } catch { continue; }
+    if (!r.backed_up) continue;
+    const ms = Date.parse(r.ts);
+    if (!Number.isFinite(ms)) continue;
+    n++;
+    if (!best || ms > best.ms) best = { ms, host: r.host || null };
+  }
+  return best ? { name: "closeout receipt", host: best.host, at: new Date(best.ms).toISOString(),
+                  age_days: ageDays(best.ms), backed_up_receipts: n, source: "closeout receipts" } : null;
+}
+
+export function latestSatelliteMerge(backupRoot = ESTATE_SOURCES.backupRoot) {
+  const p = readJSON(`${backupRoot}/provenance.json`);
+  const ms = p && Date.parse(p.generated);
+  if (!p || !Number.isFinite(ms)) return null;
+  const hosts = Object.keys(p.counts || {}).filter((h) => h !== p.hub);
+  return { name: "provenance.json", at: new Date(ms).toISOString(), age_days: ageDays(ms),
+           hub: p.hub || null, satellites: hosts,
+           sessions_by_host: p.counts || {}, source: "satellite merge provenance" };
+}
+
 export function estateState(w) {
-  const backupsDir = "D:/backups";
-  const satelliteDir = "D:/asus_ingest";
-  const latestBackup = newestIn(backupsDir);
-  const latestSatellite = newestIn(satelliteDir);
+  const backupsDir = ESTATE_SOURCES.backupRoot;
+  const latestBackup = latestHubBackup();
+  const latestSatellite = latestSatelliteMerge();
   const debt = debtState(w);
 
-  const backupVerdict = !latestBackup ? "NONE"
+  const backupVerdict = !latestBackup ? "UNKNOWN"
     : latestBackup.age_days <= 2 ? "FRESH"
     : latestBackup.age_days <= 7 ? "STALE" : "OVERDUE";
-  const satVerdict = !latestSatellite ? "NEVER_PULLED"
+  const satVerdict = !latestSatellite ? "UNKNOWN"
     : latestSatellite.age_days <= 2 ? "CURRENT"
     : latestSatellite.age_days <= 7 ? "LAGGING" : "OVERDUE";
 
@@ -174,8 +214,8 @@ export function estateState(w) {
     sessions_local: debt.by_agent.Claude || 0
   };
   const satellite = {
-    role: "satellite", name: "ASUS",
-    transport: "SMB pull -> D:/asus_ingest",
+    role: "satellite", name: (latestSatellite && latestSatellite.satellites.join(", ")) || "unknown",
+    transport: "closeout push -> backups-inbox -> F:/backups/satellite/<host>/ingest -> satellite merge",
     // EP-N N7 (live LAN registration) is NOT built: there is no heartbeat, so
     // reachability is UNKNOWN rather than assumed. Freshness of the last pull is
     // the only honest evidence available today.
@@ -188,18 +228,20 @@ export function estateState(w) {
   return {
     hub, satellite,
     backup: {
-      cascade: "F: (fixed) -> D: (runner) -> eGPU (delta-only)",
+      cascade: "session closeout -> F:/backups/live/<host> (per session) + dated snapshots F:/backups/sessions-*",
       latest: latestBackup, verdict: backupVerdict,
-      snapshots: dirCount(backupsDir),
+      snapshots: dirCount(backupsDir, (f) => f.startsWith("sessions-")),
       fingerprint_drift: "not computed (EP-N N1/N4 drift engine not implemented)",
       controls: CONTROLS.backup
     },
     gaps: [
-      ...(backupVerdict !== "FRESH" ? [`hub backup is ${backupVerdict.toLowerCase()} (${latestBackup ? latestBackup.age_days : "?"}d old)` +
+      ...(backupVerdict === "UNKNOWN" ? ["hub backup evidence missing — no backed-up closeout receipt found, so freshness is unknown (not assumed overdue)"]
+        : backupVerdict !== "FRESH" ? [`hub backup is ${backupVerdict.toLowerCase()} (${latestBackup.age_days}d since the last backed-up closeout receipt)` +
         (debt.debt > 0
           ? ` while ${debt.debt} session(s) of debt exist — unmapped work is also unbacked`
-          : ` — ${debt.carded} cards and their evidence are newer than the last snapshot`)] : []),
-      ...(satVerdict !== "CURRENT" ? [`satellite pull is ${satVerdict.toLowerCase()} (${latestSatellite ? latestSatellite.age_days : "never"}d) — newer satellite sessions may be unbacked and unmapped`] : []),
+          : ` — ${debt.carded} cards and their evidence are newer than the last backup`)] : []),
+      ...(satVerdict === "UNKNOWN" ? ["satellite merge evidence missing — provenance.json not found, so satellite lag is unknown"]
+        : satVerdict !== "CURRENT" ? [`satellite merge is ${satVerdict.toLowerCase()} (${latestSatellite.age_days}d since provenance.json) — newer satellite sessions may be unmerged and unmapped`] : []),
       "drift verdict (INTACT/DRIFT/CORRUPT) unavailable — EP-N N1/N4 fingerprint engine not built",
       "satellite liveness unavailable — EP-N N7 LAN registration not built"
     ],

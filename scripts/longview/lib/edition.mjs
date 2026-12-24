@@ -26,8 +26,11 @@ export const RETIRED_METHODS = {
 // signed promotion (Y5, G3) moves a challenger into METHODS.
 // The book has no challenger after the C2 promotion: the next one is ONE change class picked
 // from the retro (plan §6) and registered here — until then a challenger book run is refused.
+// T-053 (2026-12-24): the C3 SAD challenger is V8.1 = V8 + ONE change class, "section gate
+// repair" (validated/repaired section queries, strict citation labels, rewrite only the
+// sections whose gate failed). New id so lineage never confuses it with the C2 V8 build.
 export const CHALLENGER_METHODS = {
-  sad: { id: "togaf_epic_v8", label: "TOGAF EPIC V8 SAD (challenger)" }
+  sad: { id: "togaf_epic_v8_1", label: "TOGAF EPIC V8.1 SAD (challenger: section gate repair)" }
 };
 export const ROLES = ["champion", "challenger"];
 
@@ -37,7 +40,9 @@ export const ROLES = ["champion", "challenger"];
 export const SAD_GENERATORS = {
   togaf_epic_v7: { script: "togaf_epic_v7.py", base: "TOGAF_EPIC_V7_SAD_binary16", args: [] },
   // V8 seeds from the champion v7 state (--resume reuses it), so only the V8 chapters cost GPU time.
-  togaf_epic_v8: { script: "togaf_epic_v8.py", base: "TOGAF_EPIC_V8_SAD_binary16", args: ["--seed-from-v7", "--resume"] }
+  togaf_epic_v8: { script: "togaf_epic_v8.py", base: "TOGAF_EPIC_V8_SAD_binary16", args: ["--seed-from-v7", "--resume"] },
+  // V8.1 resumes the V8 state and rewrites ONLY its below-gate sections (same output files).
+  togaf_epic_v8_1: { script: "togaf_epic_v8.py", base: "TOGAF_EPIC_V8_SAD_binary16", args: ["--seed-from-v7", "--resume", "--repair-below-gate"] }
 };
 export function sadGenerator(role = process.env.LONGVIEW_EDITION_ROLE || "champion") {
   const m = methodFor("sad", role);

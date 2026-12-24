@@ -456,8 +456,17 @@ def _strip_echoed_heading(txt: str, title: str) -> str:
     return txt.strip()
 
 
-def write_leaf_v5(ch: dict, leaf: dict, ev: dict, rob: dict, word_floor: int) -> tuple[str, dict, str]:
-    """Returns (markdown, gate, diagram_md)."""
+def write_leaf_v5(ch: dict, leaf: dict, ev: dict, rob: dict, word_floor: int,
+                  query_runner=None, strict_labels: bool = False) -> tuple[str, dict, str]:
+    """Returns (markdown, gate, diagram_md).
+
+    T-053: two opt-in hooks, OFF by default so the champion (V7) is byte-for-byte
+    unchanged. ``query_runner(q) -> (rows, err, note)`` replaces the planner-query
+    runner (V8.1 validates and repairs LLM Cypher). ``strict_labels`` names the
+    exact [EV-*] labels this section was given: the fixed rule text mentioned
+    [EV-SEC] to every section, so sections WITHOUT a query cited it anyway and
+    failed the gate on an invalid citation (31 of 77 V8 gate failures).
+    """
     ev_texts, all_refs = [], []
     for kind in ch["evidence"]:
         t, refs = v3.evidence_bundle(kind, ev, rob)
@@ -465,7 +474,7 @@ def write_leaf_v5(ch: dict, leaf: dict, ev: dict, rob: dict, word_floor: int) ->
         all_refs += refs
 
     # --- the section's own slice ---
-    rows, qerr, diagram = [], None, ""
+    rows, qerr, diagram, qnote_run = [], None, "", None
     if leaf.get("deps_for"):
         rows = component_dependencies(leaf["deps_for"])
         if rows:
@@ -476,7 +485,11 @@ def write_leaf_v5(ch: dict, leaf: dict, ev: dict, rob: dict, word_floor: int) ->
         else:
             qerr = "no import edges resolved for this component"
     elif leaf.get("cypher"):
-        rows, qerr = run_section_query(leaf["cypher"])
+        if query_runner is not None:
+            rows, qerr, qnote_run = query_runner(leaf["cypher"])
+        else:
+            rows, qerr = run_section_query(leaf["cypher"])
+            qnote_run = None
         if rows:
             ev_texts.append("[EV-SEC] section query `" + str(leaf["cypher"])[:220] + "` returned: "
                             + json.dumps(rows[:30], default=str)[:2600])
@@ -493,6 +506,13 @@ def write_leaf_v5(ch: dict, leaf: dict, ev: dict, rob: dict, word_floor: int) ->
             diagram = diagram or render_distribution(
                 [{"k": k, "n": v} for k, v in counts.items() if v], f"{leaf['title']} composition")
 
+    labels = sorted({str(r).split(":")[0].strip() for r in all_refs})
+    lead = ("- Lead with the SPECIFIC evidence in [EV-SEC]/[EV-ITEM] where present — that slice is what "
+            "makes this sub-section different from its siblings; do not restate general estate facts.\n")
+    if strict_labels:
+        lead = ("- The ONLY citation labels you may use are: " + ", ".join(f"[{l}]" for l in labels)
+                + ". Any other label is invalid. Lead with the most specific of these; do not restate "
+                "general estate facts.\n")
     fw_req = "".join(f"\n- Include {v3.FRAMEWORK_SPECS[f]}." for f in leaf.get("frameworks", [])
                      if f in v3.FRAMEWORK_SPECS)
     qnote = ("\n- The section query returned no rows (%s) — say so honestly and reason from the "
@@ -501,10 +521,9 @@ def write_leaf_v5(ch: dict, leaf: dict, ev: dict, rob: dict, word_floor: int) ->
         f"Write the sub-section '{leaf['title']}' of the TOGAF SAD chapter '{ch['title']}' "
         f"for the binary16/prime-silo application estate.\n"
         f"Goal: {leaf['goal']}\n"
-        f"EVIDENCE (cite labels inline like [EV-SEC]):\n" + "\n".join(ev_texts)[:7000] + "\n\n"
+        f"EVIDENCE (cite labels inline like [{(labels[0] if strict_labels and labels else 'EV-SEC')}]):\n" + "\n".join(ev_texts)[:7000] + "\n\n"
         f"Rules:\n- {word_floor}-650 words of substantive prose (tables count).\n"
-        "- Lead with the SPECIFIC evidence in [EV-SEC]/[EV-ITEM] where present — that slice is what "
-        "makes this sub-section different from its siblings; do not restate general estate facts.\n"
+        + lead +
         f"- Ground every claim in the evidence; cite [EV-*] labels inline; if evidence is missing say "
         f"'unverified'.{fw_req}{qnote}\n"
         "- End with a 'References:' line listing the [EV-*] labels used.\n"
@@ -527,12 +546,14 @@ def write_leaf_v5(ch: dict, leaf: dict, ev: dict, rob: dict, word_floor: int) ->
     words, cites, has_refs, bad = _score(txt)
     gate = {"section": f"{ch['id']}/{leaf['title'][:40]}", "words": words, "cites": cites,
             "refs_block": has_refs, "rows": len(rows), "diagram": bool(diagram),
-            "bad_cites": bad, "query": "ok" if rows else (qerr or "none"),
+            "bad_cites": bad, "query": ("ok" + (f" ({qnote_run})" if qnote_run else "")) if rows else (qerr or "none"),
             "ok": words >= word_floor and cites >= 1 and has_refs and not bad}
     if not gate["ok"]:
         txt2 = v3.llm(prompt + f"\n\nPREVIOUS ATTEMPT FAILED THE GATE (words={words}, citations={cites}, "
                       f"references_block={has_refs}, invalid_citations={bad}). Fix exactly those problems; "
-                      "only cite labels that actually appear in the EVIDENCE above.", max_tokens=1800)
+                      "only cite labels that actually appear in the EVIDENCE above"
+                      + (" — that is: " + ", ".join(f"[{l}]" for l in labels) if strict_labels else "")
+                      + ".", max_tokens=1800)
         txt2 = _strip_echoed_heading(txt2, leaf["title"])
         w2, c2, r2, b2 = _score(txt2)
         ok2 = w2 >= word_floor and c2 >= 1 and r2 and not b2
