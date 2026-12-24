@@ -29,8 +29,13 @@ export const RETIRED_METHODS = {
 // T-053 (2026-12-24): the C3 SAD challenger is V8.1 = V8 + ONE change class, "section gate
 // repair" (validated/repaired section queries, strict citation labels, rewrite only the
 // sections whose gate failed). New id so lineage never confuses it with the C2 V8 build.
+// T-056 (2026-12-24, owner: "the SAD should be v8.1 I wanted with the AI vampire with all the genesis
+// and lineage of the eras"): the C3 book challenger is V3.2 = V3 + ONE change class, "genesis + era
+// record" (a prologue on what came before the first session + each era's counted record). It seeds
+// from the champion's V3 sections (LONGVIEW_BOOK_SEED_DIR) so only that change differs.
 export const CHALLENGER_METHODS = {
-  sad: { id: "togaf_epic_v8_1", label: "TOGAF EPIC V8.1 SAD (challenger: section gate repair)" }
+  sad: { id: "togaf_epic_v8_1", label: "TOGAF EPIC V8.1 SAD (challenger: section gate repair)" },
+  book: { id: "ai_vampire_v3_2", label: "The AI Vampire — V3.2 genesis + era record (challenger)" }
 };
 export const ROLES = ["champion", "challenger"];
 

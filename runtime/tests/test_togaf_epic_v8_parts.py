@@ -237,6 +237,29 @@ def test_other_chats_fold_into_eras():
     assert parts.other_chats(None, spans)["total"] == 0
 
 
+def test_estate_record_for_the_v32_book():
+    """T-056: the record the V3.2 book reads — spine resolved to dated nodes, parent share from the
+    winning edge, no repo paths and no session ids."""
+    est = {"eras": [{"era_id": "ERA-1", "title": "Genesis", "date_span": "2025-12-06..2025-12-21", "signature_organs": ["x"]}],
+           "records": {"ERA-1": {"sessions": 3, "gaps": []}},
+           "genesis": {"genesis": {"first_commit": {"repo": "old", "date": "2024-06-16"}},
+                       "repos": [{"key": "old", "first": "2024-06-16", "last": "2025-01-01", "commits": 12, "path": "C:/secret/old"},
+                                 {"key": "new", "first": "2026-02-01", "last": "2026-04-30", "commits": 154, "parent": "old"}],
+                       "edges": [{"from": "old", "to": "new", "shared_files": 9}, {"from": "zzz", "to": "new", "shared_files": 2}],
+                       "spine": ["old", "new", "ghost"], "commits_by_era": {"BEFORE-ERA-1": 12}, "gaps": [],
+                       "other_chats": {"total": 113}}}
+    r = parts.estate_record(est, now="2026-12-24T00:00:00Z")
+    assert r["schema"] == "longview.estate-record/1"
+    assert [s["key"] for s in r["genesis"]["spine"]] == ["old", "new"]
+    assert r["genesis"]["spine"][1]["parent_shared_files"] == 9
+    assert r["genesis"]["edges"] == 2 and r["genesis"]["other_chats"]["total"] == 113
+    assert r["eras"] == [{"era_id": "ERA-1", "title": "Genesis", "date_span": "2025-12-06..2025-12-21"}]
+    assert "secret" not in json.dumps(r)
+    with tempfile.TemporaryDirectory() as d:
+        out = parts.write_estate_record(est, Path(d))
+        assert out.name == "estate-record.json" and json.loads(out.read_text(encoding="utf-8"))["records"]["ERA-1"]["sessions"] == 3
+
+
 if __name__ == "__main__":
     n = 0
     for name, fn in list(globals().items()):

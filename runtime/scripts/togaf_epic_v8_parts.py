@@ -273,6 +273,35 @@ def era_record_table(est: dict) -> str:
     return "\n".join(rows) + "\n"
 
 
+def estate_record(est: dict, now: str | None = None) -> dict:
+    """T-056: what the V3.2 book reads — the era records + the git genesis and repo line, counts,
+    dates and repo names only (no paths, no session ids). Written beside the lineage files."""
+    g = est.get("genesis") or {}
+    nodes = {r.get("key"): r for r in g.get("repos") or [] if r.get("key")}
+    shared = {}
+    for e in g.get("edges") or []:
+        if nodes.get(e.get("to"), {}).get("parent") == e.get("from"):
+            shared[e["to"]] = e.get("shared_files", 0)
+    spine = [{"key": k, "first": nodes[k].get("first"), "last": nodes[k].get("last"),
+              "commits": nodes[k].get("commits", 0), "parent": nodes[k].get("parent"),
+              "parent_shared_files": shared.get(k, 0)} for k in g.get("spine") or [] if k in nodes]
+    return {"schema": "longview.estate-record/1",
+            "written": now or _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "eras": [{"era_id": e.get("era_id"), "title": e.get("title"), "date_span": e.get("date_span")}
+                     for e in est.get("eras") or []],
+            "records": est.get("records") or {},
+            "genesis": {"genesis": g.get("genesis"), "spine": spine, "commits_by_era": g.get("commits_by_era") or {},
+                        "edges": len(g.get("edges") or []), "gaps": g.get("gaps") or [],
+                        "other_chats": g.get("other_chats") or {}}}
+
+
+def write_estate_record(est: dict, workspace_dir: Path) -> Path:
+    out = Path(workspace_dir) / "longview" / "lineage" / "estate-record.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(estate_record(est), indent=1, default=str), encoding="utf-8", newline="\n")
+    return out
+
+
 def harvest_genesis(lv: Path, twin: dict, inv: list, quarantined: set, spans: list, trace_fn=None) -> dict:
     """T-055b: git lineage from the first session to now (togaf_epic_v8_genesis), cached on repo refs."""
     try:

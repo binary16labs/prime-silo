@@ -14,7 +14,7 @@ import { evidenceForWithSources } from "./retrieve.mjs";
 import { buildArcs, arcsForChapter, arcBriefs } from "./arcs.mjs";
 import { CHALLENGER_METHODS, METHODS } from "./edition.mjs";
 import { knownSids, shownSids, checkCitations, stripInvalidCitations, allowedBlock } from "./citations.mjs";
-import { BOOK_ERA_METHOD, chunkTag, eraCounts, eraOutline, loadEras, scopeChunks, sessionIndex } from "./eras.mjs";
+import { BOOK_GENESIS_METHOD, chunkTag, ERA_BOOK_METHODS, eraCounts, eraOutline, eraRecordBlock, eraRecordFacts, genesisBlock, genesisFacts, loadEras, loadEstateRecord, scopeChunks, sessionIndex, withGenesis } from "./eras.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const prompt = (name) =>
@@ -136,6 +136,10 @@ async function buildOutline(interrupted) {
       ? o.parts.filter((p) => p && typeof p === "object" && typeof p.title === "string")
       : [];
   let outline = null;
+  if (GENESIS_MODE && process.env.LONGVIEW_BOOK_SEED_DIR) {
+    const seeded = seedFromEdition(workspaceDir("data_out", ...process.env.LONGVIEW_BOOK_SEED_DIR.split("/")), opusDir());
+    if (seeded) console.log(`[opus] V3.2 seeded ${seeded} written sections from ${process.env.LONGVIEW_BOOK_SEED_DIR}`);
+  }
   try {
     outline = JSON.parse(fs.readFileSync(outlinePath, "utf8"));
     // A previous run may have persisted a degenerate outline (stray scalars in
@@ -150,6 +154,11 @@ async function buildOutline(interrupted) {
     // V3 (challenger): the parts ARE the five eras — deterministic, never planned by the model.
     outline = eraOutline(era().eras, era().counts);
     console.log(`[opus] V3 outline: ${outline.parts.length} era parts (${outline.arc})`);
+    fs.writeFileSync(outlinePath, JSON.stringify(outline, null, 2));
+  }
+  if (outline && GENESIS_MODE && !outline.parts.some((p) => p.genesis)) {
+    outline = withGenesis(outline, estateRec());
+    console.log(`[opus] V3.2 outline: prologue + ${outline.parts.length - 1} era parts (${outline.arc})`);
     fs.writeFileSync(outlinePath, JSON.stringify(outline, null, 2));
   }
   if (!outline) {
@@ -357,7 +366,32 @@ export function bookMethodFor(role, methods = METHODS, challengers = CHALLENGER_
   return (role === "challenger" ? challengers.book : methods.book) || null;
 }
 const BOOK_METHOD = bookMethodFor(BOOK_ROLE);
-const ERA_MODE = (BOOK_METHOD || {}).id === BOOK_ERA_METHOD;
+const ERA_MODE = ERA_BOOK_METHODS.has((BOOK_METHOD || {}).id);
+// T-056: V3.2 = V3 + genesis prologue + era records (read from the V8.1 SAD's estate record).
+const GENESIS_MODE = (BOOK_METHOD || {}).id === BOOK_GENESIS_METHOD;
+let ESTATE_REC = null;
+const estateRec = () => {
+  if (ESTATE_REC) return ESTATE_REC;
+  const { rec, why } = loadEstateRecord(stateDir("lineage", "estate-record.json"));
+  if (!rec) throw new Error(`V3.2 book needs the estate record: ${why}`);
+  return (ESTATE_REC = rec);
+};
+
+/** T-056: seed a V3.2 edition from the champion's V3 edition (outline, arcs, written sections) once. */
+export function seedFromEdition(fromDir, toDir, fsx = fs) {
+  if (!fromDir || fsx.existsSync(path.join(toDir, "outline.json"))) return 0;
+  if (!fsx.existsSync(path.join(fromDir, "outline.json"))) throw new Error(`book seed ${fromDir} has no outline.json`);
+  fsx.mkdirSync(path.join(toDir, "sections"), { recursive: true });
+  let n = 0;
+  for (const f of ["outline.json", "arcs.json"])
+    if (fsx.existsSync(path.join(fromDir, f))) fsx.copyFileSync(path.join(fromDir, f), path.join(toDir, f));
+  const sd = path.join(fromDir, "sections");
+  for (const f of fsx.existsSync(sd) ? fsx.readdirSync(sd) : []) {
+    fsx.copyFileSync(path.join(sd, f), path.join(toDir, "sections", f));
+    if (f.endsWith(".md")) n++;
+  }
+  return n;
+}
 // Lazy (T-052): the champion now runs V3, so an eager load would make EVERY import of this
 // module (every longview phase, every test) depend on the era data. Loaded once, on first use.
 let ERA_CTX = null;
@@ -523,6 +557,7 @@ export async function runOpus({ interrupted = () => false } = {}) {
   // Fail before any GPU call, not after hours of drafting (writeEdition would refuse it at the end).
   if (!BOOK_METHOD) throw new Error(`no ${BOOK_ROLE} book method registered (edition.mjs) — run the book as champion or register a challenger`);
   if (ERA_MODE) era(); // V3 needs the five eras: refuse now if they are missing
+  if (GENESIS_MODE) estateRec(); // V3.2 needs the estate record: refuse before any GPU call
   fs.mkdirSync(opusDir("sections"), { recursive: true });
   const outline = await buildOutline(interrupted);
   // Timeline-walked arcs: the cross-project through-lines every chapter draws on.
@@ -586,6 +621,11 @@ export async function runOpus({ interrupted = () => false } = {}) {
         .filter((k) => k && !SEEN_SOURCES.has(k));
       if (V2) for (const src of ev.sources) SEEN_SOURCES.add(String(src.source || "").slice(0, 40));
       let evidence = ev.text;
+      if (GENESIS_MODE && part.genesis)
+        evidence =
+          `## Genesis record (git history + chat-source manifest; facts, not sessions — never cite these as sids)\n${genesisFacts(estateRec()).map((f) => `- ${f}`).join("\n")}\n\n` +
+          evidence;
+      if (GENESIS_MODE && part.era) evidence = `${eraRecordFacts(part.era, estateRec())}\n\n${evidence}`;
       if (ERA_MODE && part.era)
         evidence =
           `## Era: ${part.title} (${part.date_span})\nEach source is tagged [machine: …]. When you draw on a source, say which machine the work happened on (t480 or optimus). Stay inside this era.\n` +
@@ -889,6 +929,10 @@ function assembleBook(outline) {
   const audit = { cited: 0, removed: 0, sections_with_removed: 0 };
   for (const part of outline.parts || []) {
     parts.push(`\n\n# Part ${part.n}: ${part.title}\n\n*${part.theme || ""}*`);
+    if (GENESIS_MODE) {
+      const block = part.genesis ? genesisBlock(estateRec()) : part.era ? eraRecordBlock(part.era, estateRec()) : "";
+      if (block) parts.push(block);
+    }
     for (const ch of part.chapters || []) {
       parts.push(`\n\n## Chapter ${ch.n}: ${ch.title}\n`);
       for (const s of ch.sections || []) {

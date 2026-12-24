@@ -106,6 +106,10 @@ def main() -> int:
     est = v8p.harvest_estate(bh / "workspaces" / args.workspace, v8p.find_home_code(),
                                Path(os.environ.get("ESTATE_BACKUP_ROOT", r"F:\backups")), REPO / "config" / "estate-hosts.json")
     v8inv, v8dia, v8score = v8p.v8_inventory(est), v8p.v8_diagrams(est), v8p.v8_scores(est)
+    try:  # T-056: the V3.2 book reads the same era record + genesis line this SAD prints
+        base._emit(f"estate record -> {v8p.write_estate_record(est, bh / 'workspaces' / args.workspace)}")
+    except OSError as e:
+        base._emit(f"estate record NOT written: {e}")
     base._emit(f"v8 estate: {v8score['eras_with_sessions']}/{v8score['eras_defined']} eras with sessions, "
                f"machines {v8score['machines_named']}, {sum(len(v) for v in v8inv.values())} V8 sections, "
                f"source gaps: {len(est['gaps'])}")
