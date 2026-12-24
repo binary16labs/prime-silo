@@ -222,6 +222,21 @@ def test_every_era_carries_a_record_of_every_evidence_class_with_named_gaps():
                 ctypes.windll.kernel32.SetFileAttributesW(str(h), 0x80)
 
 
+def test_other_chats_fold_into_eras():
+    import datetime as dt
+    spans = [("ERA-1", dt.date(2025, 12, 6), dt.date(2025, 12, 21)), ("ERA-2", dt.date(2026, 1, 31), dt.date(2026, 3, 30))]
+    m = {"earliest_chat": {"date": "2025-12-06"}, "sources": [
+        {"tool": "A", "machine": "x", "by_month": {"2025-12": 16, "2026-03": 5, "2025-05": 1, "2026-01": 2, "bad": 9}},
+        {"tool": "B", "machine": "y", "by_month": {"2025-12": 3}}]}
+    c = parts.other_chats(m, spans)
+    assert c["by_era"] == {"ERA-1": 19, "ERA-2": 5} and c["before"] == 1 and c["between"] == 2 and c["total"] == 27
+    assert c["by_era_tools"]["ERA-1"] == {"A (x)": 16, "B (y)": 3}
+    r = {"sessions": 4, "cards": 4, "code_git_cloud_only": 0, "code_not_catalogued": 0, "audit_executions": 1,
+         "audit_ledger_events": 0, "lineage_runs": 1, "other_chats": 19, "other_chats_by_tool": c["by_era_tools"]["ERA-1"]}
+    assert any("19 AI chats" in g for g in parts.era_gaps(r))
+    assert parts.other_chats(None, spans)["total"] == 0
+
+
 if __name__ == "__main__":
     n = 0
     for name, fn in list(globals().items()):
@@ -230,3 +245,4 @@ if __name__ == "__main__":
             n += 1
             print("  ok ", name)
     print(f"PASS {n} tests")
+

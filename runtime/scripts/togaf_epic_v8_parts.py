@@ -208,8 +208,37 @@ def era_records(ws: Path, inv: list, quarantined: set, spans: list, eras: list, 
     return rec
 
 
+def other_chats(manifest: dict | None, spans: list) -> dict:
+    """T-055d: AI chats memo-ray cannot read yet (home_code/manifests/raw-chat-sources.json, counts only).
+    A month counts in the era holding its 15th; months before the first era are 'before'; the rest 'between'."""
+    out = {"by_era": {}, "by_era_tools": {}, "before": 0, "between": 0, "total": 0,
+           "earliest_chat": (manifest or {}).get("earliest_chat")}
+    first = min((s for _, s, _ in spans), default=None)
+    for src in (manifest or {}).get("sources") or []:
+        tool = f"{src.get('tool', '?')} ({src.get('machine', '?')})"
+        for month, n in (src.get("by_month") or {}).items():
+            try:
+                n = int(n)
+                d = _dt.date(int(month[:4]), int(month[5:7]), 15)
+            except (TypeError, ValueError):
+                continue
+            out["total"] += n
+            era = _era_for_date(d, spans)
+            if era:
+                out["by_era"][era] = out["by_era"].get(era, 0) + n
+                out["by_era_tools"].setdefault(era, {})[tool] = out["by_era_tools"].setdefault(era, {}).get(tool, 0) + n
+            elif first and d < first:
+                out["before"] += n
+            else:
+                out["between"] += n
+    return out
+
+
 def era_gaps(r: dict) -> list:
     g = []
+    if r.get("other_chats"):
+        g.append(f"{r['other_chats']} AI chats in tools memo-ray cannot read yet (counted, not read: "
+                 + ", ".join(f"{k} {v}" for k, v in sorted((r.get("other_chats_by_tool") or {}).items())) + ")")
     if not r["sessions"]:
         g.append("no sessions in the memo-ray store for this span")
     elif r["cards"] < r["sessions"]:
@@ -236,7 +265,8 @@ def era_record_table(est: dict) -> str:
         r = recs.get(e["era_id"])
         if not r:
             continue
-        rows.append(f"| {e['era_id']} ({e.get('date_span', '')}) | {r['sessions']} | {r['cards']} | {r['raw_sources_listed']} "
+        other = f" (+{r['other_chats']} other chats)" if r.get("other_chats") else ""
+        rows.append(f"| {e['era_id']} ({e.get('date_span', '')}) | {r['sessions']}{other} | {r['cards']} | {r['raw_sources_listed']} "
                     f"| {r['code_git_local']} / {r['code_git_cloud_only']} / {r['code_no_git']} / {r['code_not_catalogued']} "
                     f"| {r.get('code_commits', 0)} / {r['audit_executions']} / {r['audit_ledger_events']} | {r['lineage_runs']} "
                     f"| {'; '.join(r['gaps']) or 'none'} |")
@@ -312,8 +342,15 @@ def harvest_estate(workspace_dir: Path, home_code: Path | None, backup_root: Pat
     counts = count_sessions(inv, quarantined, spans)
     records = era_records(ws, inv, quarantined, spans, eras, twin)
     genesis = harvest_genesis(lv, twin, inv, quarantined, spans)
+    chats_m, why = read_local_json(home_code / "manifests" / "raw-chat-sources.json") if home_code else (None, "home_code not found")
+    if chats_m is None:
+        gaps.append(f"raw-chat-sources.json: {why}")
+    chats = other_chats(chats_m, spans)
+    genesis["other_chats"] = {k: chats[k] for k in ("earliest_chat", "before", "between", "total")}
     for era_id, r in records.items():
         r["code_commits"] = (genesis.get("commits_by_era") or {}).get(era_id, 0)
+        r["other_chats"] = chats["by_era"].get(era_id, 0)
+        r["other_chats_by_tool"] = chats["by_era_tools"].get(era_id, {})
         r["gaps"] = era_gaps(r)
 
     # tickets: frontmatter only, local files only
@@ -529,9 +566,11 @@ def genesis_leaves(est: dict) -> list:
     return [
         _leaf("Genesis — the first session and the first commit",
               "Identify the estate's genesis from the earliest dated evidence: the first recorded agent session (date, "
-              "agent, machine) and the first commits, and say what the estate was trying to do at its very start. "
+              "agent, machine), any earlier AI chat counted outside memo-ray, and the first commits, and say what the "
+              "estate was trying to do at its very start. "
               "Use only the record; where the record is silent, say so.",
-              {"genesis": g.get("genesis"), "earliest_repos": first, "gaps": (g.get("gaps") or [])[:12]}),
+              {"genesis": g.get("genesis"), "earliest_chat_outside_memoray": g.get("other_chats"),
+               "earliest_repos": first, "gaps": (g.get("gaps") or [])[:12]}),
         _leaf("Lineage — from genesis to now",
               "Trace the line from the genesis to today's hub repo by repo: when each began, how many commits it carries "
               "in each era, and which earlier project it inherits code from (identical files), naming the evidence rule. "
