@@ -16,6 +16,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "scripts"))
 import togaf_epic_v8_parts as parts  # noqa: E402
+os.environ["LONGVIEW_CODE_ARCHIVES"] = ";"  # unit tests never read the real F: code archive
 
 TODAY = dt.date(2026, 11, 22)
 ms = lambda d: dt.datetime.fromisoformat(d).replace(tzinfo=dt.timezone.utc).timestamp() * 1000  # noqa: E731
@@ -123,7 +124,8 @@ def test_missing_home_code_is_a_reported_gap_not_a_crash():
         est = harvest(Path(d), home_code=False)
         assert any("estate-ontology.json" in g for g in est["gaps"])
         inv = parts.v8_inventory(est)
-        assert inv["heritage"] == [] or all("era" in l["item"] or "sessions_total" in l["item"] for l in inv["heritage"])
+        assert inv["heritage"] == [] or all("era" in l["item"] or "sessions_total" in l["item"]
+                                          or "genesis" in l["item"] or "spine" in l["item"] for l in inv["heritage"])
         assert {l["title"] for l in inv["estate"]} >= {"Machine — t480", "Machine — optimus"}
 
 
@@ -133,7 +135,8 @@ def test_leaves_cover_every_chapter_and_carry_counts():
         inv = parts.v8_inventory(est)
         assert set(inv) == {c["id"] for c in parts.V8_FRONT + parts.V8_BACK}
         titles = [l["title"] for l in inv["heritage"]]
-        assert titles[:2] == ["ERA-1 — Genesis", "ERA-5 — Sovereign Factory"] and "Between the eras" in titles
+        assert [t for t in titles if t.startswith("ERA-")] == ["ERA-1 — Genesis", "ERA-5 — Sovereign Factory"] and "Between the eras" in titles
+        assert titles[0].startswith("Genesis")  # T-055b: the story opens at the first session
         carry = next(l for l in inv["cycle"] if l["title"].startswith("Nothing lost"))["item"]["carry"]
         assert carry["by_state"] == {"carried": 1, "done": 1} and carry["by_cycle_open"] == {"C1": 1}
         assert all(l["item"] for ch in inv.values() for l in ch)  # every leaf has deterministic evidence

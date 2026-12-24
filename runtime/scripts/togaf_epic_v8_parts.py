@@ -159,7 +159,7 @@ def era_records(ws: Path, inv: list, quarantined: set, spans: list, eras: list, 
     rec = {e["era_id"]: {"sessions": 0, "cards": 0, "raw_sources_listed": len(e.get("memory_substrates") or []),
                          "code_organs": len(e.get("signature_organs") or []), "code_git_local": 0,
                          "code_git_cloud_only": 0, "code_no_git": 0, "code_not_catalogued": 0,
-                         "audit_executions": 0, "audit_ledger_events": 0, "lineage_runs": 0}
+                         "audit_executions": 0, "audit_ledger_events": 0, "lineage_runs": 0, "code_commits": 0}
            for e in eras if e.get("era_id")}
     for it in inv or []:
         if it.get("id") in quarantined:
@@ -219,7 +219,8 @@ def era_gaps(r: dict) -> list:
     if r["code_not_catalogued"]:
         g.append(f"{r['code_not_catalogued']} organs not in the code catalogue")
     if not r["audit_executions"] and not r["audit_ledger_events"]:
-        g.append("no runtime audit trail in this span (the governance ledger starts later)")
+        g.append("no runtime audit trail in this span (the governance ledger starts later)"
+                 + ("" if r.get("code_commits") else "; no readable commits either"))
     if not r["lineage_runs"]:
         g.append("no OpenLineage runs in this span")
     return g
@@ -229,7 +230,7 @@ def era_record_table(est: dict) -> str:
     recs = est.get("records") or {}
     rows = ["**Era record — every evidence class, counted** (gaps are named, never hidden)\n",
             "| Era | Sessions | Cards | Raw sources listed | Code organs: git local / cloud-only / no git / uncatalogued "
-            "| Audit: executions / ledger events | Lineage runs | Gaps |",
+            "| Audit: commits / executions / ledger events | Lineage runs | Gaps |",
             "|---|---|---|---|---|---|---|---|"]
     for e in est["eras"]:
         r = recs.get(e["era_id"])
@@ -237,9 +238,31 @@ def era_record_table(est: dict) -> str:
             continue
         rows.append(f"| {e['era_id']} ({e.get('date_span', '')}) | {r['sessions']} | {r['cards']} | {r['raw_sources_listed']} "
                     f"| {r['code_git_local']} / {r['code_git_cloud_only']} / {r['code_no_git']} / {r['code_not_catalogued']} "
-                    f"| {r['audit_executions']} / {r['audit_ledger_events']} | {r['lineage_runs']} "
+                    f"| {r.get('code_commits', 0)} / {r['audit_executions']} / {r['audit_ledger_events']} | {r['lineage_runs']} "
                     f"| {'; '.join(r['gaps']) or 'none'} |")
     return "\n".join(rows) + "\n"
+
+
+def harvest_genesis(lv: Path, twin: dict, inv: list, quarantined: set, spans: list, trace_fn=None) -> dict:
+    """T-055b: git lineage from the first session to now (togaf_epic_v8_genesis), cached on repo refs."""
+    try:
+        import togaf_epic_v8_genesis as gen
+    except ImportError:  # imported as scripts.togaf_epic_v8_parts
+        from scripts import togaf_epic_v8_genesis as gen
+    seen, repos = set(), []
+    for p in twin.get("code_estate_projects") or []:
+        k = p.get("key") or p.get("name")
+        if p.get("hasGit") and k and k.lower() not in seen:
+            seen.add(k.lower())
+            repos.append({"key": k, "path": p.get("path", "")})
+    for a in gen.archive_repos():
+        if a["key"].lower() not in seen:
+            seen.add(a["key"].lower())
+            repos.append(a)
+    first = gen.first_session(inv, quarantined)
+    if trace_fn is not None:
+        return trace_fn(repos, spans, first)
+    return gen.load_or_trace(Path(lv) / "lineage" / "genesis.json", repos, spans, first)
 
 
 # --------------------------------------------------------------------------- harvest
@@ -288,6 +311,10 @@ def harvest_estate(workspace_dir: Path, home_code: Path | None, backup_root: Pat
             gaps.append(f"era {e.get('era_id')}: unparseable date_span")
     counts = count_sessions(inv, quarantined, spans)
     records = era_records(ws, inv, quarantined, spans, eras, twin)
+    genesis = harvest_genesis(lv, twin, inv, quarantined, spans)
+    for era_id, r in records.items():
+        r["code_commits"] = (genesis.get("commits_by_era") or {}).get(era_id, 0)
+        r["gaps"] = era_gaps(r)
 
     # tickets: frontmatter only, local files only
     tickets = {"by_status": {}, "authors": {}, "verifiers": {}, "author_ne_verifier": 0, "total": 0, "online_only": 0, "owner_gated": 0}
@@ -367,7 +394,7 @@ def harvest_estate(workspace_dir: Path, home_code: Path | None, backup_root: Pat
 
     return {
         "eras": eras, "spans": [(a, s.isoformat(), e.isoformat()) for a, s, e in spans], "counts": counts,
-        "records": records,
+        "records": records, "genesis": genesis,
         "machines": machines, "provenance_generated": prov.get("generated"),
         "ontology": {k: onto.get(k) for k in ("invariants", "process_taxonomy", "v8_cycle_architecture",
                                               "core_services", "factory_assemblies", "deterministic_ci_stages")},
@@ -480,9 +507,93 @@ def _leaf(title, goal, item, kind="v8"):
     return {"title": title, "goal": goal, "kind": kind, "frameworks": [], "item": item}
 
 
+def _spine_nodes(g: dict) -> list:
+    nodes = {n["key"]: n for n in g.get("repos") or []}
+    edge = {(e["from"], e["to"]): e for e in g.get("edges") or []}
+    out = []
+    for k in g.get("spine") or []:
+        n = nodes.get(k, {})
+        par = n.get("parent")
+        out.append({"repo": k, "first_commit": n.get("first"), "last_commit": n.get("last"), "commits": n.get("commits"),
+                    "commits_by_era": n.get("commits_by_era"), "inherits_from": par,
+                    "shared_files_with_parent": (edge.get((par, k)) or {}).get("shared_files") if par else None})
+    return out
+
+
+def genesis_leaves(est: dict) -> list:
+    g = est.get("genesis") or {}
+    if not g.get("repos") and not (g.get("genesis") or {}).get("first_session"):
+        return []
+    repos = sorted((n for n in g.get("repos") or [] if n.get("first")), key=lambda n: n["first"])
+    first = [{"repo": n["key"], "first_commit": n["first"], "commits": n.get("commits")} for n in repos[:5]]
+    return [
+        _leaf("Genesis — the first session and the first commit",
+              "Identify the estate's genesis from the earliest dated evidence: the first recorded agent session (date, "
+              "agent, machine) and the first commits, and say what the estate was trying to do at its very start. "
+              "Use only the record; where the record is silent, say so.",
+              {"genesis": g.get("genesis"), "earliest_repos": first, "gaps": (g.get("gaps") or [])[:12]}),
+        _leaf("Lineage — from genesis to now",
+              "Trace the line from the genesis to today's hub repo by repo: when each began, how many commits it carries "
+              "in each era, and which earlier project it inherits code from (identical files), naming the evidence rule. "
+              "Then name the histories that could not be read and what that leaves unproven.",
+              {"spine": _spine_nodes(g), "copies": sum(1 for n in g.get("repos") or [] if n.get("copy_of")),
+               "repos_read": sum(1 for n in g.get("repos") or [] if n.get("commits") is not None),
+               "repos_total": len(g.get("repos") or []), "edges": len(g.get("edges") or []),
+               "rules": g.get("rules"), "gaps": g.get("gaps")}),
+    ]
+
+
+def genesis_diagram(est: dict) -> str:
+    g = est.get("genesis") or {}
+    spine = _spine_nodes(g)
+    if not spine:
+        return ""
+    ids = {n["repo"]: f"G{i}" for i, n in enumerate(spine, 1)}
+    lines = ["```mermaid", "flowchart TB"]
+    fs = (g.get("genesis") or {}).get("first_session")
+    for n in spine:
+        lines.append(f'  {ids[n["repo"]]}["{_q(n["repo"].rsplit("/", 1)[-1])}<br/>{_q(n.get("first_commit") or "")} .. '
+                     f'{_q(n.get("last_commit") or "")}<br/>{n.get("commits") or 0} commits"]')
+    if fs:
+        lines.append(f'  S0(["first agent session<br/>{_q(fs.get("date", ""))} {_q(fs.get("agent") or "")}"])')
+        after = next((n for n in spine if (n.get("first_commit") or "") >= fs.get("date", "")), None)
+        if after:
+            lines.append(f'  S0 -.->|"sessions begin"| {ids[after["repo"]]}')
+    prev = None
+    for n in spine:
+        par = n.get("inherits_from")
+        if par in ids:
+            lines.append(f'  {ids[par]} -->|"{n.get("shared_files_with_parent") or "?"} files"| {ids[n["repo"]]}')
+        elif prev:
+            lines.append(f'  {ids[prev]} -.->|"next by date"| {ids[n["repo"]]}')
+        prev = n["repo"]
+    lines.append("```")
+    return "\n".join(lines)
+
+
+def genesis_table(est: dict) -> str:
+    g = est.get("genesis") or {}
+    rows = [r for r in g.get("repos") or []]
+    if not rows:
+        return ""
+    edge = {(e["from"], e["to"]): e["shared_files"] for e in g.get("edges") or []}
+    out = ["**Code lineage — every repo, from git alone** (identical source/doc files; copies share a root commit)\n",
+           "| Repo | History | First commit | Last commit | Commits | Authors | Inherits from (files) |",
+           "|---|---|---|---|---|---|---|"]
+    for n in sorted(rows, key=lambda n: (n.get("first") or "9999", n["key"])):
+        par = n.get("parent")
+        inh = f"{par} ({edge.get((par, n['key']), '?')})" if par else ("copy of " + n["copy_of"] if n.get("copy_of") else
+                                                                    ("read via " + n["read_via"] if n.get("read_via") else "—"))
+        if n.get("upstream"):
+            inh = "imported upstream code (not the estate's own line)"
+        out.append(f"| {n['key']} | {n['state']} | {n.get('first') or '—'} | {n.get('last') or '—'} | "
+                   f"{n.get('commits') if n.get('commits') is not None else '—'} | {n.get('authors') if n.get('authors') is not None else '—'} | {inh} |")
+    return "\n".join(out) + "\n"
+
+
 def v8_inventory(est: dict) -> dict:
     by_era = est["counts"]["by_era"]
-    heritage = []
+    heritage = genesis_leaves(est)
     for e in est["eras"]:
         tree = by_era.get(e["era_id"], {})
         heritage.append(_leaf(
@@ -573,7 +684,7 @@ def v8_inventory(est: dict) -> dict:
 
 
 def v8_diagrams(est: dict) -> dict:
-    return {"heritage": [heritage_diagram(est)], "estate": [estate_diagram(est)],
+    return {"heritage": [d for d in (genesis_diagram(est), heritage_diagram(est)) if d], "estate": [estate_diagram(est)],
             "dual_brain": [d for d in (assemblies_diagram(est),) if d], "cycle": [cycle_diagram()]}
 
 

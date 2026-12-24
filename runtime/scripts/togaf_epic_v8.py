@@ -216,6 +216,8 @@ def main() -> int:
         parts.extend(v8dia.get(ch["id"], []))
         if ch["id"] == "heritage" and est.get("records"):
             parts.append(v8p.era_record_table(est))  # T-055: every evidence class per era
+            if v8p.genesis_table(est):
+                parts.append(v8p.genesis_table(est))  # T-055b: genesis -> now
 
         for leaf in plan:
             key = f"{ch['id']}::{leaf['title']}"
