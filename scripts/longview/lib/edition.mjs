@@ -35,7 +35,10 @@ export const RETIRED_METHODS = {
 // from the champion's V3 sections (LONGVIEW_BOOK_SEED_DIR) so only that change differs.
 export const CHALLENGER_METHODS = {
   sad: { id: "togaf_epic_v8_1", label: "TOGAF EPIC V8.1 SAD (challenger: section gate repair)" },
-  book: { id: "ai_vampire_v3_2", label: "The AI Vampire — V3.2 genesis + era record (challenger)" }
+  // T-058 (C4): V3.3 = V3.2 + era recaps (built / watched / listened / key moments) + interludes between
+  // eras. V3.2 was the C3 challenger; if it is not promoted, V3.3 differs from the V3 champion in two
+  // change classes (genesis+record, media) — flagged to the owner in T-058.
+  book: { id: "ai_vampire_v3_3", label: "The AI Vampire — V3.3 genesis, era records, recaps + interludes (challenger)" }
 };
 export const ROLES = ["champion", "challenger"];
 

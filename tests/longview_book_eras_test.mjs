@@ -54,15 +54,15 @@ const check = (name, fn) => {
 check("method registry (T-052, C2 promotion; T-056): champion book is V3; challenger is V3.2; V2 retired", () => {
   assert.equal(METHODS.book.id, BOOK_ERA_METHOD);
   assert.equal(methodFor("book", "champion").id, "ai_vampire_v3");
-  assert.equal(CHALLENGER_METHODS.book.id, BOOK_GENESIS_METHOD);
-  assert.equal(methodFor("book", "challenger").id, "ai_vampire_v3_2");
+  assert.equal(CHALLENGER_METHODS.book.id, "ai_vampire_v3_3");
+  assert.equal(methodFor("book", "challenger").id, "ai_vampire_v3_3");
   assert.ok(ERA_BOOK_METHODS.has(METHODS.book.id) && ERA_BOOK_METHODS.has(CHALLENGER_METHODS.book.id));
   assert.equal(RETIRED_METHODS.book[0].id, "ai_vampire_v2");
 });
 
 check("opus era mode follows the ROLE's method (champion → V3; challenger → V3.2; none → null, refused)", () => {
   assert.equal(bookMethodFor("champion").id, BOOK_ERA_METHOD);
-  assert.equal(bookMethodFor("challenger").id, BOOK_GENESIS_METHOD);
+  assert.equal(bookMethodFor("challenger").id, "ai_vampire_v3_3");
   assert.equal(bookMethodFor("challenger", METHODS, {}), null);
   // the old wiring (era mode only for a challenger) would have built the promoted champion as V2:
   assert.equal(bookMethodFor("champion", { book: { id: "ai_vampire_v2" } }).id, "ai_vampire_v2");

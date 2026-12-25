@@ -14,7 +14,8 @@ import { evidenceForWithSources } from "./retrieve.mjs";
 import { buildArcs, arcsForChapter, arcBriefs } from "./arcs.mjs";
 import { CHALLENGER_METHODS, METHODS } from "./edition.mjs";
 import { knownSids, shownSids, checkCitations, stripInvalidCitations, allowedBlock } from "./citations.mjs";
-import { BOOK_GENESIS_METHOD, chunkTag, ERA_BOOK_METHODS, eraCounts, eraOutline, eraRecordBlock, eraRecordFacts, genesisBlock, genesisFacts, loadEras, loadEstateRecord, scopeChunks, sessionIndex, withGenesis } from "./eras.mjs";
+import { BOOK_MEDIA_METHOD, loadMediaRecord, mediaBlock, mediaFacts, withMedia } from "./media.mjs";
+import { GENESIS_BOOK_METHODS, chunkTag, ERA_BOOK_METHODS, eraCounts, eraOutline, eraRecordBlock, eraRecordFacts, genesisBlock, genesisFacts, loadEras, loadEstateRecord, scopeChunks, sessionIndex, withGenesis } from "./eras.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const prompt = (name) =>
@@ -159,6 +160,11 @@ async function buildOutline(interrupted) {
   if (outline && GENESIS_MODE && !outline.parts.some((p) => p.genesis)) {
     outline = withGenesis(outline, estateRec());
     console.log(`[opus] V3.2 outline: prologue + ${outline.parts.length - 1} era parts (${outline.arc})`);
+    fs.writeFileSync(outlinePath, JSON.stringify(outline, null, 2));
+  }
+  if (outline && MEDIA_MODE && outline.method !== BOOK_MEDIA_METHOD) {
+    outline = withMedia(outline, mediaRec());
+    console.log(`[opus] V3.3 outline: ${outline.parts.filter((p) => p.era).length} era recaps + ${outline.parts.filter((p) => p.interlude).length} interludes`);
     fs.writeFileSync(outlinePath, JSON.stringify(outline, null, 2));
   }
   if (!outline) {
@@ -368,7 +374,16 @@ export function bookMethodFor(role, methods = METHODS, challengers = CHALLENGER_
 const BOOK_METHOD = bookMethodFor(BOOK_ROLE);
 const ERA_MODE = ERA_BOOK_METHODS.has((BOOK_METHOD || {}).id);
 // T-056: V3.2 = V3 + genesis prologue + era records (read from the V8.1 SAD's estate record).
-const GENESIS_MODE = (BOOK_METHOD || {}).id === BOOK_GENESIS_METHOD;
+const GENESIS_MODE = GENESIS_BOOK_METHODS.has((BOOK_METHOD || {}).id);
+// T-058: V3.3 = V3.2 + era recaps + interludes, read from <ws>/longview/media/record.json.
+const MEDIA_MODE = (BOOK_METHOD || {}).id === BOOK_MEDIA_METHOD;
+let MEDIA_REC = null;
+const mediaRec = () => {
+  if (MEDIA_REC) return MEDIA_REC;
+  const { rec, why } = loadMediaRecord(stateDir("media", "record.json"));
+  if (!rec) throw new Error(`V3.3 book needs the media record: ${why}`);
+  return (MEDIA_REC = rec);
+};
 let ESTATE_REC = null;
 const estateRec = () => {
   if (ESTATE_REC) return ESTATE_REC;
@@ -558,6 +573,7 @@ export async function runOpus({ interrupted = () => false } = {}) {
   if (!BOOK_METHOD) throw new Error(`no ${BOOK_ROLE} book method registered (edition.mjs) — run the book as champion or register a challenger`);
   if (ERA_MODE) era(); // V3 needs the five eras: refuse now if they are missing
   if (GENESIS_MODE) estateRec(); // V3.2 needs the estate record: refuse before any GPU call
+  if (MEDIA_MODE) mediaRec(); // V3.3 needs the media record: refuse before any GPU call
   fs.mkdirSync(opusDir("sections"), { recursive: true });
   const outline = await buildOutline(interrupted);
   // Timeline-walked arcs: the cross-project through-lines every chapter draws on.
@@ -626,6 +642,10 @@ export async function runOpus({ interrupted = () => false } = {}) {
           `## Genesis record (git history + chat-source manifest; facts, not sessions — never cite these as sids)\n${genesisFacts(estateRec()).map((f) => `- ${f}`).join("\n")}\n\n` +
           evidence;
       if (GENESIS_MODE && part.era) evidence = `${eraRecordFacts(part.era, estateRec())}\n\n${evidence}`;
+      if (MEDIA_MODE && (s.recap || s.interlude || part.genesis)) {
+        const facts = mediaFacts(s.bucket || (part.genesis ? `PRE-${(era().eras[0] || {}).era_id}` : part.era), mediaRec());
+        if (facts) evidence = `${facts}\n\n${evidence}`;
+      }
       if (ERA_MODE && part.era)
         evidence =
           `## Era: ${part.title} (${part.date_span})\nEach source is tagged [machine: …]. When you draw on a source, say which machine the work happened on (t480 or optimus). Stay inside this era.\n` +
@@ -919,8 +939,8 @@ function assembleBook(outline) {
     `## Contents\n`
   ];
   for (const part of outline.parts || []) {
-    parts.push(`- **Part ${part.n}: ${part.title}**`);
-    for (const ch of part.chapters || []) parts.push(`  - Chapter ${ch.n}: ${ch.title}`);
+    parts.push(part.interlude ? `- **${part.title}**` : `- **Part ${part.n}: ${part.title}**`);
+    for (const ch of part.chapters || []) parts.push(typeof ch.n === "string" ? `  - ${ch.title}` : `  - Chapter ${ch.n}: ${ch.title}`);
   }
   let words = 0;
   // T-031 backstop: every section (including ones written before the citation gate) is
@@ -928,13 +948,18 @@ function assembleBook(outline) {
   const known = knownSessionIds();
   const audit = { cited: 0, removed: 0, sections_with_removed: 0 };
   for (const part of outline.parts || []) {
-    parts.push(`\n\n# Part ${part.n}: ${part.title}\n\n*${part.theme || ""}*`);
+    parts.push(part.interlude ? `\n\n# ${part.title}\n\n*${part.theme || ""}*` : `\n\n# Part ${part.n}: ${part.title}\n\n*${part.theme || ""}*`);
     if (GENESIS_MODE) {
       const block = part.genesis ? genesisBlock(estateRec()) : part.era ? eraRecordBlock(part.era, estateRec()) : "";
       if (block) parts.push(block);
     }
+    if (MEDIA_MODE) {
+      const b = part.genesis ? `PRE-${(era().eras[0] || {}).era_id}` : part.era || part.bucket;
+      const mb = b ? mediaBlock(b, mediaRec()) : "";
+      if (mb) parts.push(mb);
+    }
     for (const ch of part.chapters || []) {
-      parts.push(`\n\n## Chapter ${ch.n}: ${ch.title}\n`);
+      parts.push(typeof ch.n === "string" ? `\n\n## ${ch.title}\n` : `\n\n## Chapter ${ch.n}: ${ch.title}\n`);
       for (const s of ch.sections || []) {
         const file = opusDir("sections", `${s.id}.md`);
         if (fs.existsSync(file)) {

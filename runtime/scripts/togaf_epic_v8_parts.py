@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import re
 import os
 from pathlib import Path
 
@@ -273,6 +274,63 @@ def era_record_table(est: dict) -> str:
     return "\n".join(rows) + "\n"
 
 
+# --------------------------------------------------------------------------- T-058 media + T-057 audience
+def media_record(lv: Path) -> dict | None:
+    """<ws>/longview/media/record.json (scripts/longview/media.mjs build; the public workspace holds the public view)."""
+    rec, _ = read_local_json(Path(lv) / "media" / "record.json")
+    return rec if isinstance(rec, dict) and rec.get("schema") == "longview.media/1" else None
+
+
+def _bucket_label(k: str) -> str:
+    if k.startswith("PRE-"):
+        return f"Before {k[4:]}"
+    if k.startswith("GAP-"):
+        return "Between " + k[4:].replace("-ERA-", " and ERA-", 1)
+    return k
+
+
+def media_table(est: dict) -> str:
+    """Era record, media half: what was watched / listened to in and between eras + the key moments."""
+    m = est.get("media")
+    if not m:
+        return ""
+    pub = m.get("audience") == "public"
+    per = {}
+    for x in m.get("moments") or []:
+        per[x.get("bucket")] = per.get(x.get("bucket"), 0) + 1
+    rows = ["**Media record — what was watched" + ("" if pub else " and listened to") + ", in and between eras** "
+            "(YouTube history; a key moment = a video followed within days by a session on the same topic)\n",
+            "| Span | " + ("Estate-topic views" if pub else "Video views / estate-topic views / music plays") + " | Key moments |",
+            "|---|---|---|"]
+    for k, x in (m.get("buckets") or {}).items():
+        v = f"{x.get('estate_views', 0)}" if pub else f"{x.get('views', 0)} / {x.get('estate_views', 0)} / {x.get('music_listens', 0)}"
+        rows.append(f"| {_bucket_label(k)} | {v} | {per.get(k, 0)} |")
+    return "\n".join(rows) + "\n"
+
+
+_REDACT = [(re.compile(r"\bt480\b", re.I), "the workstation"), (re.compile(r"\boptimus\b", re.I), "the desktop"),
+           (re.compile(r"\b(asus|vivobook)\b", re.I), "the laptop"),
+           (re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "[address]"),
+           (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), "[email]"),
+           (re.compile(r"\b[A-Za-z]:\\[^\s\"'`|)\]]*"), "[path]"), (re.compile(r"\bnsdha\b", re.I), "[user]"),
+           (re.compile(r"\btail(?:scale|net)\b", re.I), "the private network")]
+
+
+def redact_public(x):
+    """T-057: the public SAD names roles, not machines; no addresses, paths, emails (mirrors lib/audience.mjs)."""
+    if isinstance(x, str):
+        for r, to in _REDACT:
+            x = r.sub(to, x)
+        return x
+    if isinstance(x, list):
+        return [redact_public(v) for v in x]
+    if isinstance(x, tuple):
+        return tuple(redact_public(v) for v in x)
+    if isinstance(x, dict):
+        return {redact_public(k) if isinstance(k, str) else k: redact_public(v) for k, v in x.items()}
+    return x
+
+
 def estate_record(est: dict, now: str | None = None) -> dict:
     """T-056: what the V3.2 book reads — the era records + the git genesis and repo line, counts,
     dates and repo names only (no paths, no session ids). Written beside the lineage files."""
@@ -460,7 +518,7 @@ def harvest_estate(workspace_dir: Path, home_code: Path | None, backup_root: Pat
 
     return {
         "eras": eras, "spans": [(a, s.isoformat(), e.isoformat()) for a, s, e in spans], "counts": counts,
-        "records": records, "genesis": genesis,
+        "records": records, "genesis": genesis, "media": media_record(lv),
         "machines": machines, "provenance_generated": prov.get("generated"),
         "ontology": {k: onto.get(k) for k in ("invariants", "process_taxonomy", "v8_cycle_architecture",
                                               "core_services", "factory_assemblies", "deterministic_ci_stages")},

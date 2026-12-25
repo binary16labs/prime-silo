@@ -105,6 +105,9 @@ def main() -> int:
     comp = v7.inventory_compliance(controls)
     est = v8p.harvest_estate(bh / "workspaces" / args.workspace, v8p.find_home_code(),
                                Path(os.environ.get("ESTATE_BACKUP_ROOT", r"F:\backups")), REPO / "config" / "estate-hosts.json")
+    if os.environ.get("LONGVIEW_AUDIENCE") == "public":  # T-057: roles, not machines; no addresses/paths/emails
+        est = v8p.redact_public(est)
+        base._emit("audience: PUBLIC (estate record redacted)")
     v8inv, v8dia, v8score = v8p.v8_inventory(est), v8p.v8_diagrams(est), v8p.v8_scores(est)
     try:  # T-056: the V3.2 book reads the same era record + genesis line this SAD prints
         base._emit(f"estate record -> {v8p.write_estate_record(est, bh / 'workspaces' / args.workspace)}")
@@ -222,6 +225,8 @@ def main() -> int:
             parts.append(v8p.era_record_table(est))  # T-055: every evidence class per era
             if v8p.genesis_table(est):
                 parts.append(v8p.genesis_table(est))  # T-055b: genesis -> now
+            if v8p.media_table(est):
+                parts.append(v8p.media_table(est))  # T-058: watched / listened in and between eras + key moments
 
         for leaf in plan:
             key = f"{ch['id']}::{leaf['title']}"

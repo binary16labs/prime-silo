@@ -152,7 +152,9 @@ export const chunkTag = (c) => `[machine: ${c.host}${c.era ? ` · ${c.era}` : ""
 // session, and puts each era's record under its part heading. The era prose itself is V3's: the
 // challenger seeds from the champion's sections, so the comparison isolates this one change.
 export const BOOK_GENESIS_METHOD = "ai_vampire_v3_2";
-export const ERA_BOOK_METHODS = new Set([BOOK_ERA_METHOD, BOOK_GENESIS_METHOD]);
+// T-058: V3.3 = V3.2 + era recaps + interludes (media.mjs owns that change).
+export const ERA_BOOK_METHODS = new Set([BOOK_ERA_METHOD, BOOK_GENESIS_METHOD, "ai_vampire_v3_3"]);
+export const GENESIS_BOOK_METHODS = new Set([BOOK_GENESIS_METHOD, "ai_vampire_v3_3"]);
 
 /** The estate record written by the V8 SAD harvest, or null with a reason. */
 export function loadEstateRecord(file, read = (p) => fs.readFileSync(p, "utf8")) {

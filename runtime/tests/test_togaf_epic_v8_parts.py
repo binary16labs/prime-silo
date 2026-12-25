@@ -260,6 +260,25 @@ def test_estate_record_for_the_v32_book():
         assert out.name == "estate-record.json" and json.loads(out.read_text(encoding="utf-8"))["records"]["ERA-1"]["sessions"] == 3
 
 
+def test_media_table_and_public_redaction():
+    """T-058/T-057: the media half of the era record; the public SAD names roles, never machines."""
+    priv = {"media": {"audience": "private", "buckets": {"PRE-ERA-1": {"views": 9, "estate_views": 2, "music_listens": 5},
+                                                         "GAP-ERA-1-ERA-2": {"views": 3, "estate_views": 1, "music_listens": 4}},
+                      "moments": [{"bucket": "GAP-ERA-1-ERA-2"}, {"bucket": "GAP-ERA-1-ERA-2"}]}}
+    t = parts.media_table(priv)
+    assert "| Before ERA-1 | 9 / 2 / 5 | 0 |" in t and "| Between ERA-1 and ERA-2 | 3 / 1 / 4 | 2 |" in t
+    pub = {"media": {"audience": "public", "buckets": {"ERA-1": {"estate_views": 2}}, "moments": []}}
+    tp = parts.media_table(pub)
+    assert "music" not in tp.lower() and "| ERA-1 | 2 | 0 |" in tp
+    assert parts.media_table({}) == ""
+    r = parts.redact_public({"t480": "built on T480 and optimus at 100.85.1.2, C:\\Users\\nsdha\\x via tailscale",
+                             "n": [("optimus", 3)], "k": 5})
+    flat = json.dumps(r)
+    for bad in ("t480", "T480", "optimus", "100.85", "nsdha", "tailscale"):
+        assert bad not in flat, bad
+    assert r["k"] == 5 and "the workstation" in flat and "the desktop" in flat
+
+
 if __name__ == "__main__":
     n = 0
     for name, fn in list(globals().items()):
