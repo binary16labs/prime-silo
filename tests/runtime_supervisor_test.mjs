@@ -81,6 +81,7 @@ async function main() {
   await testRemoteOverrideNoOps();
   await testRestartOnExit();
   await testStopKillsAndPreventsRestart();
+  await testHealthWatchdogRestartsAWedgedApi();
   await testFetchOnFirstRun();
   await testFetchUnavailableNoOps();
   console.log("runtime_supervisor_test: ok");
@@ -257,6 +258,27 @@ async function testStopKillsAndPreventsRestart() {
   apiChild.emit("exit", 1, null);
   await new Promise((r) => setTimeout(r, 40));
   assert.equal(h.spawned.length, countAfterStop, "no restart after stop");
+}
+
+// T-061 (carry C1-01): a live pid that stops answering /api/health is restarted.
+async function testHealthWatchdogRestartsAWedgedApi() {
+  const h = makeHarness({ watchdogIntervalMs: 5, watchdogFailures: 3 });
+  const s = sup.createRuntimeSupervisor(h.opts);
+  await s.start();
+  const apiChild = h.spawned.find((x) => x.name === "api").child;
+  const before = h.spawned.filter((x) => x.name === "api").length;
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(h.spawned.filter((x) => x.name === "api").length, before, "healthy api is left alone");
+  h.ready.api = false; // event loop pinned: pid alive, health refused
+  await new Promise((r) => setTimeout(r, 60));
+  assert.ok(h.killedTree.includes(apiChild), "wedged api tree is killed");
+  assert.ok(h.spawned.filter((x) => x.name === "api").length > before, "and respawned");
+  h.ready.api = true;
+  await s.stop();
+  const n = h.spawned.length;
+  h.ready.api = false;
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(h.spawned.length, n, "watchdog stops with the supervisor");
 }
 
 // First launch: the bundle isn't present, so start() must fetch it (download +

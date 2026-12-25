@@ -463,6 +463,24 @@ def _strip_echoed_heading(txt: str, title: str) -> str:
     return txt.strip()
 
 
+_WRAP_OPEN = re.compile(r"^\s*```\s*(markdown|md)\s*$", re.I)
+
+
+def unwrap_prose(txt: str) -> str:
+    """T-061 (carry C0-12): drop a ```markdown / ```md wrapper the model put around its prose.
+
+    Only the outer wrapper goes (opener on the first non-blank line, closer on the last); fences
+    inside it stay. Same rule as scripts/longview/lib/md_fences.mjs pass 1, applied at the
+    source so the stored section is clean, not only the printed one.
+    """
+    lines = (txt or "").split("\n")
+    i = next((k for k, l in enumerate(lines) if l.strip()), None)
+    j = next((k for k in range(len(lines) - 1, -1, -1) if lines[k].strip()), None)
+    if i is None or i == j or not _WRAP_OPEN.match(lines[i]) or lines[j].strip() != "```":
+        return txt
+    return "\n".join(lines[i + 1:j]).strip("\n")
+
+
 def revise_tail(draft: str, words: int, word_floor: int) -> str:
     """T-060: the failed draft, shown, so a retry revises it instead of starting over."""
     if not draft or not draft.strip():
@@ -549,7 +567,7 @@ def write_leaf_v5(ch: dict, leaf: dict, ev: dict, rob: dict, word_floor: int,
         "Do NOT write mermaid or code fences — diagrams are added separately."
     )
     txt = v3.llm(prompt, max_tokens=1800)
-    txt = _strip_echoed_heading(txt, leaf["title"])
+    txt = _strip_echoed_heading(unwrap_prose(txt), leaf["title"])
 
     # Evidence labels are registered as "EV-GRAPH: Neo4j label counts" but cited
     # as "[EV-GRAPH]" — compare on the prefix, or every valid citation reads as
@@ -575,7 +593,7 @@ def write_leaf_v5(ch: dict, leaf: dict, ev: dict, rob: dict, word_floor: int,
                       "only cite labels that actually appear in the EVIDENCE above"
                       + (" — that is: " + ", ".join(f"[{l}]" for l in labels) if strict_labels else "")
                       + ".", max_tokens=1800)
-        txt2 = _strip_echoed_heading(txt2, leaf["title"])
+        txt2 = _strip_echoed_heading(unwrap_prose(txt2), leaf["title"])
         w2, c2, r2, b2 = _score(txt2)
         ok2 = w2 >= word_floor and c2 >= 1 and r2 and not b2
         if ok2 or w2 > words:

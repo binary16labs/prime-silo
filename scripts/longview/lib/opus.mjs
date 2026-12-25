@@ -14,6 +14,7 @@ import { evidenceForWithSources } from "./retrieve.mjs";
 import { buildArcs, arcsForChapter, arcBriefs } from "./arcs.mjs";
 import { CHALLENGER_METHODS, METHODS } from "./edition.mjs";
 import { knownSids, shownSids, checkCitations, stripInvalidCitations, allowedBlock } from "./citations.mjs";
+import { repairMarkdown } from "./md_fences.mjs";
 import { BOOK_MEDIA_METHOD, loadMediaRecord, mediaBlock, mediaFacts, withMedia } from "./media.mjs";
 import { chunkTag, eraCounts, eraOutline, loadEras, scopeChunks, sessionIndex } from "./eras.mjs";
 import { GENESIS_BOOK_METHODS, ERA_BOOK_METHODS, eraRecordBlock, eraRecordFacts, genesisBlock, genesisFacts, loadEstateRecord, withGenesis } from "./genesis.mjs";
@@ -709,6 +710,7 @@ export async function runOpus({ interrupted = () => false } = {}) {
       let bestGate = null;
       let critique = { fixes: [], connects: null };
       let tokens = { prompt: 0, completion: 0 };
+      let fenceFixes = 0;
       const MAX = arcList.length ? 3 : 2; // extra revise budget only where there's an arc to land
       for (let attempt = 0; attempt < MAX; attempt++) {
         const problems = [
@@ -727,7 +729,11 @@ export async function runOpus({ interrupted = () => false } = {}) {
         });
         tokens.prompt += res.prompt_tokens;
         tokens.completion += res.completion_tokens;
-        const text = res.content.trim();
+        // T-061 (carry C0-12): the model still wraps prose in ```markdown fences despite the prompt;
+        // repair at the source so the stored section (and its gate) see clean text, not only at print.
+        const fenced = repairMarkdown(res.content.trim());
+        fenceFixes += fenced.fixes.length;
+        const text = fenced.md.trim();
         const g = sectionGate(text, arcSids, allowed);
         // "Better" = fewer craft errors, then stronger arc landing, then more cites.
         if (
@@ -792,6 +798,7 @@ export async function runOpus({ interrupted = () => false } = {}) {
               )
             ],
             tokens,
+            fence_fixes: fenceFixes,
             gate: bestGate,
             model: config.LONGVIEW_MODEL,
             ts: new Date().toISOString()

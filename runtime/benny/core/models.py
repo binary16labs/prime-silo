@@ -429,6 +429,16 @@ async def _get_active_model_raw(
         except Exception:
             pass
 
+    # T-061 (carry C1-02): reaching here means no pin, no manifest model and no reachable local
+    # provider. One wedge produced 574 silent call_model failures on "lemonade/default"; say so loudly.
+    logger.error(
+        "no model resolvable for role=%r ws=%r run=%r: BENNY_DEFAULT_MODEL unset and no local provider "
+        "answered /models — returning a placeholder that WILL fail. Pin BENNY_DEFAULT_MODEL (the "
+        "F:\\ launch wrapper does) or start the local model host.",
+        role,
+        workspace_id,
+        run_id,
+    )
     # 4. Global fallback — stay local-first.
     # Leaking to a cloud model here means an offline/bundled install silently
     # fails with "Missing OPENAI_API_KEY" (the synthesis path carries no key).

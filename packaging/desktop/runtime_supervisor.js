@@ -352,7 +352,14 @@ function createRuntimeSupervisor(options = {}) {
     killTreeFn = hardKillChild,
     appVersion = "",
     fetchFn = ensureRuntimeBundle,
-    onStatus = null
+    onStatus = null,
+    // T-061 (carry C1-01): liveness by HEALTH, not pid. Benny once sat for 1h+ with its event
+    // loop pinned and connections refused while its pid lived, so no exit ever fired a restart.
+    // After `watchdogFailures` consecutive failed /api/health probes (every `watchdogIntervalMs`)
+    // the API tree is killed and the normal exit → backoff → restart path takes over.
+    // 0 disables. Default 10 × 30 s = 5 min of refused health before a restart.
+    watchdogIntervalMs = 30000,
+    watchdogFailures = 10
   } = options;
 
   const bundleDir = options.bundleDir || resolveBundleDir(resourcesPath);
@@ -360,6 +367,35 @@ function createRuntimeSupervisor(options = {}) {
   const children = new Map(); // service -> { child, spec, restarts }
   let stopping = false;
   let started = false;
+  let watchdog = null;
+
+  function startWatchdog() {
+    if (!watchdogIntervalMs || !watchdogFailures || watchdog) return;
+    let failed = 0;
+    let busy = false;
+    watchdog = setInterval(async () => {
+      if (stopping || busy) return;
+      busy = true;
+      try {
+        if (await probeFn("api")) {
+          failed = 0;
+          return;
+        }
+        failed += 1;
+        if (failed < watchdogFailures) return;
+        failed = 0;
+        const entry = children.get("api");
+        if (!entry || !entry.child) return;
+        logger.error?.(
+          `[runtime] api failed ${watchdogFailures} health probes in a row (pid alive, not answering); killing it so it restarts.`
+        );
+        killTreeFn(entry.child);
+      } finally {
+        busy = false;
+      }
+    }, watchdogIntervalMs);
+    if (typeof watchdog.unref === "function") watchdog.unref();
+  }
 
   // Whether we WANT to manage a bundled runtime. Completeness is checked
   // separately (after the first-run fetch) because the bundle is downloaded
@@ -519,6 +555,7 @@ function createRuntimeSupervisor(options = {}) {
     apiSpec.logFile = path.join(logDir, "api.log");
     launch("api", apiSpec);
     const apiReady = await waitReady("api");
+    startWatchdog();
 
     onStatus?.({ phase: apiReady ? "running" : "degraded", neo4jReady, apiReady });
     return {
@@ -532,6 +569,8 @@ function createRuntimeSupervisor(options = {}) {
 
   async function stop({ graceMs = 6000 } = {}) {
     stopping = true;
+    if (watchdog) clearInterval(watchdog);
+    watchdog = null;
     const entries = [...children.values()];
     children.clear();
     started = false;

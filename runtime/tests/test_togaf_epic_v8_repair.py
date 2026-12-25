@@ -140,3 +140,13 @@ def test_t060_session_uuid_folders_are_not_components(monkeypatch):
     titles = [c["title"] for c in v5.inventory_components(10)]
     assert "runtime/benny/api" in titles
     assert not any("71353fd0" in t for t in titles)
+
+
+def test_t061_unwrap_prose_drops_only_the_outer_markdown_wrapper():
+    from scripts.togaf_epic_v5 import unwrap_prose
+
+    body = "The hub runs on the T480 [EV-SEC].\n\n```python\nx = 1\n```\n\nReferences: [EV-SEC]"
+    assert unwrap_prose("```markdown\n" + body + "\n```\n") == body
+    assert unwrap_prose("\n```md\n" + body + "\n```") == body
+    assert unwrap_prose(body) == body  # nothing to unwrap
+    assert unwrap_prose("```python\nx = 1\n```") == "```python\nx = 1\n```"  # real code stays
