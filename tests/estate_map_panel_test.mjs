@@ -3219,9 +3219,9 @@ test("S23 (panel): a pass the schedule started says so while it runs", async () 
 // --- U1: the owner's data on the Library tab, Downloads first ---------------------------------------
 
 const U1_OFFERED = [
-  { root: "C:\Users\me\Downloads", kind: "user", role: "downloads", in_onedrive: false, removable: false, sections: [] },
-  { root: "C:\Users\me\OneDrive", kind: "user", role: "onedrive", in_onedrive: true, removable: false, sections: ["documents", "desktop", "pictures"] },
-  { root: "C:\Users\me\Music", kind: "user", role: "music", in_onedrive: false, removable: false, sections: [] },
+  { root: "C:\\Users\\me\\Downloads", kind: "user", role: "downloads", in_onedrive: false, removable: false, sections: [] },
+  { root: "C:\\Users\\me\\OneDrive", kind: "user", role: "onedrive", in_onedrive: true, removable: false, sections: ["documents", "desktop", "pictures"] },
+  { root: "C:\\Users\\me\\Music", kind: "user", role: "music", in_onedrive: false, removable: false, sections: [] },
   { root: "F:", kind: "drive", role: null, removable: true, sections: [] }
 ];
 const u1Library = (extra = {}) => ({
@@ -3251,12 +3251,12 @@ test("U1 (panel): the Library lists the owner's roots in order, OneDrive with it
 test("U1 (panel): while Catalogue my data runs, each root says where it stands, and online-only files are counted", async () => {
   const finished = new Date(NOW - 3_600_000).toISOString();
   const lib = u1Library({
-    running: { root: "C:\Users\me\OneDrive", seen: 10, hashed: 4, bytes_hashed: 9, rate: 5, since: NOW },
-    queue: { current: "C:\Users\me\OneDrive", waiting: ["C:\Users\me\Music", "F:"], done: [{ root: "C:\Users\me\Downloads", finished: true }], finished: false },
+    running: { root: "C:\\Users\\me\\OneDrive", seen: 10, hashed: 4, bytes_hashed: 9, rate: 5, since: NOW },
+    queue: { current: "C:\\Users\\me\\OneDrive", waiting: ["C:\\Users\\me\\Music", "F:"], done: [{ root: "C:\\Users\\me\\Downloads", finished: true }], finished: false },
     catalogues: {
       ...u1Library().catalogues,
-      "C:\Users\me\Downloads": { last: { finished_at: finished, seen: 779, online_only: 0 }, finishedAt: finished, kinds: [], files: 779, bytes: 43_000_000_000, duplicates: null },
-      "C:\Users\me\OneDrive": { last: { seen: 10, online_only: 2583 }, finishedAt: null, kinds: [], files: 0, bytes: 0, duplicates: null }
+      "C:\\Users\\me\\Downloads": { last: { finished_at: finished, seen: 779, online_only: 0 }, finishedAt: finished, kinds: [], files: 779, bytes: 43_000_000_000, duplicates: null },
+      "C:\\Users\\me\\OneDrive": { last: { seen: 10, online_only: 2583 }, finishedAt: null, kinds: [], files: 0, bytes: 0, duplicates: null }
     }
   });
   const { window, text } = await u1Text(lib);
@@ -3276,7 +3276,7 @@ test("U1 (panel): while Catalogue my data runs, each root says where it stands, 
 test("U1 (panel): a finished queue says what was skipped and why, and can be pressed again", async () => {
   const { text } = await u1Text(
     u1Library({
-      queue: { current: null, waiting: [], done: [{ root: "C:\Users\me\Downloads", finished: true }, { root: "F:", why: "F: cannot be read" }], finished: true }
+      queue: { current: null, waiting: [], done: [{ root: "C:\\Users\\me\\Downloads", finished: true }, { root: "F:", why: "F: cannot be read" }], finished: true }
     })
   );
   assert.match(text, /Catalogue my data finished: 1 catalogued, 1 skipped\./u);
@@ -3298,7 +3298,7 @@ test("U1 (panel): the Compare tab names Downloads and says what in it is not on 
     folders: [],
     listed: 774
   };
-  const dl = "C:\Users\me\Downloads";
+  const dl = "C:\\Users\\me\\Downloads";
   const { window } = await renderPanel(
     { at: NOW, machines: { t480: machine({}) } },
     { compare: { ...COMPARE_READY, roots: [dl, "F:"], labels: { [dl]: "downloads" }, results: { [dl]: done } } }

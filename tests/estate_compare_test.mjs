@@ -308,6 +308,7 @@ test("files that could not be read or confirmed are named in the list, with why"
 test("one comparison at a time", async () => {
   let release;
   const hold = new Promise((r) => (release = r));
+  // eslint-disable-next-line require-yield -- a source that stalls/throws before its first item
   const slow = async function* () {
     await hold;
   };

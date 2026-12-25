@@ -593,6 +593,7 @@ test("the walker's mtime is the exact floored millisecond, even at .9999 ms", as
   const dir = tempDir(t, "s1mtime-");
   const file = path.join(dir, "edge.txt");
   fs.writeFileSync(file, "x");
+  // eslint-disable-next-line no-loss-of-precision -- deliberately sub-microsecond: the mtime must round, that is the case under test
   fs.utimesSync(file, 1754403200.9999999, 1754403200.9999999);
   const ns = fs.statSync(file, { bigint: true }).mtimeNs;
   const [row] = await collect(walkerAdapter(), dir);
