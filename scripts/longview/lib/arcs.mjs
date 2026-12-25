@@ -42,6 +42,11 @@ const norm = (s) =>
     .replace(/\s+/g, " ")
     .trim();
 
+// T-059c: Takeout cards (agent "takeout") join threads as LEARNING touchpoints, capped per thread
+// and down-weighted, so session cards lead the arcs (learned → built, never learned → learned).
+export const TAKEOUT_PER_THREAD = 3;
+export const TAKEOUT_WEIGHT = 0.25;
+
 const monthOf = (ts) => (ts ? new Date(Number(ts)).toISOString().slice(0, 7) : "");
 
 // ---------------------------------------------------------------- gather
@@ -82,15 +87,24 @@ export function threadIndex() {
       if (key.length < 4 || seen.has(key)) continue;
       seen.add(key);
       const th = threads.get(key) || { display: t, touchpoints: [] };
-      th.touchpoints.push({
+      const tp = {
         sid: sid.slice(0, 8),
         project,
         month: monthOf(ts),
         ts,
         snippet: String(snippet).slice(0, 160)
-      });
+      };
+      if (card.agent === "takeout") tp.takeout = true;
+      th.touchpoints.push(tp);
       threads.set(key, th);
     }
+  }
+  // Cap the learning touchpoints per thread (earliest first: what was learned BEFORE it was built).
+  for (const [, th] of threads) {
+    const learned = th.touchpoints.filter((t) => t.takeout);
+    if (learned.length <= TAKEOUT_PER_THREAD) continue;
+    const keep = new Set(learned.slice().sort((a, b) => (a.ts || 0) - (b.ts || 0) || (a.sid < b.sid ? -1 : 1)).slice(0, TAKEOUT_PER_THREAD));
+    th.touchpoints = th.touchpoints.filter((t) => !t.takeout || keep.has(t));
   }
   return threads;
 }
@@ -104,7 +118,7 @@ export function selectThreads(threads, limit) {
   // the least narratively distinctive; dampen raw volume so cross-project
   // breadth and time-span win, and the substantive spines aren't crowded out.
   const allSids = new Set();
-  for (const [, th] of threads) for (const t of th.touchpoints) allSids.add(t.sid);
+  for (const [, th] of threads) for (const t of th.touchpoints) if (!t.takeout) allSids.add(t.sid);
   const totalSessions = allSids.size || 1;
 
   const scored = [];
@@ -112,12 +126,15 @@ export function selectThreads(threads, limit) {
     const projects = new Set(th.touchpoints.map((t) => t.project).filter(Boolean));
     const months = new Set(th.touchpoints.map((t) => t.month).filter(Boolean));
     const sids = new Set(th.touchpoints.map((t) => t.sid));
-    if (sids.size < 2 || projects.size < 2) continue; // an arc must CONNECT
-    const fraction = sids.size / totalSessions;
+    const sessionSids = new Set(th.touchpoints.filter((t) => !t.takeout).map((t) => t.sid));
+    const learned = sids.size - sessionSids.size;
+    // An arc must CONNECT real sessions: learning touchpoints alone never make one.
+    if (sessionSids.size < 2 || projects.size < 2) continue;
+    const fraction = sessionSids.size / totalSessions;
     // sqrt on session volume dampens ubiquity; a mild penalty on threads present
     // in >40% of sessions pushes background habits below distinctive spines.
     const ubiquityPenalty = fraction > 0.4 ? 0.5 : 1;
-    const score = Math.sqrt(sids.size) * projects.size * Math.max(1, months.size) * ubiquityPenalty;
+    const score = Math.sqrt(sessionSids.size + TAKEOUT_WEIGHT * learned) * projects.size * Math.max(1, months.size) * ubiquityPenalty;
     scored.push({
       key,
       th,

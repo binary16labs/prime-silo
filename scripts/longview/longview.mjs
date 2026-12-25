@@ -67,6 +67,7 @@ import { cardModelCounts, modelMixVerdict, modelMixMessage } from "./lib/model_l
 import { repairMarkdown, fallbackDiagrams } from "./lib/md_fences.mjs";
 import { appendLedger, readLedger, mapVerdicts, writeStatus, readStatus } from "./lib/ledger.mjs";
 import { sadGenerator } from "./lib/edition.mjs";
+import { mergeInventory } from "./lib/spine.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const prompt = (name) => fs.readFileSync(path.join(__dirname, "prompts", `${name}.md`), "utf8");
@@ -219,6 +220,16 @@ async function runInventory() {
       });
     }
   }
+  // T-059c: Takeout spine rows (written by `spine.mjs weave`) ride along on every rebuild —
+  // they have cards already (derived, no model) and are never extracted or mapped.
+  const takeoutRows = (() => {
+    try {
+      return JSON.parse(fs.readFileSync(stateDir("takeout", "rows.json"), "utf8")).rows || [];
+    } catch {
+      return [];
+    }
+  })();
+  if (takeoutRows.length) inventory.splice(0, inventory.length, ...mergeInventory(inventory, takeoutRows));
   fs.writeFileSync(inventoryPath(), JSON.stringify(inventory, null, 2));
   const moved = supersedeCards(inventory, new Map(dropped.map((d) => [d.id, d.reason])));
   const byAgent = {};
@@ -321,6 +332,7 @@ function runExtract() {
   const parentTl = new Map(); // parent sid → full timeline (episodes share it)
   for (const item of inventory) {
     if (done >= limit || interrupted) break;
+    if (item.agent === "takeout") continue; // T-059c: a Takeout card is not a session transcript
     if (fs.existsSync(evidencePath(item.id)) && !flag("force")) {
       // An episode whose content moved on (its sig changed) gets a fresh pack.
       let stale = false;
@@ -579,6 +591,7 @@ async function runMap({ deltaMode = false, limitOverride = null } = {}) {
   }
 
   const queue = inventory.filter((item) => {
+    if (item.agent === "takeout") return false; // T-059c: derived card, never re-mapped by the model
     if (!fs.existsSync(evidencePath(item.id))) return false;
     const v = verdicts.get(item.id);
     if (flag("force")) return true;
@@ -1557,6 +1570,28 @@ async function runCode() {
   }
   console.log(`[code] code source: ${target} → ${codeSrc} (${link.action}${link.previous ? `, was ${link.previous}` : ""})`);
   appendLedger({ phase: "code", event: "code_source", target: codeSrc, action: link.action, previous: link.previous || null });
+  // T-059b: the Takeout spine tree joins the SAME scan (one snapshot) through <ws>/src/takeout.
+  // Opt-in: LONGVIEW_TAKEOUT_SPINE = an audience root (spine\<export>\private|public). A private
+  // tree never links into a public workspace.
+  const spineRoot = process.env.LONGVIEW_TAKEOUT_SPINE;
+  if (spineRoot) {
+    let l0 = null;
+    try {
+      l0 = JSON.parse(fs.readFileSync(path.join(spineRoot, "MANIFEST.json"), "utf8"));
+    } catch {
+      /* checked below */
+    }
+    const bad = !l0 || l0.schema !== "takeout.spine/1" ? "not a takeout.spine/1 root" : l0.audience === "private" && /public/i.test(config.WORKSPACE) ? "a private tree cannot join a public workspace" : null;
+    const tl = bad ? { ok: false, reason: bad } : ensureJunction(path.join(srcRoot, "takeout"), path.resolve(spineRoot));
+    if (!tl.ok) {
+      console.log(`[code] takeout spine link failed (${tl.reason || tl.action})`);
+      appendLedger({ phase: "code", ok: false, error: `takeout spine link: ${tl.reason || tl.action}` });
+      process.exitCode = 1;
+      return;
+    }
+    console.log(`[code] takeout spine: src/takeout → ${l0.audience} tree ${l0.export_id} (${tl.action})`);
+    appendLedger({ phase: "code", event: "takeout_spine", audience: l0.audience, export_id: l0.export_id, action: tl.action });
+  }
   writeStatus({ phase: "code" });
   const started = Date.now();
   console.log("[code] benny enrich (Tree-Sitter scan → code graph → correlate)…");

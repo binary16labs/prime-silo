@@ -10,6 +10,7 @@ import tree_sitter_typescript as ts_ts
 from tree_sitter import Language, Parser, QueryCursor
 
 from benny.core.workspace import load_manifest
+from benny.graph.takeout_spine import TAKEOUT_TYPES, is_spine_root, read_spine
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +28,8 @@ LANGUAGES = {
 }
 
 DOC_EXTENSIONS = {".md", ".pdf", ".txt"}
+# T-059b: a Takeout spine tree linked into the workspace joins the same scan (one snapshot).
+TAKEOUT_LINK = "src/takeout"
 
 # --- UML Pattern Queries ---
 # These extract Classes, Functions, Inheritance, Imports, and Call Sites
@@ -126,6 +129,8 @@ class CodeGraphAnalyzer:
         self.nodes: Dict[str, CodeNode] = {}
         self.edges: List[CodeEdge] = []
         self.parsers: Dict[str, Parser] = {}
+        self.source_links: List[tuple] = []  # T-059b: (CodeEntity id, Source sid8) INSPIRED links
+        self.takeout_roots: List[str] = []
 
         for ext, lang in LANGUAGES.items():
             parser = Parser(lang)
@@ -189,6 +194,11 @@ class CodeGraphAnalyzer:
         for root, dirs, files in os.walk(start_path):
             # Dynamic Ignore Check for Directories
             dirs[:] = [d for d in dirs if not self._should_ignore(os.path.join(root, d))]
+            # T-059b: a takeout.spine/1 tree is read by its frontmatter, not walked as files.
+            if is_spine_root(root):
+                self._read_takeout(root)
+                dirs[:] = []
+                continue
 
             # Create Folder Node for 'root'
             rel_root = os.path.relpath(root, self.workspace_root).replace("\\", "/")
@@ -231,10 +241,27 @@ class CodeGraphAnalyzer:
                     if rel_root != "." and file_node_id:
                         self.edges.append(CodeEdge(rel_root, file_node_id, "CONTAINS"))
 
+        # T-059b: the linked spine (opt-in: present only when LONGVIEW_TAKEOUT_SPINE was set).
+        link = self.workspace_root / TAKEOUT_LINK
+        if link.is_dir() and is_spine_root(str(link)) and str(link) not in self.takeout_roots:
+            self._read_takeout(str(link))
+
         return {
             "nodes": [vars(n) for n in self.nodes.values()],
             "edges": [vars(e) for e in self.edges],
         }
+
+    def _read_takeout(self, root: str) -> None:
+        """T-059b: add one spine tree's typed nodes, CONTAINS/MENTIONS edges and INSPIRED links."""
+        self.takeout_roots.append(root)
+        rel_prefix = os.path.relpath(root, self.workspace_root).replace("\\", "/")
+        spine = read_spine(root, rel_prefix)
+        for nid, name, ntype, fpath in spine["nodes"]:
+            if nid not in self.nodes:
+                self.nodes[nid] = CodeNode(nid, name, ntype, fpath)
+        for src, tgt, etype in spine["edges"]:
+            self.edges.append(CodeEdge(src, tgt, etype))
+        self.source_links.extend(spine["source_links"])
 
     def _analyze_file(self, file_path: str, ext: str, deep_scan: bool = True) -> str:
         parser = self.parsers[ext]
@@ -413,6 +440,8 @@ class CodeGraphAnalyzer:
                     // Auto-align Documentation nodes to Document label for Knowledge Graph unify
                     FOREACH (ignoreMe IN CASE WHEN row.type = 'Documentation' THEN [1] ELSE [] END | SET n:Document)
 
+                    // T-059b: Takeout structure nodes are not concepts (their names are ids/labels)
+                    WITH n, row WHERE NOT row.type IN $takeout_types
                     MERGE (c:Concept {name: row.name, workspace: $ws})
                     ON CREATE SET c.node_type = 'Concept', c.created_at = datetime()
                     ON MATCH SET  c.updated_at = datetime()
@@ -421,6 +450,7 @@ class CodeGraphAnalyzer:
                     rows=node_rows[i : i + batch_size],
                     ws=workspace,
                     snap=snapshot_id,
+                    takeout_types=sorted(TAKEOUT_TYPES),
                 )
                 if on_progress:
                     on_progress(f"saving nodes: {min(i + batch_size, len(node_rows))}/{len(node_rows)}")
@@ -442,6 +472,25 @@ class CodeGraphAnalyzer:
                 )
                 if on_progress:
                     on_progress(f"saving links: {min(i + batch_size, len(edge_rows))}/{len(edge_rows)}")
+
+            # 4. T-059b: INSPIRED links from Takeout items to session Source nodes that ALREADY
+            #    exist in this workspace (design v2: never a stub to a session the workspace lacks).
+            link_rows = [{"id": a, "sid8": b} for a, b in getattr(self, "source_links", [])]
+            for i in range(0, len(link_rows), batch_size):
+                session.run(
+                    """
+                    UNWIND $rows AS row
+                    MATCH (n:CodeEntity {id: row.id, workspace: $ws, snapshot_id: $snap})
+                    MATCH (s:Source {workspace: $ws})
+                    WHERE s.name = row.sid8 OR s.name STARTS WITH ('longview_card_' + row.sid8)
+                    MERGE (n)-[r:CODE_REL {type: 'INSPIRED'}]->(s)
+                    ON CREATE SET r.snapshot_id = $snap, r.created_at = datetime()
+                    ON MATCH SET  r.snapshot_id = $snap, r.updated_at = datetime()
+                """,
+                    rows=link_rows[i : i + batch_size],
+                    ws=workspace,
+                    snap=snapshot_id,
+                )
 
 
 def get_workspace_graph(
