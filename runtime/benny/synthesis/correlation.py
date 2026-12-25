@@ -88,7 +88,10 @@ def scope_symbol_types(valid_types, env=None) -> list:
     raw = (os.environ if env is None else env).get("BENNY_CORRELATION_TYPES", "").strip()
     if raw == "*":
         return list(valid_types)
-    wanted = [t.strip() for t in raw.split(",") if t.strip()] if raw else list(DEFAULT_CORRELATION_TYPES)
+    if raw:
+        wanted = [t.strip() for t in raw.split(",") if t.strip()]
+    else:
+        wanted = list(DEFAULT_CORRELATION_TYPES)
     present = list(valid_types) + [t for t in ("Documentation",) if t not in valid_types]
     return [t for t in present if t in wanted]
 
@@ -126,7 +129,7 @@ async def run_aggressive_correlation(
     adapter = SchemaAdapter(workspace)
     valid_types = scope_symbol_types(adapter.get_valid_entity_types())
     if not valid_types:
-        logger.info("Aggressive Correlation: no in-scope symbol types in workspace=%r; skipped", workspace)
+        logger.info("Aggressive Correlation: no in-scope types in workspace=%r; skipped", workspace)
         return 0
     type_list = ", ".join(f"'{t}'" for t in valid_types)
 
