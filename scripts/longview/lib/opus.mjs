@@ -15,7 +15,8 @@ import { buildArcs, arcsForChapter, arcBriefs } from "./arcs.mjs";
 import { CHALLENGER_METHODS, METHODS } from "./edition.mjs";
 import { knownSids, shownSids, checkCitations, stripInvalidCitations, allowedBlock } from "./citations.mjs";
 import { BOOK_MEDIA_METHOD, loadMediaRecord, mediaBlock, mediaFacts, withMedia } from "./media.mjs";
-import { GENESIS_BOOK_METHODS, chunkTag, ERA_BOOK_METHODS, eraCounts, eraOutline, eraRecordBlock, eraRecordFacts, genesisBlock, genesisFacts, loadEras, loadEstateRecord, scopeChunks, sessionIndex, withGenesis } from "./eras.mjs";
+import { chunkTag, eraCounts, eraOutline, loadEras, scopeChunks, sessionIndex } from "./eras.mjs";
+import { GENESIS_BOOK_METHODS, ERA_BOOK_METHODS, eraRecordBlock, eraRecordFacts, genesisBlock, genesisFacts, loadEstateRecord, withGenesis } from "./genesis.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const prompt = (name) =>
@@ -522,6 +523,13 @@ export function sectionGate(text, arcSids = [], allowed = null) {
   return { errs, words, cites, hitsArc, theme: theme.hits, invalid_sids: bad };
 }
 
+/** T-060: the revise prompt tail — the best draft so far, shown, plus what to fix (pure, tested). */
+export function reviseFeedback(attempt, best, bestGate, problems) {
+  if (!(attempt > 0) || !problems?.length || !best) return "";
+  const short = bestGate && bestGate.words < 650 ? `\n- it has ${bestGate.words} words: expand to 650-950 with more of the evidence above (new paragraphs, new citations), do not pad` : "";
+  return `\n\n## Your previous draft (revise THIS text: keep what works, keep its citations, fix only the problems below)\n${best}\n\n## Fix these problems from your previous draft\n- ${problems.join("\n- ")}${short}`;
+}
+
 // One connective-editor pass (LLM): does the draft draw the arc's cross-project
 // connection, or just describe one project? Returns fixes to fold into a revise.
 async function critiqueSection(arcList, draft) {
@@ -707,10 +715,10 @@ export async function runOpus({ interrupted = () => false } = {}) {
           ...(bestGate ? bestGate.errs : []),
           ...(attempt > 0 ? critique.fixes : [])
         ];
-        const feedback =
-          attempt > 0 && problems.length
-            ? `\n\n## Fix these problems from your previous draft\n- ${problems.join("\n- ")}`
-            : "";
+        // T-060 (C3 RCA): the revise used to name "your previous draft" without SHOWING it, so
+        // each retry was a fresh draft that fixed one problem and broke another (8 of 114 C3
+        // sections kept a failing best draft). Revise the best draft so far, in place.
+        const feedback = reviseFeedback(attempt, best, bestGate, problems);
         const res = await chat({
           system: prompt("vampire_section"),
           user: baseUser + feedback,
@@ -738,11 +746,18 @@ export async function runOpus({ interrupted = () => false } = {}) {
         if (g.errs.length === 0) {
           if (!arcList.length || attempt >= MAX - 1) break;
           critique = await critiqueSection(arcList, text);
+          critique.judged = text;
           tokens.prompt += 0; // critique tokens ledgered inside its own call path
           if (!critique.fixes.length) break; // editor satisfied
         }
       }
       if (!best || best.length < 200) throw new Error("no usable draft after retry");
+      // T-060: "connects" must describe the draft that SHIPS. C3 recorded a verdict on an earlier
+      // draft (or none) for 41 arc sections; one record-only critique of the kept draft fixes that.
+      if (arcList.length && critique.judged !== best) {
+        critique = await critiqueSection(arcList, best);
+        critique.judged = best;
+      }
       // T-031: an invented id never ships. Strip what the retries did not fix, and say so.
       const stripped = stripInvalidCitations(best, allowed);
       if (stripped.removed.length) {

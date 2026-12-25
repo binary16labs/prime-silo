@@ -3,7 +3,6 @@
 //   node tests/longview_book_eras_test.mjs
 import assert from "node:assert/strict";
 import {
-  BOOK_ERA_METHOD,
   BOOK_GENESIS_METHOD,
   ERA_BOOK_METHODS,
   eraRecordBlock,
@@ -12,7 +11,10 @@ import {
   genesisFacts,
   loadEstateRecord,
   PROLOGUE_TITLE,
-  withGenesis,
+  withGenesis
+} from "../scripts/longview/lib/genesis.mjs";
+import {
+  BOOK_ERA_METHOD,
   chunkTag,
   eraCounts,
   eraOf,

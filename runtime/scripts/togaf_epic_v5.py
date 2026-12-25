@@ -306,6 +306,9 @@ def component_dependencies(comp: str, limit: int = 20) -> list[dict]:
     return [{"from_file": a, "imports": b, "n": n} for (a, b), n in ranked]
 
 
+_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+
+
 def inventory_components(limit: int = 18) -> list[dict]:
     """One leaf per real module, resolved from the code graph's own paths."""
     rows = base._cypher(
@@ -320,6 +323,10 @@ def inventory_components(limit: int = 18) -> list[dict]:
         if not area or area in NOISE_AREAS or not m1:
             continue
         if str(m1).startswith("tests") or area == "tests":
+            continue
+        # T-060: a folder named by a session uuid (e.g. an agent brain dump committed under
+        # runtime/brain/) is not a component, and its name is a session id (R31) — skip it.
+        if any(_UUID_RE.match(str(x or "")) for x in (area, m1, m2)):
             continue
         # roll a file leaf up to its parent module
         parts = [area, str(m1)]
@@ -456,6 +463,17 @@ def _strip_echoed_heading(txt: str, title: str) -> str:
     return txt.strip()
 
 
+def revise_tail(draft: str, words: int, word_floor: int) -> str:
+    """T-060: the failed draft, shown, so a retry revises it instead of starting over."""
+    if not draft or not draft.strip():
+        return ""
+    grow = (f" It has {words} words and the floor is {word_floor}: keep this text and its citations, and ADD "
+            f"substantive paragraphs grounded in the EVIDENCE above (no padding, no repetition)."
+            if words < word_floor else " Keep what works and its citations.")
+    return ("\n\nYOUR PREVIOUS ATTEMPT (revise THIS text; return the whole revised sub-section):\n"
+            + draft.strip()[:6000] + "\n\nREVISION RULES:" + grow)
+
+
 def write_leaf_v5(ch: dict, leaf: dict, ev: dict, rob: dict, word_floor: int,
                   query_runner=None, strict_labels: bool = False) -> tuple[str, dict, str]:
     """Returns (markdown, gate, diagram_md).
@@ -549,7 +567,10 @@ def write_leaf_v5(ch: dict, leaf: dict, ev: dict, rob: dict, word_floor: int,
             "bad_cites": bad, "query": ("ok" + (f" ({qnote_run})" if qnote_run else "")) if rows else (qerr or "none"),
             "ok": words >= word_floor and cites >= 1 and has_refs and not bad}
     if not gate["ok"]:
-        txt2 = v3.llm(prompt + f"\n\nPREVIOUS ATTEMPT FAILED THE GATE (words={words}, citations={cites}, "
+        # T-060 (C3 RCA): the retry named the failed attempt without SHOWING it, so the model wrote a
+        # fresh, equally short draft (34 of 210 C3 SAD sections stayed below gate). Show it; revise it.
+        txt2 = v3.llm(prompt + revise_tail(txt, words, word_floor)
+                      + f"\n\nPREVIOUS ATTEMPT FAILED THE GATE (words={words}, citations={cites}, "
                       f"references_block={has_refs}, invalid_citations={bad}). Fix exactly those problems; "
                       "only cite labels that actually appear in the EVIDENCE above"
                       + (" — that is: " + ", ".join(f"[{l}]" for l in labels) if strict_labels else "")

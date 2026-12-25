@@ -118,3 +118,25 @@ if __name__ == "__main__":
         if name.startswith("test_") and callable(fn):
             fn()
             print("ok", name)
+
+
+def test_t060_revise_tail_shows_the_failed_draft_and_asks_to_expand():
+    from scripts.togaf_epic_v5 import revise_tail
+
+    draft = "The eGPU served the map [EV-SEC]. " * 10
+    t = revise_tail(draft, 70, 260)
+    assert draft.strip() in t
+    assert "floor is 260" in t and "ADD" in t
+    assert "floor" not in revise_tail(draft, 300, 260)
+    assert revise_tail("", 0, 260) == ""
+
+
+def test_t060_session_uuid_folders_are_not_components(monkeypatch):
+    rows = [
+        {"area": "runtime", "m1": "brain", "m2": "71353fd0-8e70-4eb5-a0d0-b75c4f2db2b9", "t": "File", "n": 99},
+        {"area": "runtime", "m1": "benny", "m2": "api", "t": "File", "n": 5},
+    ]
+    monkeypatch.setattr(v5.base, "_cypher", lambda *a, **k: rows)
+    titles = [c["title"] for c in v5.inventory_components(10)]
+    assert "runtime/benny/api" in titles
+    assert not any("71353fd0" in t for t in titles)
