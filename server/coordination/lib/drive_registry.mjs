@@ -473,14 +473,29 @@ export const inside = (a, b) => folded(a).startsWith(folded(b));
 // U1: WHAT THE LIBRARY OFFERS, in the owner's order (2026-10-11), then the data drives whole. A known
 // folder inside another root (Documents in OneDrive on the T480) is that root's section, never its own
 // catalogue, so no file is in two. Never the system drive whole, never Windows' own folders.
-const OFFER_ORDER = ["downloads", "onedrive", "documents", "desktop", "pictures", "music", "videos", "added"];
+const OFFER_ORDER = [
+  "downloads",
+  "onedrive",
+  "documents",
+  "desktop",
+  "pictures",
+  "music",
+  "videos",
+  "added"
+];
 export function offeredRoots(drives = []) {
   const user = [];
   const data = [];
   for (const d of drives) {
     if (!d.attached || !d.root) continue;
     if (d.offers === "whole") {
-      data.push({ root: d.root, kind: "drive", role: null, removable: d.medium !== "internal", sections: [] });
+      data.push({
+        root: d.root,
+        kind: "drive",
+        role: null,
+        removable: d.medium !== "internal",
+        sections: []
+      });
       continue;
     }
     const mine = (d.user_roots ?? []).filter((u) => !forbiddenRoot(u.root) && !isDriveRoot(u.root));
@@ -528,9 +543,15 @@ export function addUserRoot(db, identity, root, { identityOf = driveIdentity } =
   const clash = db
     .prepare("SELECT root FROM user_roots WHERE identity = ?")
     .all(identity)
-    .find((u) => !(inside(root, u.root) && inside(u.root, root)) && (inside(root, u.root) || inside(u.root, root)));
+    .find(
+      (u) =>
+        !(inside(root, u.root) && inside(u.root, root)) &&
+        (inside(root, u.root) || inside(u.root, root))
+    );
   if (clash)
-    return { refused: `${root} overlaps ${clash.root}, which is already a root: a file belongs to one catalogue` };
+    return {
+      refused: `${root} overlaps ${clash.root}, which is already a root: a file belongs to one catalogue`
+    };
   // THE VOLUME, not the whole identity: a folder's identity differs from its drive's by the file
   // half, so comparing them refused every folder that exists and accepted every one that did not.
   const on = identityOf(root);

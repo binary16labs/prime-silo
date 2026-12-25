@@ -17,5 +17,7 @@ const run = (label, args) => {
 run("U6 tests", ["--test", "tests/estate_sole_test.mjs", "tests/estate_map_panel_test.mjs"]);
 run("u12 — the routes and catalogue U6 reads", ["scripts/gates/u12.mjs"]);
 
-console.log("[u6] each source says, from the catalogues alone, what is not on F: (by content), what is, and what cannot be told");
+console.log(
+  "[u6] each source says, from the catalogues alone, what is not on F: (by content), what is, and what cannot be told"
+);
 console.log("[u6] GATE GREEN");

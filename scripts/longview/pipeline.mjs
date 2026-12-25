@@ -67,7 +67,15 @@ import fs from "fs";
 import path from "path";
 import readline from "readline";
 import { fileURLToPath } from "url";
-import { config, projectRoot, stateDir, workspaceDir, ensureWorkspace, envSource, envValue } from "./lib/config.mjs";
+import {
+  config,
+  projectRoot,
+  stateDir,
+  workspaceDir,
+  ensureWorkspace,
+  envSource,
+  envValue
+} from "./lib/config.mjs";
 import { checkModelPins, pinLabel } from "./lib/model_pin.mjs";
 import { writeEdition, sadGenerator } from "./lib/edition.mjs";
 import { buildCycle } from "./lib/cycle.mjs";
@@ -468,7 +476,9 @@ async function main() {
     console.log("");
     printPreflight(preflight);
     if (!preflight.ok) {
-      console.error(`\nV8 preflight failed (${preflight.failed} check(s)) — no phase run. Fix them and re-run: node scripts/longview/cycle.mjs preflight`);
+      console.error(
+        `\nV8 preflight failed (${preflight.failed} check(s)) — no phase run. Fix them and re-run: node scripts/longview/cycle.mjs preflight`
+      );
       process.exit(4);
     }
   }
@@ -500,7 +510,16 @@ async function main() {
     // judges champion and challenger deliverables from their own runs, never mixed.
     role: process.env.LONGVIEW_EDITION_ROLE || "champion",
     opus_dir: config.OPUS_DIR,
-    ...(preflight ? { preflight: { target: preflight.target, ok: preflight.ok, passed: preflight.passed, record: preflight.saved } } : {}),
+    ...(preflight
+      ? {
+          preflight: {
+            target: preflight.target,
+            ok: preflight.ok,
+            passed: preflight.passed,
+            record: preflight.saved
+          }
+        }
+      : {}),
     phases: []
   };
   const persist = () => fs.writeFileSync(recordPath, JSON.stringify(record, null, 2));
@@ -541,7 +560,10 @@ async function main() {
       return null;
     }
   };
-  const findingsFiles = [path.join(runDir, "findings.jsonl"), path.join(recordDir, "findings.jsonl")];
+  const findingsFiles = [
+    path.join(runDir, "findings.jsonl"),
+    path.join(recordDir, "findings.jsonl")
+  ];
   const recordFinding = (gate, attempt) => {
     const line =
       JSON.stringify({
@@ -637,8 +659,13 @@ async function main() {
         agent,
         promptVersion: promptVersion(path.join(__dirname, "prompts"))
       });
-      record.edition = { dir: editionDir, produced: [...new Set([...(record.edition?.produced || []), kind])] };
-      console.log(`  edition      : ${kind} folded into ${editionDir} (MANIFEST.json · LATEST.json updated)`);
+      record.edition = {
+        dir: editionDir,
+        produced: [...new Set([...(record.edition?.produced || []), kind])]
+      };
+      console.log(
+        `  edition      : ${kind} folded into ${editionDir} (MANIFEST.json · LATEST.json updated)`
+      );
     } catch (e) {
       record.edition = { ...(record.edition || {}), error: e.message };
       console.error(`  edition      : ⚠ ${kind} not folded — ${e.message}`);
@@ -798,7 +825,9 @@ async function main() {
         editionDir: record.edition?.dir || null,
         rubricFile: path.join(projectRoot, "delivery", "rubrics", "longview-rubric-v1.json") // Y2: judge in force
       });
-      const tally = Object.entries(cm.summary).map(([k, v]) => `${v} ${k}`).join(", ");
+      const tally = Object.entries(cm.summary)
+        .map(([k, v]) => `${v} ${k}`)
+        .join(", ");
       console.log(`  cycle        : ${cm.cycle} → ${cp} (${tally})`);
     } catch (e) {
       console.error(`  cycle        : ⚠ not written — ${e.message}`);

@@ -3219,9 +3219,30 @@ test("S23 (panel): a pass the schedule started says so while it runs", async () 
 // --- U1: the owner's data on the Library tab, Downloads first ---------------------------------------
 
 const U1_OFFERED = [
-  { root: "C:\Users\me\Downloads", kind: "user", role: "downloads", in_onedrive: false, removable: false, sections: [] },
-  { root: "C:\Users\me\OneDrive", kind: "user", role: "onedrive", in_onedrive: true, removable: false, sections: ["documents", "desktop", "pictures"] },
-  { root: "C:\Users\me\Music", kind: "user", role: "music", in_onedrive: false, removable: false, sections: [] },
+  {
+    root: "C:\\Users\\me\\Downloads",
+    kind: "user",
+    role: "downloads",
+    in_onedrive: false,
+    removable: false,
+    sections: []
+  },
+  {
+    root: "C:\\Users\\me\\OneDrive",
+    kind: "user",
+    role: "onedrive",
+    in_onedrive: true,
+    removable: false,
+    sections: ["documents", "desktop", "pictures"]
+  },
+  {
+    root: "C:\\Users\\me\\Music",
+    kind: "user",
+    role: "music",
+    in_onedrive: false,
+    removable: false,
+    sections: []
+  },
   { root: "F:", kind: "drive", role: null, removable: true, sections: [] }
 ];
 const u1Library = (extra = {}) => ({
@@ -3240,34 +3261,71 @@ const u1Text = async (library) => {
 
 test("U1 (panel): the Library lists the owner's roots in order, OneDrive with its sections, and offers Catalogue my data", async () => {
   const { window, text } = await u1Text(u1Library());
-  const names = [...window.document.querySelectorAll(".em__shelf .em__mediarow > b")].map((b) => b.textContent);
+  const names = [...window.document.querySelectorAll(".em__shelf .em__mediarow > b")].map(
+    (b) => b.textContent
+  );
   assert.deepEqual(names, ["Downloads", "OneDrive", "Music", "F:"], text.slice(0, 400));
   assert.match(text, /OneDrive Holds Documents, Desktop, Pictures\./u);
   assert.match(text, /Downloads Never catalogued\./u);
   const posted = await pressing(window, ".em__library", /^Catalogue my data$/u, u1Library());
-  assert.deepEqual(posted.map((p) => p.url), ["/api/estate/library/all"]);
+  assert.deepEqual(
+    posted.map((p) => p.url),
+    ["/api/estate/library/all"]
+  );
 });
 
 test("U1 (panel): while Catalogue my data runs, each root says where it stands, and online-only files are counted", async () => {
   const finished = new Date(NOW - 3_600_000).toISOString();
   const lib = u1Library({
-    running: { root: "C:\Users\me\OneDrive", seen: 10, hashed: 4, bytes_hashed: 9, rate: 5, since: NOW },
-    queue: { current: "C:\Users\me\OneDrive", waiting: ["C:\Users\me\Music", "F:"], done: [{ root: "C:\Users\me\Downloads", finished: true }], finished: false },
+    running: {
+      root: "C:\\Users\\me\\OneDrive",
+      seen: 10,
+      hashed: 4,
+      bytes_hashed: 9,
+      rate: 5,
+      since: NOW
+    },
+    queue: {
+      current: "C:\\Users\\me\\OneDrive",
+      waiting: ["C:\\Users\\me\\Music", "F:"],
+      done: [{ root: "C:\\Users\\me\\Downloads", finished: true }],
+      finished: false
+    },
     catalogues: {
       ...u1Library().catalogues,
-      "C:\Users\me\Downloads": { last: { finished_at: finished, seen: 779, online_only: 0 }, finishedAt: finished, kinds: [], files: 779, bytes: 43_000_000_000, duplicates: null },
-      "C:\Users\me\OneDrive": { last: { seen: 10, online_only: 2583 }, finishedAt: null, kinds: [], files: 0, bytes: 0, duplicates: null }
+      "C:\\Users\\me\\Downloads": {
+        last: { finished_at: finished, seen: 779, online_only: 0 },
+        finishedAt: finished,
+        kinds: [],
+        files: 779,
+        bytes: 43_000_000_000,
+        duplicates: null
+      },
+      "C:\\Users\\me\\OneDrive": {
+        last: { seen: 10, online_only: 2583 },
+        finishedAt: null,
+        kinds: [],
+        files: 0,
+        bytes: 0,
+        duplicates: null
+      }
     }
   });
   const { window, text } = await u1Text(lib);
   assert.match(text, /Downloads Catalogued .+ ago: 779 files/u, text.slice(0, 600));
-  assert.match(text, /Cataloguing OneDrive: 10 files read/u, "the running pass is named, not given as a path");
+  assert.match(
+    text,
+    /Cataloguing OneDrive: 10 files read/u,
+    "the running pass is named, not given as a path"
+  );
   assert.match(text, /OneDrive Holds Documents, Desktop, Pictures\. Cataloguing now\./u);
   assert.match(text, /2,583 files are only in OneDrive's cloud: listed, never opened\./u);
   assert.match(text, /Music Waiting in the queue\./u);
   assert.match(text, /Catalogue my data: 1 done, 2 waiting\./u);
   assert.equal(
-    [...window.document.querySelectorAll(".em__library button")].some((b) => b.textContent === "Catalogue my data"),
+    [...window.document.querySelectorAll(".em__library button")].some(
+      (b) => b.textContent === "Catalogue my data"
+    ),
     false,
     "not offered again while it runs"
   );
@@ -3276,7 +3334,15 @@ test("U1 (panel): while Catalogue my data runs, each root says where it stands, 
 test("U1 (panel): a finished queue says what was skipped and why, and can be pressed again", async () => {
   const { text } = await u1Text(
     u1Library({
-      queue: { current: null, waiting: [], done: [{ root: "C:\Users\me\Downloads", finished: true }, { root: "F:", why: "F: cannot be read" }], finished: true }
+      queue: {
+        current: null,
+        waiting: [],
+        done: [
+          { root: "C:\\Users\\me\\Downloads", finished: true },
+          { root: "F:", why: "F: cannot be read" }
+        ],
+        finished: true
+      }
     })
   );
   assert.match(text, /Catalogue my data finished: 1 catalogued, 1 skipped\./u);
@@ -3298,10 +3364,17 @@ test("U1 (panel): the Compare tab names Downloads and says what in it is not on 
     folders: [],
     listed: 774
   };
-  const dl = "C:\Users\me\Downloads";
+  const dl = "C:\\Users\\me\\Downloads";
   const { window } = await renderPanel(
     { at: NOW, machines: { t480: machine({}) } },
-    { compare: { ...COMPARE_READY, roots: [dl, "F:"], labels: { [dl]: "downloads" }, results: { [dl]: done } } }
+    {
+      compare: {
+        ...COMPARE_READY,
+        roots: [dl, "F:"],
+        labels: { [dl]: "downloads" },
+        results: { [dl]: done }
+      }
+    }
   );
   await openTab(window, "compare");
   const text = visible(window);
@@ -3313,12 +3386,50 @@ test("U1 (panel): the Compare tab names Downloads and says what in it is not on 
 
 test("U6 (panel): each source says what to copy onto F:, what is there, and what cannot be told", async () => {
   const at = new Date(NOW - 3_600_000).toISOString();
-  const counts = (o) => ({ files: 0, on_f: { files: 0, bytes: 0 }, to_copy: { files: 0, bytes: 0, unique_bytes: 0, repeat_bytes: 0 }, cannot_tell: { files: 0, bytes: 0 }, kinds: {}, private: 0, ...o });
+  const counts = (o) => ({
+    files: 0,
+    on_f: { files: 0, bytes: 0 },
+    to_copy: { files: 0, bytes: 0, unique_bytes: 0, repeat_bytes: 0 },
+    cannot_tell: { files: 0, bytes: 0 },
+    kinds: {},
+    private: 0,
+    ...o
+  });
   const sole = {
     target: "F:",
     sources: [
-      { id: "library-dl", root: "C:\\Users\\me\\Downloads", role: "downloads", attached: true, source_at: at, f_at: at, listed: true, ...counts({ on_f: { files: 5, bytes: 10 }, to_copy: { files: 774, bytes: 32_212_254_720, unique_bytes: 30_000_000_000, repeat_bytes: 2_212_254_720 }, private: 2 }) },
-      { id: "library-od", root: "C:\\Users\\me\\OneDrive", role: "onedrive", attached: true, source_at: at, f_at: at, listed: true, ...counts({ to_copy: { files: 3, bytes: 30, unique_bytes: 30, repeat_bytes: 0 }, cannot_tell: { files: 793_659, bytes: 50_000_000_000 } }) },
+      {
+        id: "library-dl",
+        root: "C:\\Users\\me\\Downloads",
+        role: "downloads",
+        attached: true,
+        source_at: at,
+        f_at: at,
+        listed: true,
+        ...counts({
+          on_f: { files: 5, bytes: 10 },
+          to_copy: {
+            files: 774,
+            bytes: 32_212_254_720,
+            unique_bytes: 30_000_000_000,
+            repeat_bytes: 2_212_254_720
+          },
+          private: 2
+        })
+      },
+      {
+        id: "library-od",
+        root: "C:\\Users\\me\\OneDrive",
+        role: "onedrive",
+        attached: true,
+        source_at: at,
+        f_at: at,
+        listed: true,
+        ...counts({
+          to_copy: { files: 3, bytes: 30, unique_bytes: 30, repeat_bytes: 0 },
+          cannot_tell: { files: 793_659, bytes: 50_000_000_000 }
+        })
+      },
       { id: "library-g", root: "G:", role: null, attached: false, computing: true, last: null }
     ]
   };
@@ -3326,38 +3437,103 @@ test("U6 (panel): each source says what to copy onto F:, what is there, and what
   await openTab(window, "library");
   const text = visible(window);
   assert.match(text, /Only outside F:/u);
-  assert.match(text, /Downloads 774 files, 28 GB to copy onto F: \(\+2\.1 GB of repeats\); 5 already there\. 2 private files counted, not listed\./u, text.slice(0, 900));
+  assert.match(
+    text,
+    /Downloads 774 files, 28 GB to copy onto F: \(\+2\.1 GB of repeats\); 5 already there\. 2 private files counted, not listed\./u,
+    text.slice(0, 900)
+  );
   assert.match(text, /Cannot tell for 793,659 files only in the cloud/u);
   assert.match(text, /G: \(away\) Working out what is only here…/u);
   const link = window.document.querySelector(".em__sole a[download]");
-  assert.equal(link.getAttribute("href"), "/api/estate/library/sole.csv?source=library-dl", "by the catalogue, never the letter");
+  assert.equal(
+    link.getAttribute("href"),
+    "/api/estate/library/sole.csv?source=library-dl",
+    "by the catalogue, never the letter"
+  );
 });
 
 // --- U7: the copy plan on the Library tab -------------------------------------------------------------
 
 test("U7 (panel): each source's plan says what goes where, whether it fits, what is left out, and is raised - never signed - here", async () => {
-  const counts = (o) => ({ copy: { files: 0, bytes: 0 }, repeats: { files: 0, bytes: 0 }, excluded: {}, cannot_tell: { files: 0, bytes: 0 }, renames: 0, private: 0, on_f: 0, ...o });
+  const counts = (o) => ({
+    copy: { files: 0, bytes: 0 },
+    repeats: { files: 0, bytes: 0 },
+    excluded: {},
+    cannot_tell: { files: 0, bytes: 0 },
+    renames: 0,
+    private: 0,
+    on_f: 0,
+    ...o
+  });
   const plan = {
     target: "F:",
     free_bytes: 3_200_000_000_000,
     governance_ok: true,
     sources: [
-      { id: "library-dl", source: "Downloads", attached: true, folder: "consolidated/Downloads", digest: "d", fits: true, proposal: { id: "copy-library-dl-d", state: "not raised" }, ...counts({ copy: { files: 774, bytes: 32_212_254_720 }, repeats: { files: 3, bytes: 10 }, renames: 2, excluded: { node_modules: { files: 1200, bytes: 3_221_225_472 } } }) },
-      { id: "library-od", source: "OneDrive", attached: true, folder: "consolidated/OneDrive", digest: "e", fits: true, proposal: { id: "copy-library-od-e", state: "open" }, ...counts({ copy: { files: 5, bytes: 50 }, cannot_tell: { files: 793_659, bytes: 1 } }) },
-      { id: "library-g", source: "drive-1a2b3c4d", attached: false, folder: "consolidated/drive-1a2b3c4d", digest: "f", fits: false, proposal: { id: "copy-library-g-f", state: "not raised" }, ...counts({ copy: { files: 9, bytes: 9 } }) }
+      {
+        id: "library-dl",
+        source: "Downloads",
+        attached: true,
+        folder: "consolidated/Downloads",
+        digest: "d",
+        fits: true,
+        proposal: { id: "copy-library-dl-d", state: "not raised" },
+        ...counts({
+          copy: { files: 774, bytes: 32_212_254_720 },
+          repeats: { files: 3, bytes: 10 },
+          renames: 2,
+          excluded: { node_modules: { files: 1200, bytes: 3_221_225_472 } }
+        })
+      },
+      {
+        id: "library-od",
+        source: "OneDrive",
+        attached: true,
+        folder: "consolidated/OneDrive",
+        digest: "e",
+        fits: true,
+        proposal: { id: "copy-library-od-e", state: "open" },
+        ...counts({ copy: { files: 5, bytes: 50 }, cannot_tell: { files: 793_659, bytes: 1 } })
+      },
+      {
+        id: "library-g",
+        source: "drive-1a2b3c4d",
+        attached: false,
+        folder: "consolidated/drive-1a2b3c4d",
+        digest: "f",
+        fits: false,
+        proposal: { id: "copy-library-g-f", state: "not raised" },
+        ...counts({ copy: { files: 9, bytes: 9 } })
+      }
     ]
   };
   const { window } = await renderPanel({ at: NOW, machines: { t480: machine({}) } }, { plan });
   await openTab(window, "library");
   const text = visible(window);
   assert.match(text, /Copy plan onto F:/u);
-  assert.match(text, /Downloads Copy 774 files, 30 GB to F:\\consolidated\\Downloads\. Fits \(2\.9 TB free on F:\)\. 3 repeats copied once\. 2 names already on F: get "\(from Downloads\)"\. Left out: node_modules 1,200 files, 3\.0 GB\. Not raised yet\./u, text.slice(0, 1200));
-  assert.match(text, /Not planned: 793,659 files only in the cloud\. Raised: waiting for your signature in Governance\./u);
-  assert.match(text, /drive-1a2b3c4d \(away\) Copy 9 files, 9 B to F:\\consolidated\\drive-1a2b3c4d\. Does not fit/u);
+  assert.match(
+    text,
+    /Downloads Copy 774 files, 30 GB to F:\\consolidated\\Downloads\. Fits \(2\.9 TB free on F:\)\. 3 repeats copied once\. 2 names already on F: get "\(from Downloads\)"\. Left out: node_modules 1,200 files, 3\.0 GB\. Not raised yet\./u,
+    text.slice(0, 1200)
+  );
+  assert.match(
+    text,
+    /Not planned: 793,659 files only in the cloud\. Raised: waiting for your signature in Governance\./u
+  );
+  assert.match(
+    text,
+    /drive-1a2b3c4d \(away\) Copy 9 files, 9 B to F:\\consolidated\\drive-1a2b3c4d\. Does not fit/u
+  );
   const raise = [...window.document.querySelectorAll(".em__plan button")].map((b) => b.textContent);
-  assert.deepEqual(raise, ["Raise for signing"], "only the plan that is not raised and fits can be raised");
+  assert.deepEqual(
+    raise,
+    ["Raise for signing"],
+    "only the plan that is not raised and fits can be raised"
+  );
   assert.equal(
-    [...window.document.querySelectorAll(".em__library button")].some((b) => /sign it|approve/iu.test(b.textContent)),
+    [...window.document.querySelectorAll(".em__library button")].some((b) =>
+      /sign it|approve/iu.test(b.textContent)
+    ),
     false,
     "nothing on this tab signs: signing is the owner's, in Governance"
   );
@@ -3366,35 +3542,115 @@ test("U7 (panel): each source's plan says what goes where, whether it fits, what
 // --- U8: the signed copy ------------------------------------------------------------------------------
 
 test("U8 (panel): Copy appears only on a proposal you signed; otherwise the reason shows; progress and Stop while it runs", async () => {
-  const counts = (o) => ({ copy: { files: 0, bytes: 0 }, repeats: { files: 0, bytes: 0 }, excluded: {}, cannot_tell: { files: 0, bytes: 0 }, renames: 0, private: 0, on_f: 0, ...o });
-  const src = (id, source, proposal) => ({ id, source, attached: true, folder: `consolidated/${source}`, digest: "d", fits: true, proposal, ...counts({ copy: { files: 774, bytes: 32_212_254_720 } }) });
+  const counts = (o) => ({
+    copy: { files: 0, bytes: 0 },
+    repeats: { files: 0, bytes: 0 },
+    excluded: {},
+    cannot_tell: { files: 0, bytes: 0 },
+    renames: 0,
+    private: 0,
+    on_f: 0,
+    ...o
+  });
+  const src = (id, source, proposal) => ({
+    id,
+    source,
+    attached: true,
+    folder: `consolidated/${source}`,
+    digest: "d",
+    fits: true,
+    proposal,
+    ...counts({ copy: { files: 774, bytes: 32_212_254_720 } })
+  });
   const plan = {
     target: "F:",
     free_bytes: 3_200_000_000_000,
     governance_ok: true,
     sources: [
-      src("library-dl", "Downloads", { id: "copy-library-dl-d", state: "signed", authorised: true }),
-      src("library-od", "OneDrive", { id: "copy-library-od-e", state: "signed", authorised: false }),
+      src("library-dl", "Downloads", {
+        id: "copy-library-dl-d",
+        state: "signed",
+        authorised: true
+      }),
+      src("library-od", "OneDrive", {
+        id: "copy-library-od-e",
+        state: "signed",
+        authorised: false
+      }),
       src("library-pi", "Pictures", { id: "copy-library-pi-f", state: "open", authorised: false }),
-      { ...src("library-g", "drive-1a2b3c4d", { id: "copy-library-g-g", state: "signed", authorised: true }), attached: false }
+      {
+        ...src("library-g", "drive-1a2b3c4d", {
+          id: "copy-library-g-g",
+          state: "signed",
+          authorised: true
+        }),
+        attached: false
+      }
     ],
-    copy: { running: null, last: { run_id: "copy-1", source: "Desktop", outcome: "ok", counts: { copied: 12, already: 2, changed: 1, cloud_only: 3, refused: 0, bytes: 1 } } }
+    copy: {
+      running: null,
+      last: {
+        run_id: "copy-1",
+        source: "Desktop",
+        outcome: "ok",
+        counts: { copied: 12, already: 2, changed: 1, cloud_only: 3, refused: 0, bytes: 1 }
+      }
+    }
   };
   const { window } = await renderPanel({ at: NOW, machines: { t480: machine({}) } }, { plan });
   await openTab(window, "library");
   const text = visible(window);
   assert.match(text, /Downloads .*Signed by you: press Copy when you are ready\./u);
   assert.match(text, /OneDrive .*Signed, but not by you: it cannot be copied\./u);
-  assert.match(text, /Last copy of Desktop: ok\. 12 copied, 2 already there, 1 changed since the plan \(re-plan to copy them\), 3 only in the cloud\./u);
-  assert.deepEqual([...window.document.querySelectorAll(".em__plan button")].map((b) => b.textContent), ["Copy"], "Copy only on the proposal a human signed");
+  assert.match(
+    text,
+    /Last copy of Desktop: ok\. 12 copied, 2 already there, 1 changed since the plan \(re-plan to copy them\), 3 only in the cloud\./u
+  );
+  assert.deepEqual(
+    [...window.document.querySelectorAll(".em__plan button")].map((b) => b.textContent),
+    ["Copy"],
+    "Copy only on the proposal a human signed"
+  );
   const posted = await pressing(window, ".em__plan", /^Copy$/u, plan);
-  assert.deepEqual(posted, [{ url: "/api/estate/library/copy", body: { source: "library-dl", proposal: "copy-library-dl-d" } }], "the proposal shown is the proposal asked for");
+  assert.deepEqual(
+    posted,
+    [
+      {
+        url: "/api/estate/library/copy",
+        body: { source: "library-dl", proposal: "copy-library-dl-d" }
+      }
+    ],
+    "the proposal shown is the proposal asked for"
+  );
 
-  const running = { ...plan, copy: { running: { run_id: "copy-2", source: "Downloads", step: 3, steps: 16, counts: { copied: 120, bytes: 2_147_483_648 } }, last: null } };
+  const running = {
+    ...plan,
+    copy: {
+      running: {
+        run_id: "copy-2",
+        source: "Downloads",
+        step: 3,
+        steps: 16,
+        counts: { copied: 120, bytes: 2_147_483_648 }
+      },
+      last: null
+    }
+  };
   const live = await renderPanel({ at: NOW, machines: { t480: machine({}) } }, { plan: running });
   await openTab(live.window, "library");
-  assert.match(visible(live.window), /Copying Downloads: step 3 of 16 · 120 files, 2\.0 GB placed\./u);
-  assert.equal([...live.window.document.querySelectorAll(".em__plan button")].length, 0, "no second Copy while one runs");
+  assert.match(
+    visible(live.window),
+    /Copying Downloads: step 3 of 16 · 120 files, 2\.0 GB placed\./u
+  );
+  assert.equal(
+    [...live.window.document.querySelectorAll(".em__plan button")].length,
+    0,
+    "no second Copy while one runs"
+  );
   const stop = await pressing(live.window, ".em__library", /^Stop$/u, running);
-  assert.deepEqual(stop, [{ url: "/api/estate/library/copy/stop", body: {} }], "Stop stops the copy");
+  assert.deepEqual(
+    stop,
+    [{ url: "/api/estate/library/copy/stop", body: {} }],
+    "Stop stops the copy"
+  );
 });

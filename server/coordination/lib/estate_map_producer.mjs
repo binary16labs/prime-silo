@@ -65,7 +65,11 @@ export function latestLocalPush(dbPath) {
 // The volumes this machine can be asked to sweep: every drive letter whose root exists (C to Z — A
 // and B can stall on a floppy prompt), plus the roots the owner configures. Nothing is offered that
 // the machine does not have, so a request cannot name a path of its choosing.
-export function sweepRoots({ configured = [], exists = fs.existsSync, platform = process.platform } = {}) {
+export function sweepRoots({
+  configured = [],
+  exists = fs.existsSync,
+  platform = process.platform
+} = {}) {
   const drives =
     platform === "win32"
       ? [..."CDEFGHIJKLMNOPQRSTUVWXYZ"].map((l) => `${l}:`).filter((r) => exists(`${r}\\`))
@@ -79,7 +83,11 @@ export function sweepRoots({ configured = [], exists = fs.existsSync, platform =
 // S15 lesson — so a killed sweep never leaves behind a lock that refuses the next one.
 const lockPort = (dbPath) =>
   20000 +
-  (crypto.createHash("sha256").update(`sweep:${path.resolve(dbPath).toLowerCase()}`).digest().readUInt16BE(0) %
+  (crypto
+    .createHash("sha256")
+    .update(`sweep:${path.resolve(dbPath).toLowerCase()}`)
+    .digest()
+    .readUInt16BE(0) %
     20000);
 const bindLock = (port) =>
   new Promise((resolve) => {
@@ -132,7 +140,10 @@ export function createSweeper({
           await publishSweep({ db, sweep, estateRoot: path.dirname(dbPath) });
           db.close();
           db = null;
-          const verdict = onFinished(latestLocalPush(dbPath)) ?? { ok: false, reason: "no verdict" };
+          const verdict = onFinished(latestLocalPush(dbPath)) ?? {
+            ok: false,
+            reason: "no verdict"
+          };
           last = {
             ok: verdict.ok === true,
             at: new Date(now()).toISOString(),
@@ -141,7 +152,12 @@ export function createSweeper({
             reason: verdict.ok ? null : verdict.reason
           };
         } catch (e) {
-          last = { ok: false, at: new Date(now()).toISOString(), volumes: mine.volumes, reason: String(e?.message || e) };
+          last = {
+            ok: false,
+            at: new Date(now()).toISOString(),
+            volumes: mine.volumes,
+            reason: String(e?.message || e)
+          };
         } finally {
           db?.close();
           lock.close();

@@ -60,7 +60,11 @@ const rejects = (fn, code) =>
 
 // `winget list` as it really comes out: five left-aligned columns of fixed width, then a rule line.
 const WIDTHS = [25, 24, 13, 13, 0];
-const wingetLine = (cells) => cells.map((c, i) => String(c).padEnd(WIDTHS[i])).join("").trimEnd();
+const wingetLine = (cells) =>
+  cells
+    .map((c, i) => String(c).padEnd(WIDTHS[i]))
+    .join("")
+    .trimEnd();
 const wingetTable = (rows) =>
   [
     wingetLine(["Name", "Id", "Version", "Available", "Source"]),
@@ -122,13 +126,22 @@ test("a double-width application name is read, not refused", () => {
   // Padded by HAND to the EAW rule, never by displayWidth: "Focus " is 6 columns, the emoji is 2,
   // " App" is 4, so 13 spaces fill the 25-column Name cell. Padding a fixture with the function
   // under test is what made S11's emoji test agree with a table that was wrong (S12, verifier N2).
-  const emoji = "Focus \u{1F642} App" + " ".repeat(13) + cell("Vendor.VeryLongPackageId", 25) + cell("4.5", 15) + "winget";
+  const emoji =
+    "Focus \u{1F642} App" +
+    " ".repeat(13) +
+    cell("Vendor.VeryLongPackageId", 25) +
+    cell("4.5", 15) +
+    "winget";
   // NOT asserted: displayWidth(jp) === displayWidth(ascii). cell() pads USING displayWidth, so that
   // comparison holds for any width table whatsoever and proves nothing (verifier D4). The rows that
   // carry weight are the real captures below; these constructed ones only check that a padded table
   // is cut where its header says.
   assert.notEqual(jp.length, ascii.length, "the code-unit lengths differ, which is the whole bug");
-  assert.equal(displayWidth(emoji.slice(0, emoji.indexOf("Vendor"))), 25, "the Name cell really is 25 columns wide");
+  assert.equal(
+    displayWidth(emoji.slice(0, emoji.indexOf("Vendor"))),
+    25,
+    "the Name cell really is 25 columns wide"
+  );
 
   assert.deepEqual(parseWingetList([head, "-".repeat(70), jp, ko, emoji, ascii].join("\r\n")), [
     { name: "日本語アプリ", id: "Vendor.JpApp", version: "2.0.0" },
@@ -146,7 +159,11 @@ test("a column is measured in the widths winget actually uses", () => {
   assert.equal(displayWidth("\u65e5\u672c\u8a9e"), 6, "each CJK character fills two columns");
   assert.equal(displayWidth("\uff9e\uff8a\uff9d\uff76\uff78"), 5, "half-width katakana fills one");
   assert.equal(displayWidth("\u{1F642}"), 2, "an emoji is EAW Wide and winget pads it as two");
-  assert.equal(displayWidth("Cafe\u0301"), 4, "a combining mark joins its base: one cluster, one column");
+  assert.equal(
+    displayWidth("Cafe\u0301"),
+    4,
+    "a combining mark joins its base: one cluster, one column"
+  );
   assert.equal(displayWidth("\u2764\ufe0f"), 1, "a variation selector does not widen its cluster");
   // a mark with no base is a cluster of its own, and winget gives every cluster at least one column
   assert.equal(displayWidth("\u0301"), 1, "a lone combining mark still occupies a column");
@@ -174,7 +191,11 @@ test("the width table is the standard's, not a hand-written opinion", () => {
   assert.equal(isWideCodePoint(0x1f680), true, "so is the rocket");
   assert.equal(isWideCodePoint(0x20000), true, "and the CJK ideographs on plane 2");
   assert.equal(isWideCodePoint(0x3fffd), true, "up to the last code point of the last range");
-  assert.equal(isWideCodePoint(0xa97c), true, "a range's final code point is inside it, not past it");
+  assert.equal(
+    isWideCodePoint(0xa97c),
+    true,
+    "a range's final code point is inside it, not past it"
+  );
   for (const cp of [0x41, 0x430, 0xae, 0x2013, 0xff61])
     assert.equal(isWideCodePoint(cp), false, `U+${cp.toString(16)} is not wide`);
 });
@@ -192,11 +213,26 @@ test("a real winget export is read, columns and all", () => {
   ].join("\r\n");
   const head = CAPTURED.split("\r\n")[0];
   for (const row of CAPTURED.split("\r\n").slice(2))
-    assert.ok(displayWidth(row) >= displayWidth(head) - 2, "every captured row fills the header's columns");
+    assert.ok(
+      displayWidth(row) >= displayWidth(head) - 2,
+      "every captured row fills the header's columns"
+    );
   assert.deepEqual(parseWingetList(CAPTURED), [
-    { name: "\u65e5\u672c\u8a9e \u30ed\u30fc\u30ab\u30eb \u30a8\u30af\u30b9\u30da\u30ea\u30a8\u30f3\u30b9 \u30d1\u30c3\u30af", id: "9N1W692FV4S1", version: "Unknown" },
-    { name: "CeVIO AI Voice Package - \u5f26\u5dfb\u30de\u30ad(\u65e5\u672c\u8a9e)", id: "AHS.TsurumakiMakiJPN", version: "2.0.0" },
-    { name: "Google \u65e5\u672c\u8a9e\u5165\u529b", id: "Google.JapaneseIME", version: "3.34.6260.0" }
+    {
+      name: "\u65e5\u672c\u8a9e \u30ed\u30fc\u30ab\u30eb \u30a8\u30af\u30b9\u30da\u30ea\u30a8\u30f3\u30b9 \u30d1\u30c3\u30af",
+      id: "9N1W692FV4S1",
+      version: "Unknown"
+    },
+    {
+      name: "CeVIO AI Voice Package - \u5f26\u5dfb\u30de\u30ad(\u65e5\u672c\u8a9e)",
+      id: "AHS.TsurumakiMakiJPN",
+      version: "2.0.0"
+    },
+    {
+      name: "Google \u65e5\u672c\u8a9e\u5165\u529b",
+      id: "Google.JapaneseIME",
+      version: "3.34.6260.0"
+    }
   ]);
 });
 
@@ -266,7 +302,10 @@ test("a line too short to reach the Version column is not an application", () =>
 });
 
 test("winget output with no header is a failure, not an empty list", () => {
-  assert.throws(() => parseWingetList("a progress spinner and nothing else\n"), (e) => e.code === "WINGET_NO_HEADER");
+  assert.throws(
+    () => parseWingetList("a progress spinner and nothing else\n"),
+    (e) => e.code === "WINGET_NO_HEADER"
+  );
 });
 
 test("the rule line and progress characters are not applications", () => {
@@ -278,7 +317,12 @@ test("the rule line and progress characters are not applications", () => {
 
 test("registry components and patches are not applications", () => {
   const rows = APP_SOURCES.registry.rows([
-    { DisplayName: "Prime-Silo 1.24.5", DisplayVersion: "1.24.5", Publisher: "binary16", InstallLocation: "C:\\ps" },
+    {
+      DisplayName: "Prime-Silo 1.24.5",
+      DisplayVersion: "1.24.5",
+      Publisher: "binary16",
+      InstallLocation: "C:\\ps"
+    },
     { DisplayName: "Python 3.12 Core Interpreter", DisplayVersion: "3.12", SystemComponent: 1 },
     { DisplayName: "Security Update KB1", DisplayVersion: "1", ReleaseType: "Security Update" },
     { DisplayName: "Some Patch", DisplayVersion: "1", ParentKeyName: "{other-product}" },
@@ -292,15 +336,27 @@ test("registry components and patches are not applications", () => {
 test("one product installed in two hives stays two rows", () => {
   // S0 keys on (name, version, source) and the registry is the one source with no identity of its
   // own, so without the key these two 32/64-bit installs fold into one and one of them vanishes
-  const key = (k) => `HKEY_LOCAL_MACHINE\\SOFTWARE\\${k}\\Microsoft\\Windows\\CurrentVersion\\Uninstall`;
+  const key = (k) =>
+    `HKEY_LOCAL_MACHINE\\SOFTWARE\\${k}\\Microsoft\\Windows\\CurrentVersion\\Uninstall`;
   const rows = APP_SOURCES.registry.rows([
     { DisplayName: "Acme Tool", DisplayVersion: "3.1", Key: `${key("")}\\{acme-64}` },
     { DisplayName: "Acme Tool", DisplayVersion: "3.1", Key: `${key("WOW6432Node")}\\{acme-32}` },
     { DisplayName: "Prime-Silo 1.24.5", DisplayVersion: "1.24.5", Key: `${key("")}\\{p-s}` }
   ]);
-  assert.equal(new Set(rows.map((r) => `${r.name}|${r.version}`)).size, 3, "no two rows share S0's key");
-  assert.equal(rows[2].name, "Prime-Silo 1.24.5", "the entry that collides with nothing keeps its clean name");
-  assert.ok(rows[0].name.endsWith("{acme-64}]") && rows[1].name.endsWith("{acme-32}]"), rows[0].name);
+  assert.equal(
+    new Set(rows.map((r) => `${r.name}|${r.version}`)).size,
+    3,
+    "no two rows share S0's key"
+  );
+  assert.equal(
+    rows[2].name,
+    "Prime-Silo 1.24.5",
+    "the entry that collides with nothing keeps its clean name"
+  );
+  assert.ok(
+    rows[0].name.endsWith("{acme-64}]") && rows[1].name.endsWith("{acme-32}]"),
+    rows[0].name
+  );
   assert.deepEqual(Object.keys(rows[0]), ["name", "version", "publisher", "location"]);
   assert.equal(
     reconcile(rows.map((r) => ({ ...r, source: "registry" }))).length,
@@ -312,43 +368,104 @@ test("one product installed in two hives stays two rows", () => {
 test("a service carries its run state, display name and image path", () => {
   assert.deepEqual(
     APP_SOURCES.services.rows([
-      { Name: "Tailscale", DisplayName: "Tailscale", State: "Running", PathName: '"C:\\Program Files\\Tailscale\\tailscaled.exe"' }
+      {
+        Name: "Tailscale",
+        DisplayName: "Tailscale",
+        State: "Running",
+        PathName: '"C:\\Program Files\\Tailscale\\tailscaled.exe"'
+      }
     ]),
-    [{ name: "service:Tailscale", version: "Running", publisher: "Tailscale", location: "C:\\Program Files\\Tailscale\\tailscaled.exe" }]
+    [
+      {
+        name: "service:Tailscale",
+        version: "Running",
+        publisher: "Tailscale",
+        location: "C:\\Program Files\\Tailscale\\tailscaled.exe"
+      }
+    ]
   );
 });
 
 test("a service image path is read whether or not it is quoted", () => {
-  assert.equal(serviceImagePath('"C:\\Program Files\\Everything\\Everything.exe" -svc'), "C:\\Program Files\\Everything\\Everything.exe");
-  assert.equal(serviceImagePath("C:\\Windows\\system32\\svchost.exe -k netsvcs -p"), "C:\\Windows\\system32\\svchost.exe");
+  assert.equal(
+    serviceImagePath('"C:\\Program Files\\Everything\\Everything.exe" -svc'),
+    "C:\\Program Files\\Everything\\Everything.exe"
+  );
+  assert.equal(
+    serviceImagePath("C:\\Windows\\system32\\svchost.exe -k netsvcs -p"),
+    "C:\\Windows\\system32\\svchost.exe"
+  );
   assert.equal(serviceImagePath(null), null);
 });
 
 test("a scheduled task is named by its full path and carries its state", () => {
   assert.deepEqual(
     APP_SOURCES.tasks.rows([
-      { TaskName: "PrimeSiloUpdate", TaskPath: "\\binary16\\", StateName: "Ready", Author: "binary16", Run: "C:\\ps\\update.exe" }
+      {
+        TaskName: "PrimeSiloUpdate",
+        TaskPath: "\\binary16\\",
+        StateName: "Ready",
+        Author: "binary16",
+        Run: "C:\\ps\\update.exe"
+      }
     ]),
-    [{ name: "task:\\binary16\\PrimeSiloUpdate", version: "Ready", publisher: "binary16", location: "C:\\ps\\update.exe" }]
+    [
+      {
+        name: "task:\\binary16\\PrimeSiloUpdate",
+        version: "Ready",
+        publisher: "binary16",
+        location: "C:\\ps\\update.exe"
+      }
+    ]
   );
 });
 
 test("two installs one source names alike stay two rows in the map", () => {
   const appx = APP_SOURCES.appx.rows([
-    { Name: "Microsoft.VCLibs.140.00", Version: "14.0.33519.0", PackageFullName: "Microsoft.VCLibs.140.00_14.0.33519.0_x64__8w", InstallLocation: "C:\\x64" },
-    { Name: "Microsoft.VCLibs.140.00", Version: "14.0.33519.0", PackageFullName: "Microsoft.VCLibs.140.00_14.0.33519.0_x86__8w", InstallLocation: "C:\\x86" },
-    { Name: "Microsoft.Paint", Version: "11.0", PackageFullName: "Microsoft.Paint_11.0_x64__8w", InstallLocation: "C:\\paint" }
+    {
+      Name: "Microsoft.VCLibs.140.00",
+      Version: "14.0.33519.0",
+      PackageFullName: "Microsoft.VCLibs.140.00_14.0.33519.0_x64__8w",
+      InstallLocation: "C:\\x64"
+    },
+    {
+      Name: "Microsoft.VCLibs.140.00",
+      Version: "14.0.33519.0",
+      PackageFullName: "Microsoft.VCLibs.140.00_14.0.33519.0_x86__8w",
+      InstallLocation: "C:\\x86"
+    },
+    {
+      Name: "Microsoft.Paint",
+      Version: "11.0",
+      PackageFullName: "Microsoft.Paint_11.0_x64__8w",
+      InstallLocation: "C:\\paint"
+    }
   ]);
   // S0 keys on (name, version, source), so colliding rows carry the identity that tells them apart —
   // and the one that collides with nothing keeps its clean name
-  assert.deepEqual(appx.map((r) => r.name), [
-    "Microsoft.VCLibs.140.00 [Microsoft.VCLibs.140.00_14.0.33519.0_x64__8w]",
-    "Microsoft.VCLibs.140.00 [Microsoft.VCLibs.140.00_14.0.33519.0_x86__8w]",
-    "Microsoft.Paint"
-  ]);
-  assert.equal(new Set(appx.map((r) => `${r.name}|${r.version}`)).size, 3, "no two rows share S0's key");
-  assert.deepEqual(Object.keys(appx[0]), ["name", "version", "publisher", "location"], "the identity is not a stored field");
-  assert.equal(reconcile(appx.map((r) => ({ ...r, source: "appx" }))).length, 2, "but they are still one product");
+  assert.deepEqual(
+    appx.map((r) => r.name),
+    [
+      "Microsoft.VCLibs.140.00 [Microsoft.VCLibs.140.00_14.0.33519.0_x64__8w]",
+      "Microsoft.VCLibs.140.00 [Microsoft.VCLibs.140.00_14.0.33519.0_x86__8w]",
+      "Microsoft.Paint"
+    ]
+  );
+  assert.equal(
+    new Set(appx.map((r) => `${r.name}|${r.version}`)).size,
+    3,
+    "no two rows share S0's key"
+  );
+  assert.deepEqual(
+    Object.keys(appx[0]),
+    ["name", "version", "publisher", "location"],
+    "the identity is not a stored field"
+  );
+  assert.equal(
+    reconcile(appx.map((r) => ({ ...r, source: "appx" }))).length,
+    2,
+    "but they are still one product"
+  );
 });
 
 test("winget's Id tells two same-named entries apart", () => {
@@ -359,18 +476,26 @@ test("winget's Id tells two same-named entries apart", () => {
       ["Tailscale", "Tailscale.Tailscale", "1.102.3", "", "winget"]
     ])
   );
-  assert.deepEqual(rows.map((r) => r.name), [
-    "Adobe Acrobat Reader [MSIX\\Reader_26_x64__33q]",
-    "Adobe Acrobat Reader [MSIX\\Reader_26_x64__pc7]",
-    "Tailscale"
-  ]);
+  assert.deepEqual(
+    rows.map((r) => r.name),
+    [
+      "Adobe Acrobat Reader [MSIX\\Reader_26_x64__33q]",
+      "Adobe Acrobat Reader [MSIX\\Reader_26_x64__pc7]",
+      "Tailscale"
+    ]
+  );
 });
 
 // --- Scenario: loopback services are recorded as loopback -------------------------------------------
 
 test("a loopback listener is not reported as exposed", () => {
   const rows = APP_SOURCES.ports.rows([
-    { LocalAddress: "127.0.0.1", LocalPort: 8005, Process: "python", Image: "C:\\benny\\python.exe" },
+    {
+      LocalAddress: "127.0.0.1",
+      LocalPort: 8005,
+      Process: "python",
+      Image: "C:\\benny\\python.exe"
+    },
     { LocalAddress: "0.0.0.0", LocalPort: 1234, Process: "LM Studio", Image: "C:\\lms\\lms.exe" },
     { LocalAddress: "::1", LocalPort: 8005, Process: "python", Image: null },
     { LocalAddress: "::", LocalPort: 3030, Process: "Prime-Silo", Image: null },
@@ -397,15 +522,28 @@ test("every address that is not the loopback is exposed", () => {
 });
 
 test("a listener whose process cannot be read is still listed", () => {
-  const [row] = APP_SOURCES.ports.rows([{ LocalAddress: "0.0.0.0", LocalPort: 4444, Process: null, Image: null }]);
-  assert.deepEqual(row, { name: "port:tcp/0.0.0.0:4444", version: "exposed", publisher: null, location: null });
+  const [row] = APP_SOURCES.ports.rows([
+    { LocalAddress: "0.0.0.0", LocalPort: 4444, Process: null, Image: null }
+  ]);
+  assert.deepEqual(row, {
+    name: "port:tcp/0.0.0.0:4444",
+    version: "exposed",
+    publisher: null,
+    location: null
+  });
 });
 
 // --- Scenario: one product reported by two sources is one app ----------------------------------------
 
 test("one product reported by two sources is one app naming both", () => {
   const folded = reconcile([
-    { name: "Prime-Silo 1.24.5", version: "1.24.5", publisher: "binary16", location: "C:\\ps", source: "registry" },
+    {
+      name: "Prime-Silo 1.24.5",
+      version: "1.24.5",
+      publisher: "binary16",
+      location: "C:\\ps",
+      source: "registry"
+    },
     { name: "Prime-Silo", version: "1.24.5", publisher: null, location: null, source: "winget" }
   ]);
   assert.equal(folded.length, 1);
@@ -427,10 +565,17 @@ test("sources disagreeing about a version are kept side by side, never merged", 
 
 test("only decoration is stripped from a name, never the product", () => {
   assert.equal(normalizeName("Prime-Silo 1.24.5", "1.24.5"), "prime-silo");
-  assert.equal(normalizeName("Everything 1.5.0.1423b (x64)", "1.5.0.1423"), "everything 1.5.0.1423b");
+  assert.equal(
+    normalizeName("Everything 1.5.0.1423b (x64)", "1.5.0.1423"),
+    "everything 1.5.0.1423b"
+  );
   assert.equal(normalizeName("Git  for   Windows (64-bit)", "2.46.1"), "git for windows");
   assert.equal(normalizeName("Node.js", "24.18.0"), "node.js");
-  assert.equal(normalizeName("7-Zip 24.09", "24.08"), "7-zip 24.09", "a version that is not this row's is part of the name");
+  assert.equal(
+    normalizeName("7-Zip 24.09", "24.08"),
+    "7-zip 24.09",
+    "a version that is not this row's is part of the name"
+  );
 });
 
 test("different products are never folded together", () => {
@@ -473,7 +618,9 @@ test("an absent source fails alone: the other sources still list their apps", as
 test("a failing source keeps the rows it listed last time; the sweep records the error", async (t) => {
   const db = openMap(path.join(tempDir(t, "s2map-"), "map.db"));
   const answers = {
-    registry: json([{ DisplayName: "Prime-Silo 1.24.5", DisplayVersion: "1.24.5", InstallLocation: "C:\\ps" }]),
+    registry: json([
+      { DisplayName: "Prime-Silo 1.24.5", DisplayVersion: "1.24.5", InstallLocation: "C:\\ps" }
+    ]),
     winget: { text: WINGET },
     appx: json([{ Name: "Microsoft.Paint", Version: "11.0" }]),
     services: json([{ Name: "Tailscale", State: "Running", PathName: "C:\\t\\tailscaled.exe" }]),
@@ -481,11 +628,21 @@ test("a failing source keeps the rows it listed last time; the sweep records the
     ports: json([{ LocalAddress: "127.0.0.1", LocalPort: 8005, Process: "python" }])
   };
   const sweep = (exec) =>
-    runSweep({ db, machine: "t480", scope: [], publicRoots: ["C:\\"], collectors: appCollectors({ exec }) });
+    runSweep({
+      db,
+      machine: "t480",
+      scope: [],
+      publicRoots: ["C:\\"],
+      collectors: appCollectors({ exec })
+    });
   const count = (sql, ...args) => db.prepare(`SELECT COUNT(*) n FROM apps ${sql}`).get(...args).n;
 
   const first = await sweep(fakeExec(answers));
-  assert.equal(first.counts.listed_apps, 8, "1 registry + 3 winget + 1 each from appx, services, tasks, ports");
+  assert.equal(
+    first.counts.listed_apps,
+    8,
+    "1 registry + 3 winget + 1 each from appx, services, tasks, ports"
+  );
   assert.equal(count("WHERE source = 'winget' AND sweep_id = ?", first.id), 3);
 
   const second = await sweep(fakeExec({ ...answers, winget: { code: 1 } }));
@@ -493,19 +650,38 @@ test("a failing source keeps the rows it listed last time; the sweep records the
   assert.equal(failed.status, "errored");
   assert.equal(failed.error_code, "WINGET_UNAVAILABLE");
   assert.equal(second.counts.listed_apps, 5, "the failed source contributes nothing to the counts");
-  assert.equal(count("WHERE source = 'winget'"), 3, "the apps winget listed last time are still in the map");
-  assert.equal(count("WHERE source = 'winget' AND sweep_id = ?", second.id), 0, "and none is claimed for this sweep");
+  assert.equal(
+    count("WHERE source = 'winget'"),
+    3,
+    "the apps winget listed last time are still in the map"
+  );
+  assert.equal(
+    count("WHERE source = 'winget' AND sweep_id = ?", second.id),
+    0,
+    "and none is claimed for this sweep"
+  );
   db.close();
 });
 
 test("a source that answers with nothing has not proved the estate is empty", async () => {
-  await rejects(() => collect(collectorNamed("registry", { exec: fakeExec({ registry: json([]) }) })), "REGISTRY_EMPTY");
-  await rejects(() => collect(collectorNamed("ports", { exec: fakeExec({ ports: json([]) }) })), "PORTS_EMPTY");
+  await rejects(
+    () => collect(collectorNamed("registry", { exec: fakeExec({ registry: json([]) }) })),
+    "REGISTRY_EMPTY"
+  );
+  await rejects(
+    () => collect(collectorNamed("ports", { exec: fakeExec({ ports: json([]) }) })),
+    "PORTS_EMPTY"
+  );
 });
 
 test("a source that could not read part of itself is incomplete, not shorter", async () => {
   await rejects(
-    () => collect(collectorNamed("registry", { exec: fakeExec({ registry: json([{ DisplayName: "A" }], 1) }) })),
+    () =>
+      collect(
+        collectorNamed("registry", {
+          exec: fakeExec({ registry: json([{ DisplayName: "A" }], 1) })
+        })
+      ),
     "REGISTRY_INCOMPLETE"
   );
 });
@@ -514,19 +690,31 @@ test("a source that failed is not believed, however much it managed to write", a
   // winget prints its table and then exits non-zero when a source is unreachable: the part it wrote
   // is not the estate, so the collector fails rather than report a list that may be missing rows.
   await rejects(
-    () => collect(collectorNamed("winget", { exec: fakeExec({ winget: { code: 1, text: WINGET } }) })),
+    () =>
+      collect(collectorNamed("winget", { exec: fakeExec({ winget: { code: 1, text: WINGET } }) })),
     "WINGET_UNAVAILABLE"
   );
 });
 
 test("an unreadable answer is a failure, never a guess", async () => {
-  await rejects(() => collect(collectorNamed("appx", { exec: fakeExec({ appx: { text: "<html>error</html>" } }) })), "APPX_UNPARSABLE");
-  await rejects(() => collect(collectorNamed("appx", { exec: fakeExec({ appx: { code: 0 } }) })), "APPX_UNAVAILABLE");
+  await rejects(
+    () =>
+      collect(collectorNamed("appx", { exec: fakeExec({ appx: { text: "<html>error</html>" } }) })),
+    "APPX_UNPARSABLE"
+  );
+  await rejects(
+    () => collect(collectorNamed("appx", { exec: fakeExec({ appx: { code: 0 } }) })),
+    "APPX_UNAVAILABLE"
+  );
 });
 
 test("a source is read as UTF-8, whatever the console code page would have done", async () => {
   const rows = await collect(
-    collectorNamed("registry", { exec: fakeExec({ registry: json([{ DisplayName: "Müller Röntgen 日本", DisplayVersion: "1" }]) }) })
+    collectorNamed("registry", {
+      exec: fakeExec({
+        registry: json([{ DisplayName: "Müller Röntgen 日本", DisplayVersion: "1" }])
+      })
+    })
   );
   assert.equal(rows[0].name, "Müller Röntgen 日本");
 });
@@ -547,13 +735,20 @@ test("a source asks for every field its parser reads", () => {
         new RegExp(`(^|[,\\s(])${field}\\b|n='${field}'`, "u"),
         `${name} reads r.${field} but never asks for it`
       );
-    assert.match(source.script, /Out-File -LiteralPath \$out -Encoding utf8/u, `${name} must write UTF-8 to $out`);
+    assert.match(
+      source.script,
+      /Out-File -LiteralPath \$out -Encoding utf8/u,
+      `${name} must write UTF-8 to $out`
+    );
   }
 });
 
 test("every collector is shaped for the S0 model", () => {
   const cs = appCollectors();
-  assert.deepEqual(cs.map((c) => c.name), ["registry", "winget", "appx", "services", "tasks", "ports"]);
+  assert.deepEqual(
+    cs.map((c) => c.name),
+    ["registry", "winget", "appx", "services", "tasks", "ports"]
+  );
   for (const c of cs) assert.equal(c.kind, "apps");
 });
 
@@ -564,8 +759,21 @@ test("a source leaves no temporary directory behind, whether it answers or fails
   t.after(() => Object.assign(process.env, saved));
   assert.equal(os.tmpdir(), own, "the sources write their exports here");
 
-  await collect(collectorNamed("registry", { exec: fakeExec({ registry: json([{ DisplayName: "A", DisplayVersion: "1" }]) }) }));
-  await rejects(() => collect(collectorNamed("registry", { exec: fakeExec({ registry: { code: 1 } }) })), "REGISTRY_UNAVAILABLE");
-  await assert.rejects(() => capture("boom", "throw", { exec: async () => { throw new Error("spawn failed"); } }));
+  await collect(
+    collectorNamed("registry", {
+      exec: fakeExec({ registry: json([{ DisplayName: "A", DisplayVersion: "1" }]) })
+    })
+  );
+  await rejects(
+    () => collect(collectorNamed("registry", { exec: fakeExec({ registry: { code: 1 } }) })),
+    "REGISTRY_UNAVAILABLE"
+  );
+  await assert.rejects(() =>
+    capture("boom", "throw", {
+      exec: async () => {
+        throw new Error("spawn failed");
+      }
+    })
+  );
   assert.deepEqual(fs.readdirSync(own), []);
 });

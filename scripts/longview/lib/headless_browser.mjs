@@ -20,10 +20,14 @@ const PROBE = "longview-headless-probe-ok";
 
 /** Does this browser render a page headlessly right now? */
 export function probeBrowser(exe, spawn = spawnSync) {
-  const r = spawn(exe, ["--headless", "--disable-gpu", "--no-sandbox", "--dump-dom", `data:text/html,<p>${PROBE}</p>`], {
-    encoding: "utf8",
-    timeout: 60000
-  });
+  const r = spawn(
+    exe,
+    ["--headless", "--disable-gpu", "--no-sandbox", "--dump-dom", `data:text/html,<p>${PROBE}</p>`],
+    {
+      encoding: "utf8",
+      timeout: 60000
+    }
+  );
   return String(r?.stdout || "").includes(PROBE);
 }
 
@@ -33,7 +37,12 @@ let cached = null;
  * { path, tried[] } — path is the first candidate that renders the probe, or null.
  * `tried` lists the browsers that exist but failed (for the error message).
  */
-export function findWorkingBrowser({ env = process.env, exists = fs.existsSync, probe = probeBrowser, useCache = true } = {}) {
+export function findWorkingBrowser({
+  env = process.env,
+  exists = fs.existsSync,
+  probe = probeBrowser,
+  useCache = true
+} = {}) {
   if (useCache && cached && !env.LONGVIEW_PDF_BROWSER) return cached;
   const list = env.LONGVIEW_PDF_BROWSER ? [env.LONGVIEW_PDF_BROWSER] : BROWSER_CANDIDATES;
   const tried = [];

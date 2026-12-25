@@ -46,7 +46,9 @@ window.releasePage = function releasePage() {
           stranded: "someone gets the wrong installer",
           partial: "partly unreadable",
           none: "nothing published"
-        }[state] || state || "unknown"
+        }[state] ||
+        state ||
+        "unknown"
       );
     },
 

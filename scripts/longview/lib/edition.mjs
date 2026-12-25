@@ -30,7 +30,11 @@ export const ROLES = ["champion", "challenger"];
 export const SAD_GENERATORS = {
   togaf_epic_v7: { script: "togaf_epic_v7.py", base: "TOGAF_EPIC_V7_SAD_binary16", args: [] },
   // V8 seeds from the champion v7 state (--resume reuses it), so only the V8 chapters cost GPU time.
-  togaf_epic_v8: { script: "togaf_epic_v8.py", base: "TOGAF_EPIC_V8_SAD_binary16", args: ["--seed-from-v7", "--resume"] }
+  togaf_epic_v8: {
+    script: "togaf_epic_v8.py",
+    base: "TOGAF_EPIC_V8_SAD_binary16",
+    args: ["--seed-from-v7", "--resume"]
+  }
 };
 export function sadGenerator(role = process.env.LONGVIEW_EDITION_ROLE || "champion") {
   const m = methodFor("sad", role);
@@ -40,7 +44,8 @@ export function sadGenerator(role = process.env.LONGVIEW_EDITION_ROLE || "champi
 }
 
 export function methodFor(kind, role = "champion") {
-  if (!ROLES.includes(role)) throw new Error(`edition role must be champion|challenger, got ${role}`);
+  if (!ROLES.includes(role))
+    throw new Error(`edition role must be champion|challenger, got ${role}`);
   const m = role === "challenger" ? CHALLENGER_METHODS[kind] : METHODS[kind];
   if (!m) throw new Error(`no ${role} method for ${kind}`);
   return m;
@@ -56,8 +61,13 @@ export function foldLatest(latest, kind, entry, role = "champion") {
   const challengers = Array.isArray(prev.challengers) ? prev.challengers : [];
   if (role === "challenger") {
     const rest = challengers.filter((c) => c.edition !== entry.edition);
-    const { challengers: _drop, ...champion } = prev.edition ? prev : { edition: null, method: null, role: "champion" };
-    return { ...latest, [kind]: { ...champion, challengers: [...rest, { ...entry, role: "challenger" }] } };
+    const { challengers: _drop, ...champion } = prev.edition
+      ? prev
+      : { edition: null, method: null, role: "champion" };
+    return {
+      ...latest,
+      [kind]: { ...champion, challengers: [...rest, { ...entry, role: "challenger" }] }
+    };
   }
   return { ...latest, [kind]: { ...entry, role: "champion", challengers } };
 }
@@ -98,7 +108,11 @@ export function buildEditionManifest({
       head: release?.head ?? null,
       dirty: Boolean(release?.dirty)
     },
-    model: { generation: agent?.model ?? null, ingest: agent?.ingest_model ?? null, embed: agent?.embed_model ?? null },
+    model: {
+      generation: agent?.model ?? null,
+      ingest: agent?.ingest_model ?? null,
+      embed: agent?.embed_model ?? null
+    },
     prompts: {
       current: promptVersion,
       // Older cards predate the field: shown as "unrecorded", never back-filled.
@@ -123,10 +137,20 @@ const sha256 = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).dig
  */
 export function foldEditionManifest(prev, built, produced) {
   if (prev && prev.edition === built.edition && (prev.role ?? "champion") !== built.role)
-    throw new Error(`edition ${built.edition} is a ${prev.role ?? "champion"} edition — refusing to fold a ${built.role} deliverable into it`);
+    throw new Error(
+      `edition ${built.edition} is a ${prev.role ?? "champion"} edition — refusing to fold a ${built.role} deliverable into it`
+    );
   const same = prev && prev.edition === built.edition;
   const made = Object.fromEntries(
-    produced.map((k) => [k, { generated: built.generated, code: built.code, model: built.model, prompts: built.prompts?.current ?? null }])
+    produced.map((k) => [
+      k,
+      {
+        generated: built.generated,
+        code: built.code,
+        model: built.model,
+        prompts: built.prompts?.current ?? null
+      }
+    ])
   );
   return {
     ...built,
@@ -140,7 +164,15 @@ export function foldEditionManifest(prev, built, produced) {
  * name in data_out and would otherwise be overwritten next run), write MANIFEST.json,
  * and point data_out/LATEST.json at it. Returns the manifest.
  */
-export function writeEdition({ dataOut, opusDir, produced, inventory, cardsDir, role = "champion", ...rest }) {
+export function writeEdition({
+  dataOut,
+  opusDir,
+  produced,
+  inventory,
+  cardsDir,
+  role = "champion",
+  ...rest
+}) {
   for (const k of produced) methodFor(k, role); // refuse an unknown role/method before writing anything
   const editionDir = path.join(dataOut, ...opusDir.split("/"));
   fs.mkdirSync(editionDir, { recursive: true });
@@ -168,7 +200,15 @@ export function writeEdition({ dataOut, opusDir, produced, inventory, cardsDir, 
       return { name: f, bytes: fs.statSync(p).size, sha256: sha256(p) };
     });
   const edition = path.basename(editionDir);
-  const built = buildEditionManifest({ ...rest, edition, produced, items: inventory, cardMeta, files, role });
+  const built = buildEditionManifest({
+    ...rest,
+    edition,
+    produced,
+    items: inventory,
+    cardMeta,
+    files,
+    role
+  });
   // T-032 (C1): an edition is often made by several runs (SAD in one, book in another, a
   // resume after a stop). Each run used to REPLACE the manifest, so the edition forgot the
   // deliverables earlier runs made. Fold instead: keep every method, and record per deliverable

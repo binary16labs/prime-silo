@@ -267,20 +267,29 @@ if (flag("--sweep")) {
   const rules = readQuarantinePolicy(path.join(root, "coordination", "estate", "quarantine.json"), {
     readFile: (f) => fs.readFileSync(f, "utf8")
   });
-  const volumes = String(opt("--volumes", "")).split(",").map((s) => s.trim()).filter(Boolean);
+  const volumes = String(opt("--volumes", ""))
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
   if (!Array.isArray(rules) || !volumes.length) {
-    console.error(`\nno sweep: ${volumes.length ? "this checkout has no quarantine policy" : "name them with --volumes C:,F:"}`);
+    console.error(
+      `\nno sweep: ${volumes.length ? "this checkout has no quarantine policy" : "name them with --volumes C:,F:"}`
+    );
     process.exit(6);
   }
   const s = createSweeper({ dbPath: MAP_DB, machine: MACHINE, quarantine: rules });
   const r = await s.start(volumes);
   if (!r.started) {
-    console.error(`\na sweep of this machine is already running${r.since ? ` since ${r.since}` : ""}`);
+    console.error(
+      `\na sweep of this machine is already running${r.since ? ` since ${r.since}` : ""}`
+    );
     process.exit(6);
   }
   await r.done;
   const last = s.status().last;
-  console.log(`  sweep               ${volumes.join(", ")}: ${last.ok ? `${last.files} files` : `FAILED — ${last.reason}`}`);
+  console.log(
+    `  sweep               ${volumes.join(", ")}: ${last.ok ? `${last.files} files` : `FAILED — ${last.reason}`}`
+  );
 }
 
 const ok = await announce();

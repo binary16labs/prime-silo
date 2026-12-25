@@ -213,7 +213,9 @@ export function windowsCloudOnly(root, { spawn = spawnFile } = {}) {
     p.on("error", reject);
     p.on("close", (code) => {
       if (tail) take(tail);
-      return code === 0 ? resolve({ cloud, unknown }) : reject(new Error(`the listing exited ${code}`));
+      return code === 0
+        ? resolve({ cloud, unknown })
+        : reject(new Error(`the listing exited ${code}`));
     });
   });
 }
@@ -360,9 +362,13 @@ export async function catalogue({
   }
   const cloudy = (full) => {
     if (!probe) return null;
-    const f = fold(fold(full).startsWith(fold(top0)) ? real + fold(full).slice(fold(top0).length) : full);
+    const f = fold(
+      fold(full).startsWith(fold(top0)) ? real + fold(full).slice(fold(top0).length) : full
+    );
     if (probe.cloud.has(f)) return "cloud";
-    return probe.unknown.some((d) => f === d || f.startsWith(d.endsWith(path.sep) ? d : d + path.sep))
+    return probe.unknown.some(
+      (d) => f === d || f.startsWith(d.endsWith(path.sep) ? d : d + path.sep)
+    )
       ? "unknown"
       : null;
   };
@@ -404,7 +410,8 @@ export async function catalogue({
       INSERT INTO files (path, size, mtime_ms, sha256, kind, first_seen, last_seen, run) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(path) DO UPDATE SET size = excluded.size, mtime_ms = excluded.mtime_ms,
         sha256 = excluded.sha256, kind = excluded.kind, last_seen = excluded.last_seen, run = excluded.run`);
-    const offline = db.prepare(`INSERT INTO online_only (path, size, mtime_ms, run) VALUES (?, ?, ?, ?)
+    const offline =
+      db.prepare(`INSERT INTO online_only (path, size, mtime_ms, run) VALUES (?, ?, ?, ?)
       ON CONFLICT(path) DO UPDATE SET size = excluded.size, mtime_ms = excluded.mtime_ms, run = excluded.run`);
     const c = {
       seen: 0,
@@ -1456,13 +1463,17 @@ export async function checkPaths(
         r.cloud.forEach((x) => cloud.cloud.add(x));
         cloud.unknown.push(...r.unknown);
       } catch (e) {
-        return { refused: `Windows could not say which files there are only in the cloud, so nothing was read: ${e?.message || e}` };
+        return {
+          refused: `Windows could not say which files there are only in the cloud, so nothing was read: ${e?.message || e}`
+        };
       }
     }
   const cloudyAt = (f) => {
     const k = realOf(f);
     if (cloud.cloud.has(k)) return "online-only";
-    return cloud.unknown.some((d) => k === d || k.startsWith(d.endsWith(path.sep) ? d : d + path.sep))
+    return cloud.unknown.some(
+      (d) => k === d || k.startsWith(d.endsWith(path.sep) ? d : d + path.sep)
+    )
       ? "unreadable"
       : null;
   };
@@ -1841,7 +1852,8 @@ export function createLibrarian({
       const evt = libraryQueriedEvent({ machine, root, pass, ...info });
       return appendKelEvents(`${db.slice(0, -3)}.jsonl`, [evt]).ok;
     },
-    check: (root, opts) => checkPaths(dbFor(root), root, rules, { ...opts, cloudOnly: checkCloudOnly }),
+    check: (root, opts) =>
+      checkPaths(dbFor(root), root, rules, { ...opts, cloudOnly: checkCloudOnly }),
     // Sets beyond the panel's top ten, from the list the WORKER already wrote for this pass and
     // policy. Never recomputed here: that is ~90 s on the real F:, on the hub's thread - D3.
     duplicatesPage(root, { offset = 0, limit = 20 } = {}) {

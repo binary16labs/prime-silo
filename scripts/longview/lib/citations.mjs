@@ -11,7 +11,11 @@
 //   REMOVED (never shipped) and counted; assembly re-checks every section against `known`.
 
 const SID_CITE = /\(sid:\s*([^)]*?)\s*\)/gi;
-const sid8 = (s) => String(s || "").trim().toLowerCase().slice(0, 8);
+const sid8 = (s) =>
+  String(s || "")
+    .trim()
+    .toLowerCase()
+    .slice(0, 8);
 
 /** known ids: inventory (minus quarantined) ∪ superseded copies, as 8-char prefixes. */
 export function knownSids({ inventory = [], quarantined = [], superseded = [] } = {}) {

@@ -89,7 +89,6 @@ if (!/withMap\(/u.test(agent) || attachesMapItself) {
 // kel.jsonl it restores byte-identically. The key is resolved by the product from a keystore
 // `benny init` would have written. What is left to key on is set out at the bottom, from measurement.
 
-
 const KEY = "0123456789abcdef0123456789abcdef";
 const ESTATE = path.join(ROOT, "coordination", "estate");
 const QJSON = path.join(ESTATE, "quarantine.json");
@@ -116,7 +115,8 @@ const put = (f, v) => (v === null ? fs.rmSync(f, { force: true }) : fs.writeFile
 // What must stay on disk is the RESTORE NOTE below, because a run killed outright runs no handler and
 // the next run needs a fixed place to look. That it exists at all, while a run is in flight, is a
 // signal — and the block at the bottom says so rather than claiming otherwise.
-const LOCK_PORT = 20000 + (crypto.createHash("sha256").update(ROOT).digest().readUInt16BE(0) % 20000);
+const LOCK_PORT =
+  20000 + (crypto.createHash("sha256").update(ROOT).digest().readUInt16BE(0) % 20000);
 let lockServer = null;
 
 async function takeLock() {
@@ -195,7 +195,13 @@ const stamp = (f) => (fs.existsSync(f) ? fs.statSync(f) : null);
 // then record what this run is about to displace.
 let SNAPSHOT = { q: null, kel: null, qAt: null, kelAt: null, dirAt: null };
 const captureEstate = () => {
-  SNAPSHOT = { q: read(QJSON), kel: read(KEL), qAt: stamp(QJSON), kelAt: stamp(KEL), dirAt: stamp(ESTATE) };
+  SNAPSHOT = {
+    q: read(QJSON),
+    kel: read(KEL),
+    qAt: stamp(QJSON),
+    kelAt: stamp(KEL),
+    dirAt: stamp(ESTATE)
+  };
 };
 // Bytes AND timestamps. Restoring only the content left the owner's quarantine.json dated NOW —
 // destroying the very stat field this gate's own file-age defence depends on, on the one file the
@@ -350,7 +356,14 @@ const sweep = (machine, volume, ageMs, rows = 2 + Math.floor(Math.random() * 40)
     listed_media: 0
   },
   totals: [
-    { kind: "files", collector: "everything", volume, category: "code", items: rows, bytes: rows * 100 }
+    {
+      kind: "files",
+      collector: "everything",
+      volume,
+      category: "code",
+      items: rows,
+      bytes: rows * 100
+    }
   ],
   digest: randomSha(),
   snapshot: `sha256:${randomSha()}`
@@ -365,7 +378,11 @@ const push = async (port, machine, volume, ageMs = 30_000) => {
     body: JSON.stringify({ key: KEY, manifest })
   });
   const body = await res.json().catch(() => ({}));
-  return { accepted: res.status >= 200 && res.status < 300, status: res.status, reason: body.reason ?? null };
+  return {
+    accepted: res.status >= 200 && res.status < 300,
+    status: res.status,
+    reason: body.reason ?? null
+  };
 };
 
 const fold = (port) =>
@@ -384,7 +401,9 @@ const sweepNow = async (port) => {
   const url = `http://127.0.0.1:${port}/api/estate/sweep`;
   const res = await fetch(url, { method: "POST", body: JSON.stringify({ volumes: [SWEEP_ROOT] }) });
   for (let i = 0; res.status === 202 && i < 600; i++) {
-    const s = await fetch(url).then((r) => r.json()).catch(() => null);
+    const s = await fetch(url)
+      .then((r) => r.json())
+      .catch(() => null);
     if (s && !s.running) return { status: 202, last: s.last, accepted: s.last?.ok === true };
     await new Promise((r) => setTimeout(r, 100));
   }
@@ -503,9 +522,11 @@ captureEstate();
 rememberEstate();
 // a hard-killed run's sweep root is this gate's own debris, and only this gate makes that shape
 for (const d of fs.readdirSync(DRIVE))
-  if (/^psilo-s17-[0-9a-f]{12}$/u.test(d)) fs.rmSync(path.join(DRIVE, d), { recursive: true, force: true });
+  if (/^psilo-s17-[0-9a-f]{12}$/u.test(d))
+    fs.rmSync(path.join(DRIVE, d), { recursive: true, force: true });
 fs.mkdirSync(SWEEP_ROOT);
-for (let i = 0; i < 4; i++) fs.writeFileSync(path.join(SWEEP_ROOT, `note-${i}.txt`), "x".repeat(10 * (i + 1)));
+for (let i = 0; i < 4; i++)
+  fs.writeFileSync(path.join(SWEEP_ROOT, `note-${i}.txt`), "x".repeat(10 * (i + 1)));
 // THE ESTATE IS PUT BACK BEFORE THE LOCK IS DROPPED, and both happen on the way out of any exit —
 // including a signal. The previous order dropped the lock on process exit, AFTER the last restore,
 // so deleting it re-stamped the estate directory and every run left it dated now: 365.000 days old
@@ -529,7 +550,8 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"])
 // THE RULES ARE NOT FIXTURES EITHER (claude-s17-verifier). "cv" and "payroll" were the same every run,
 // so a guard honest only when the policy contained "payroll" passed. Two random words per run, from
 // the letters g to z, so that no hex in a sweep root, digest or snapshot can contain one.
-const word = () => Array.from({ length: 8 }, () => "ghijklmnopqrstuvwxyz"[crypto.randomInt(20)]).join("");
+const word = () =>
+  Array.from({ length: 8 }, () => "ghijklmnopqrstuvwxyz"[crypto.randomInt(20)]).join("");
 const [R1, R2] = [word(), word()];
 const RULES = [R1, R2];
 const HIT2 = `F:\\${R2[0].toUpperCase()}${R2.slice(1)} 2026`;
@@ -540,7 +562,9 @@ const HIT1 = `F:\\${R1[0].toUpperCase()}${R1.slice(1)} drafts`;
 // ESTATE_SWEEP_ROOTS, which is the owner's default (claude-s17-verifier reproduced exactly that).
 const seedSweep = async (home) => {
   const s = createSweeper({ dbPath: mapDbPath(home, HOSTNAME), machine: HOSTNAME, quarantine: [] });
-  await (await s.start([SWEEP_ROOT])).done;
+  await (
+    await s.start([SWEEP_ROOT])
+  ).done;
   if (!s.status().last?.ok) throw new Error(`the seed sweep failed: ${s.status().last?.reason}`);
 };
 
@@ -594,7 +618,10 @@ try {
   // itself. It still exited non-zero, but a gate that names the wrong cause sends the next person to
   // the wrong place.
   const missingTree = !fs.existsSync(path.join(ROOT, "node_modules"));
-  if (missingTree && (e?.code === "ERR_MODULE_NOT_FOUND" || /Cannot find package/u.test(String(e.message)))) {
+  if (
+    missingTree &&
+    (e?.code === "ERR_MODULE_NOT_FOUND" || /Cannot find package/u.test(String(e.message)))
+  ) {
     console.error(
       `[s3] FAIL: the hub could not be booted — ${String(e.message).split("\n")[0]}\n` +
         "[s3] This gate proves the product by RUNNING it, so it needs the dependency tree. In a\n" +
@@ -661,7 +688,9 @@ for (const shape of Object.keys(SHAPES)) {
   if (!machines(policy.fold).includes("t480"))
     fail(`the hub ${where} accepted the map and then served a fold without the machine in it`);
   if (held(policy.fold, "t480")?.stale !== false)
-    fail(`a map pushed thirty seconds ago is served as stale ${where} — the threshold is too small`);
+    fail(
+      `a map pushed thirty seconds ago is served as stale ${where} — the threshold is too small`
+    );
   // STALE MEANS UNHEARD (S17). Both of these were pushed seconds ago, so both are live however old
   // their sweeps are, and the sweeps' ages are still reported. Before S17 this asserted the opposite —
   // an old sweep pushed now was "a quiet node" — which is the defect S17 fixed. A node that has truly
@@ -700,7 +729,9 @@ for (const shape of Object.keys(SHAPES)) {
     );
   const mine = held(own.fold, HOSTNAME);
   if (mine?.scope?.[0] !== SWEEP_ROOT || mine.stale !== false || !mine.heard_at)
-    fail(`Sweep ${where} finished but the fold does not hold ${HOSTNAME}, live and heard, over ${SWEEP_ROOT}`);
+    fail(
+      `Sweep ${where} finished but the fold does not hold ${HOSTNAME}, live and heard, over ${SWEEP_ROOT}`
+    );
 }
 
 // AND THE TWO SHAPES MUST AGREE, which is the assertion that makes the pair worth booting: an

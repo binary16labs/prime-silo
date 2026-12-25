@@ -18,12 +18,36 @@ const fenceLang = (line) => {
 
 // Mermaid v11 diagram keywords (first token of the first content line).
 export const MERMAID_TYPES = new Set([
-  "flowchart", "graph", "sequenceDiagram", "classDiagram", "classDiagram-v2",
-  "stateDiagram", "stateDiagram-v2", "erDiagram", "journey", "gantt", "pie",
-  "quadrantChart", "requirementDiagram", "gitGraph", "C4Context", "C4Container",
-  "C4Component", "C4Dynamic", "C4Deployment", "mindmap", "timeline", "zenuml",
-  "sankey-beta", "xychart-beta", "block-beta", "packet-beta", "kanban",
-  "architecture-beta", "radar-beta", "treemap-beta"
+  "flowchart",
+  "graph",
+  "sequenceDiagram",
+  "classDiagram",
+  "classDiagram-v2",
+  "stateDiagram",
+  "stateDiagram-v2",
+  "erDiagram",
+  "journey",
+  "gantt",
+  "pie",
+  "quadrantChart",
+  "requirementDiagram",
+  "gitGraph",
+  "C4Context",
+  "C4Container",
+  "C4Component",
+  "C4Dynamic",
+  "C4Deployment",
+  "mindmap",
+  "timeline",
+  "zenuml",
+  "sankey-beta",
+  "xychart-beta",
+  "block-beta",
+  "packet-beta",
+  "kanban",
+  "architecture-beta",
+  "radar-beta",
+  "treemap-beta"
 ]);
 
 // Pass 1 — unwrap prose the model fenced as ```markdown / ```md. The wrapper's
@@ -76,7 +100,11 @@ function balance(lines, fixes, at) {
         let next = null;
         for (let j = i + 1; j < lines.length && next === null; j++) next = fenceLang(lines[j]);
         if (next) {
-          fixes.push({ line: at(i), kind: "orphan_fence", detail: `stray \`\`\` before a \`\`\`${next} block removed` });
+          fixes.push({
+            line: at(i),
+            kind: "orphan_fence",
+            detail: `stray \`\`\` before a \`\`\`${next} block removed`
+          });
           continue;
         }
       }
@@ -86,13 +114,21 @@ function balance(lines, fixes, at) {
       open = null;
       out.push(lines[i]);
     } else {
-      fixes.push({ line: at(i), kind: "unclosed_block", detail: `\`\`\`${open || "(code)"} closed before \`\`\`${lang}` });
+      fixes.push({
+        line: at(i),
+        kind: "unclosed_block",
+        detail: `\`\`\`${open || "(code)"} closed before \`\`\`${lang}`
+      });
       out.push("```", lines[i]);
       open = lang;
     }
   }
   if (open !== null) {
-    fixes.push({ line: at(lines.length - 1), kind: "unclosed_block", detail: "block closed at end of document" });
+    fixes.push({
+      line: at(lines.length - 1),
+      kind: "unclosed_block",
+      detail: "block closed at end of document"
+    });
     out.push("```");
   }
   return out;
@@ -150,7 +186,11 @@ export function mermaidBlocks(md) {
 
 // Fallback for diagrams that still fail to render: print the source as a
 // labelled code block instead of an error box. indexes = mermaid block order.
-export function fallbackDiagrams(md, indexes, note = "Diagram could not be rendered (Mermaid syntax error); source shown.") {
+export function fallbackDiagrams(
+  md,
+  indexes,
+  note = "Diagram could not be rendered (Mermaid syntax error); source shown."
+) {
   const want = new Set(indexes);
   const eol = md.includes("\r\n") ? "\r\n" : "\n";
   let k = -1;

@@ -228,7 +228,9 @@ async function runInventory() {
   console.log(
     `[inventory] ${inventory.length} items`,
     byAgent,
-    split ? `(${split} long session(s) split into episodes; ${moved} superseded card(s) set aside)` : ""
+    split
+      ? `(${split} long session(s) split into episodes; ${moved} superseded card(s) set aside)`
+      : ""
   );
   console.log(
     `[inventory] by machine/agent`,
@@ -332,7 +334,8 @@ function runExtract() {
     if (item.episode) {
       const parent = sessionById.get(item.parent);
       if (!parent) continue;
-      if (!parentTl.has(item.parent)) parentTl.set(item.parent, readTimeline(item.parent, 1_000_000));
+      if (!parentTl.has(item.parent))
+        parentTl.set(item.parent, readTimeline(item.parent, 1_000_000));
       const ep = { from: item.episode.from, to: item.episode.to ?? Infinity };
       const slice = parentTl
         .get(item.parent)
@@ -1561,7 +1564,13 @@ async function runCode() {
   console.log(
     `[code] ${ok ? "ok" : "FAILED"} (${((Date.now() - started) / 1000 / 60).toFixed(1)} min) ${tail.slice(0, 300)}`
   );
-  appendLedger({ phase: "code", ok, ms: Date.now() - started, python: rp.source, tail: tail.slice(0, 500) });
+  appendLedger({
+    phase: "code",
+    ok,
+    ms: Date.now() - started,
+    python: rp.source,
+    tail: tail.slice(0, 500)
+  });
   if (!ok) process.exitCode = 1;
 }
 
@@ -1657,7 +1666,13 @@ async function runEnrichGraph() {
   console.log(
     `[enrich] ${ok ? "ok" : "FAILED"} (${((Date.now() - started) / 1000 / 60).toFixed(1)} min) ${tail.slice(0, 300)}`
   );
-  appendLedger({ phase: "enrich", ok, ms: Date.now() - started, python: rp.source, tail: tail.slice(0, 500) });
+  appendLedger({
+    phase: "enrich",
+    ok,
+    ms: Date.now() - started,
+    python: rp.source,
+    tail: tail.slice(0, 500)
+  });
   if (!ok) process.exitCode = 1;
 }
 
@@ -1968,7 +1983,9 @@ function runPdfPhase() {
   // printed as code). Repair at the print seam; raw kept in .raw.md.
   const rep = repairFileInPlace(bookMd);
   if (rep.fixes.length) {
-    console.log(`[pdf] fence repair: ${fmtKinds(rep.byKind)} (raw kept: ${path.basename(rep.rawPath)})`);
+    console.log(
+      `[pdf] fence repair: ${fmtKinds(rep.byKind)} (raw kept: ${path.basename(rep.rawPath)})`
+    );
     appendLedger({ phase: "pdf", artifact: "md_repair", ok: true, fixes: rep.byKind });
   }
   const md = rep.md;
@@ -2025,7 +2042,12 @@ function runSad() {
         env,
         stdio: "inherit"
       });
-      appendLedger({ phase: "sad", artifact: "code_scan", ok: cs.status === 0, exit: cs.status ?? null });
+      appendLedger({
+        phase: "sad",
+        artifact: "code_scan",
+        ok: cs.status === 0,
+        exit: cs.status ?? null
+      });
       if (cs.status !== 0)
         console.log(
           `[sad] WARN code_graph_scan exit=${cs.status} — robustness may be thin (Neo4j up? src present?)`
@@ -2034,7 +2056,9 @@ function runSad() {
       console.log(`[sad] WARN ${scan} missing — robustness will be thin without a code graph`);
     }
   }
-  console.log(`[sad] ${gen.label} (${gen.role}) → runtime/${script} --workspace ${config.WORKSPACE}`);
+  console.log(
+    `[sad] ${gen.label} (${gen.role}) → runtime/${script} --workspace ${config.WORKSPACE}`
+  );
   const args = ["--workspace", config.WORKSPACE, ...gen.args];
   if (flag("resume")) args.push("--resume");
   const sadStart = Date.now();
@@ -2050,7 +2074,9 @@ function runSad() {
   // back on diagrams that still fail, re-check. Only then is the phase judged.
   const { mdPath, pdfPath } = sadPaths();
   const assembled = fs.existsSync(mdPath) && fs.statSync(mdPath).mtimeMs >= sadStart - 2000;
-  const repair = assembled ? repairAndPrintSad(mdPath, pdfPath, runtimeDir, r.status ?? null) : null;
+  const repair = assembled
+    ? repairAndPrintSad(mdPath, pdfPath, runtimeDir, r.status ?? null)
+    : null;
   const finalExit = repair?.ran ? (repair.ok ? 0 : 1) : (r.status ?? null);
   appendLedger({
     phase: "sad",
@@ -2094,12 +2120,18 @@ function printSad(mdPath, pdfPath, runtimeDir) {
   try {
     return JSON.parse((p.stdout || "").trim().split(/\r?\n/).pop());
   } catch {
-    return { ok: false, error: ((p.stderr || "") + (p.stdout || "")).slice(-300) || `exit ${p.status}` };
+    return {
+      ok: false,
+      error: ((p.stderr || "") + (p.stdout || "")).slice(-300) || `exit ${p.status}`
+    };
   }
 }
 
 const sha1 = (s) => crypto.createHash("sha1").update(s).digest("hex");
-const fmtKinds = (byKind) => Object.entries(byKind).map(([k, n]) => `${n} ${k}`).join(", ");
+const fmtKinds = (byKind) =>
+  Object.entries(byKind)
+    .map(([k, n]) => `${n} ${k}`)
+    .join(", ");
 
 // Fence repair of a deliverable in place, for documents with no render gate of
 // their own (the book). Keeps the model's text in <name>.raw.md and records the
@@ -2126,7 +2158,13 @@ function repairFileInPlace(mdPath) {
     fs.writeFileSync(
       markPath,
       JSON.stringify(
-        { at: new Date().toISOString(), raw_sha1: sha1(raw), repaired_sha1: sha1(md), fixes: byKind, fixes_detail: fixes.slice(0, 200) },
+        {
+          at: new Date().toISOString(),
+          raw_sha1: sha1(raw),
+          repaired_sha1: sha1(md),
+          fixes: byKind,
+          fixes_detail: fixes.slice(0, 200)
+        },
         null,
         2
       )
@@ -2157,7 +2195,13 @@ function repairAndPrintSad(mdPath, pdfPath, runtimeDir, v7Exit) {
   const byKind = {};
   for (const f of fixes) byKind[f.kind] = (byKind[f.kind] || 0) + 1;
   console.log(
-    `[sad] fence repair: ${fixes.length ? Object.entries(byKind).map(([k, n]) => `${n} ${k}`).join(", ") : "none needed"} (raw kept: ${path.basename(rawPath)})`
+    `[sad] fence repair: ${
+      fixes.length
+        ? Object.entries(byKind)
+            .map(([k, n]) => `${n} ${k}`)
+            .join(", ")
+        : "none needed"
+    } (raw kept: ${path.basename(rawPath)})`
   );
   let res = printSad(mdPath, pdfPath, runtimeDir);
   let fallback = [];
@@ -2166,7 +2210,13 @@ function repairAndPrintSad(mdPath, pdfPath, runtimeDir, v7Exit) {
     console.log(
       `[sad] ${fallback.length} diagram(s) still fail to render → printed as labelled source: ${fallback.map((b) => `#${b.index} ${String(b.source_head).slice(0, 40)}`).join("; ")}`
     );
-    fs.writeFileSync(mdPath, fallbackDiagrams(fixed, fallback.map((b) => b.index)));
+    fs.writeFileSync(
+      mdPath,
+      fallbackDiagrams(
+        fixed,
+        fallback.map((b) => b.index)
+      )
+    );
     res = printSad(mdPath, pdfPath, runtimeDir);
   }
   const finalMd = fs.readFileSync(mdPath, "utf8");
@@ -2189,7 +2239,9 @@ function repairAndPrintSad(mdPath, pdfPath, runtimeDir, v7Exit) {
     ? null
     : res.error ||
       [
-        res.fence_parity && !res.fence_parity.ok && `fence parity ${res.fence_parity.html_mermaid_blocks}/${res.fence_parity.md_mermaid_blocks}`,
+        res.fence_parity &&
+          !res.fence_parity.ok &&
+          `fence parity ${res.fence_parity.html_mermaid_blocks}/${res.fence_parity.md_mermaid_blocks}`,
         res.svg_errors && `${res.svg_errors} diagram error(s)`,
         res.svg_over_tall && `${res.svg_over_tall} over-tall diagram(s)`,
         !res.printed && "PDF not printed"
@@ -2220,7 +2272,12 @@ function runSadPdf() {
   const { mdPath, pdfPath } = sadPaths();
   if (!fs.existsSync(mdPath)) {
     console.log(`[sad-pdf] no assembled SAD at ${mdPath}; run 'longview sad' first`);
-    appendLedger({ phase: "sad", flow: sadGenerator().flow, exit: null, error: "no assembled SAD" });
+    appendLedger({
+      phase: "sad",
+      flow: sadGenerator().flow,
+      exit: null,
+      error: "no assembled SAD"
+    });
     process.exitCode = 1;
     return;
   }

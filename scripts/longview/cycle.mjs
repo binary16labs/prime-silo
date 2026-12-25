@@ -33,18 +33,38 @@ const has = (n) => args.includes(`--${n}`);
 const ws = workspaceDir();
 const cyclesDir = path.join(ws, "longview", "cycles");
 const abs = (p) => (path.isAbsolute(p) ? p : path.join(ws, p));
-const MARK = { pass: "✓", warn: "⚠", fail: "✗", not_run: "·", unjudged: "?", pending: "…", not_built: "○", present: "■", self: "◆" };
+const MARK = {
+  pass: "✓",
+  warn: "⚠",
+  fail: "✗",
+  not_run: "·",
+  unjudged: "?",
+  pending: "…",
+  not_built: "○",
+  present: "■",
+  self: "◆"
+};
 
 function show(id) {
   const ns = listCycles(cyclesDir);
   const cid = id || (ns.length ? `C${ns[ns.length - 1]}` : null);
   if (!cid) return console.log("no cycles yet");
   const m = JSON.parse(fs.readFileSync(path.join(cyclesDir, `${cid}.json`), "utf8"));
-  if (m.schema !== "longview.cycle/1") return console.log(`${cid}: ${m.schema || "unknown schema"} (pre-V8 seed; no outputs list)`);
-  console.log(`${m.cycle} · ${m.workflow} · ${m.created} · edition ${m.edition?.name ?? "none"} · previous ${m.previous?.cycle ?? "none"} · closed ${m.closed}`);
+  if (m.schema !== "longview.cycle/1")
+    return console.log(`${cid}: ${m.schema || "unknown schema"} (pre-V8 seed; no outputs list)`);
+  console.log(
+    `${m.cycle} · ${m.workflow} · ${m.created} · edition ${m.edition?.name ?? "none"} · previous ${m.previous?.cycle ?? "none"} · closed ${m.closed}`
+  );
   for (const o of m.outputs) {
-    const why = o.phases ? o.phases.filter((p) => p.verdict !== "pass").map((p) => `${p.id}:${p.verdict}`).join(" ") : o.check || o.file || "";
-    console.log(`  ${MARK[o.status] ?? "?"} ${o.id.padEnd(3)} ${o.status.padEnd(9)} ${o.name}${why ? `  — ${why}` : ""}`);
+    const why = o.phases
+      ? o.phases
+          .filter((p) => p.verdict !== "pass")
+          .map((p) => `${p.id}:${p.verdict}`)
+          .join(" ")
+      : o.check || o.file || "";
+    console.log(
+      `  ${MARK[o.status] ?? "?"} ${o.id.padEnd(3)} ${o.status.padEnd(9)} ${o.name}${why ? `  — ${why}` : ""}`
+    );
   }
 }
 
@@ -54,7 +74,8 @@ function printCheck(c) {
     `${c.ok ? "✓" : "✗"} ${c.cycle} nothing-lost: ${c.unaccounted.length} unaccounted · ${t.done} done · ${t.dropped} dropped · ${t.carried_forward} carried forward · ${t.later} later · ${c.problems.length} ledger problems`
   );
   if (c.unaccounted.length) console.log(`  unaccounted: ${c.unaccounted.join(" ")}`);
-  for (const p of c.problems) console.log(`  line ${p.line}${p.id ? ` (${p.id})` : ""}: ${p.problem}`);
+  for (const p of c.problems)
+    console.log(`  line ${p.line}${p.id ? ` (${p.id})` : ""}: ${p.problem}`);
 }
 
 function carry(sub) {
@@ -66,8 +87,21 @@ function carry(sub) {
   } else if (sub === "add") {
     const cyc = opt("cycle");
     const { items } = foldCarry(readCarry(file));
-    const k = Math.max(0, ...[...items.keys()].filter((id) => id.startsWith(`${cyc}-`)).map((id) => Number(id.split("-")[1]))) + 1;
-    const e = appendCarry(file, { cycle: cyc, id: `${cyc}-${String(k).padStart(2, "0")}`, state: "open", item: opt("item"), owner: opt("owner"), source: opt("source") || "cli" });
+    const k =
+      Math.max(
+        0,
+        ...[...items.keys()]
+          .filter((id) => id.startsWith(`${cyc}-`))
+          .map((id) => Number(id.split("-")[1]))
+      ) + 1;
+    const e = appendCarry(file, {
+      cycle: cyc,
+      id: `${cyc}-${String(k).padStart(2, "0")}`,
+      state: "open",
+      item: opt("item"),
+      owner: opt("owner"),
+      source: opt("source") || "cli"
+    });
     console.log(`opened ${e.id}`);
   } else if (sub === "set") {
     const [id, state] = [args[2], args[3]];
@@ -108,7 +142,11 @@ if (cmd === "outputs") {
     evidence[m[1]] = { status: m[2], ref: m[3] ?? null };
   }
   const ed = opt("edition");
-  const { manifest, path: p, wrote } = buildCycle({
+  const {
+    manifest,
+    path: p,
+    wrote
+  } = buildCycle({
     workspace: ws,
     runFiles: all("run").map(abs),
     editionDir: ed ? abs(ed) : null,
@@ -118,20 +156,41 @@ if (cmd === "outputs") {
   });
   if (has("json")) console.log(JSON.stringify(manifest, null, 2));
   console.log(`${wrote ? "wrote" : "dry-run, not written:"} ${p}`);
-  console.log(`  summary: ${Object.entries(manifest.summary).map(([k, v]) => `${v} ${k}`).join(", ")} · hashed ${manifest.hashed.length} files · previous ${manifest.previous?.cycle ?? "none"}`);
+  console.log(
+    `  summary: ${Object.entries(manifest.summary)
+      .map(([k, v]) => `${v} ${k}`)
+      .join(
+        ", "
+      )} · hashed ${manifest.hashed.length} files · previous ${manifest.previous?.cycle ?? "none"}`
+  );
 } else if (cmd === "score") {
   // Y2: score an edition against the signed rubric; --against <edition> compares champion vs challenger.
   const { scoreEdition, recommend, sameInputs } = await import("./lib/scorecard.mjs");
   const { loadEras } = await import("./lib/eras.mjs");
   const { projectRoot } = await import("./lib/config.mjs");
-  const rubricFile = opt("rubric") ? path.resolve(opt("rubric")) : path.join(projectRoot, "delivery", "rubrics", "longview-rubric-v1.json");
+  const rubricFile = opt("rubric")
+    ? path.resolve(opt("rubric"))
+    : path.join(projectRoot, "delivery", "rubrics", "longview-rubric-v1.json");
   const { eras, why } = loadEras();
   if (!eras.length) throw new Error(`cannot score eras: ${why}`);
-  const one = (dir) => scoreEdition({ rubricFile, workspace: ws, editionDir: abs(dir), runFiles: all("run").map(abs), cycle: opt("cycle"), eras });
+  const one = (dir) =>
+    scoreEdition({
+      rubricFile,
+      workspace: ws,
+      editionDir: abs(dir),
+      runFiles: all("run").map(abs),
+      cycle: opt("cycle"),
+      eras
+    });
   const s = one(opt("edition"));
   const print = (x) => {
-    console.log(`${x.status} · ${x.edition.name} (${x.edition.role}) · rubric v${x.rubric.version} ${x.rubric.signed ? "signed" : `NOT SIGNED — ${x.rubric.why}`} · ${x.tally.pass} pass · ${x.tally.fail} fail · ${x.tally.na} n/a`);
-    for (const m of x.metrics) console.log(`  ${{ pass: "✓", fail: "✗", "n/a": "·" }[m.verdict]} ${m.id}${m.hard ? "*" : " "} ${String(m.value ?? "—").padEnd(22)} ${m.detail}`);
+    console.log(
+      `${x.status} · ${x.edition.name} (${x.edition.role}) · rubric v${x.rubric.version} ${x.rubric.signed ? "signed" : `NOT SIGNED — ${x.rubric.why}`} · ${x.tally.pass} pass · ${x.tally.fail} fail · ${x.tally.na} n/a`
+    );
+    for (const m of x.metrics)
+      console.log(
+        `  ${{ pass: "✓", fail: "✗", "n/a": "·" }[m.verdict]} ${m.id}${m.hard ? "*" : " "} ${String(m.value ?? "—").padEnd(22)} ${m.detail}`
+      );
   };
   const results = [s];
   if (opt("against")) {
@@ -145,7 +204,9 @@ if (cmd === "outputs") {
       process.exitCode = 1;
     } else {
       const r = recommend(s, c, { signed: s.rubric.signed });
-      console.log(`recommendation: ${r.recommend ? "PROMOTE (owner signs)" : "keep the champion"} — ${r.why}`);
+      console.log(
+        `recommendation: ${r.recommend ? "PROMOTE (owner signs)" : "keep the champion"} — ${r.why}`
+      );
     }
   } else print(s);
   // T-047 CTQ-5: fail closed when the judge changed after the owner signed it.
@@ -154,11 +215,21 @@ if (cmd === "outputs") {
       console.error(`refused: INVALID_JUDGE_TAMPER — ${r.judge.why}`);
       process.exitCode = 1;
     }
-  if (has("json")) console.log(JSON.stringify(results.map(({ _manifest, ...r }) => r), null, 2));
+  if (has("json"))
+    console.log(
+      JSON.stringify(
+        results.map(({ _manifest, ...r }) => r),
+        null,
+        2
+      )
+    );
   if (has("save"))
     for (const r of results) {
       const { _manifest, ...rec } = r;
-      const p = path.join(cyclesDir, `${r.cycle || "unscored"}.score.${r.edition.name}.${rec.at.replace(/[:.]/g, "-")}.json`);
+      const p = path.join(
+        cyclesDir,
+        `${r.cycle || "unscored"}.score.${r.edition.name}.${rec.at.replace(/[:.]/g, "-")}.json`
+      );
       fs.writeFileSync(p, JSON.stringify(rec, null, 2) + "\n", { flag: "wx" });
       console.log(`saved ${p}`);
     }
@@ -167,18 +238,42 @@ if (cmd === "outputs") {
   // The owner signs the printed judge_bundle_sha256; nothing here writes a signature.
   const { judgeBundleStatus, signatureFileFor } = await import("./lib/judge_bundle.mjs");
   const { projectRoot } = await import("./lib/config.mjs");
-  const rubricFile = opt("rubric") ? path.resolve(opt("rubric")) : path.join(projectRoot, "delivery", "rubrics", "longview-rubric-v1.json");
+  const rubricFile = opt("rubric")
+    ? path.resolve(opt("rubric"))
+    : path.join(projectRoot, "delivery", "rubrics", "longview-rubric-v1.json");
   const st = judgeBundleStatus(rubricFile);
-  if (has("json")) console.log(JSON.stringify({ verdict: st.verdict, judge_bundle_sha256: st.sha256, files: st.bundle.files, why: st.why, changed: st.changed || [] }, null, 2));
+  if (has("json"))
+    console.log(
+      JSON.stringify(
+        {
+          verdict: st.verdict,
+          judge_bundle_sha256: st.sha256,
+          files: st.bundle.files,
+          why: st.why,
+          changed: st.changed || []
+        },
+        null,
+        2
+      )
+    );
   else {
-    console.log(`judge ${st.verdict} · judge_bundle_sha256 ${st.sha256}${st.why ? ` · ${st.why}` : ""}`);
+    console.log(
+      `judge ${st.verdict} · judge_bundle_sha256 ${st.sha256}${st.why ? ` · ${st.why}` : ""}`
+    );
     for (const f of st.bundle.files) console.log(`  ${f.sha256.slice(0, 12)}  ${f.path}`);
-    if (!st.signed) console.log(`  signature file (owner-signed, transcribed): ${path.relative(projectRoot, signatureFileFor(rubricFile))}`);
+    if (!st.signed)
+      console.log(
+        `  signature file (owner-signed, transcribed): ${path.relative(projectRoot, signatureFileFor(rubricFile))}`
+      );
   }
   if (st.verdict === "INVALID_JUDGE_TAMPER") process.exitCode = 1;
 } else if (cmd === "preflight") {
   const { realPreflight, printPreflight } = await import("./lib/preflight_ctx.mjs");
-  const only = opt("only") ? opt("only").split(",").map((s) => s.trim()) : null;
+  const only = opt("only")
+    ? opt("only")
+        .split(",")
+        .map((s) => s.trim())
+    : null;
   const r = await realPreflight({ target: opt("for"), only, save: has("save") });
   if (has("json")) console.log(JSON.stringify(r, null, 2));
   else printPreflight(r);
@@ -199,41 +294,82 @@ if (cmd === "outputs") {
   // Y4: mine C<n>'s run records + ledger + scorecards → cycles/C<n>.retro.json (append-only).
   const { mineRetro } = await import("./lib/retro.mjs");
   const cid = args[1];
-  if (!/^C\d+$/.test(cid || "")) throw new Error("usage: cycle.mjs retro C<n> --run <record> [--run ...] [--score <file>] [--prev-score <file>] [--carry] [--dry-run]");
-  const read = (f) => ({ file: path.relative(ws, abs(f)).replace(/\\/g, "/"), rec: JSON.parse(fs.readFileSync(abs(f), "utf8")) });
+  if (!/^C\d+$/.test(cid || ""))
+    throw new Error(
+      "usage: cycle.mjs retro C<n> --run <record> [--run ...] [--score <file>] [--prev-score <file>] [--carry] [--dry-run]"
+    );
+  const read = (f) => ({
+    file: path.relative(ws, abs(f)).replace(/\\/g, "/"),
+    rec: JSON.parse(fs.readFileSync(abs(f), "utf8"))
+  });
   const runs = all("run").map(read);
   if (!runs.length) throw new Error("retro needs at least one --run record");
   const ledgerFile = path.join(ws, "longview", "ledger.jsonl");
   const ledger = fs.existsSync(ledgerFile)
-    ? fs.readFileSync(ledgerFile, "utf8").split(/\r?\n/).flatMap((l) => {
-        try {
-          return l.trim() ? [JSON.parse(l)] : [];
-        } catch {
-          return [];
-        }
-      })
+    ? fs
+        .readFileSync(ledgerFile, "utf8")
+        .split(/\r?\n/)
+        .flatMap((l) => {
+          try {
+            return l.trim() ? [JSON.parse(l)] : [];
+          } catch {
+            return [];
+          }
+        })
     : [];
   const carryFile = path.join(cyclesDir, "CARRY.jsonl");
   const { items } = foldCarry(readCarry(carryFile));
-  const carryOpen = [...items.values()].filter((i) => i.state === "open" || i.state === "carried").map((i) => i.id);
-  const r = mineRetro({ cycle: cid, runs, ledger, scores: all("score").map(read), prevScores: all("prev-score").map(read), carryOpen });
+  const carryOpen = [...items.values()]
+    .filter((i) => i.state === "open" || i.state === "carried")
+    .map((i) => i.id);
+  const r = mineRetro({
+    cycle: cid,
+    runs,
+    ledger,
+    scores: all("score").map(read),
+    prevScores: all("prev-score").map(read),
+    carryOpen
+  });
   const out = path.join(cyclesDir, `${cid}.retro.json`);
-  console.log(`${cid} retro: ${Object.entries(r.summary).map(([k, v]) => `${v} ${k}`).join(" · ")} · ${r.candidates.length} candidate(s)`);
-  for (const f of r.findings.slice(0, 15)) console.log(`  ${f.severity.padEnd(5)} ${f.id} ${f.text}`);
-  for (const c of r.candidates) console.log(`  → ${c.id} [${c.class}] ${c.target} (${c.severity}, ${c.from.length} finding(s))`);
+  console.log(
+    `${cid} retro: ${Object.entries(r.summary)
+      .map(([k, v]) => `${v} ${k}`)
+      .join(" · ")} · ${r.candidates.length} candidate(s)`
+  );
+  for (const f of r.findings.slice(0, 15))
+    console.log(`  ${f.severity.padEnd(5)} ${f.id} ${f.text}`);
+  for (const c of r.candidates)
+    console.log(
+      `  → ${c.id} [${c.class}] ${c.target} (${c.severity}, ${c.from.length} finding(s))`
+    );
   if (has("dry-run")) console.log(`dry-run, not written: ${out}`);
   else {
     fs.writeFileSync(out, JSON.stringify(r, null, 2) + "\n", { flag: "wx" }); // append-only: never rewritten
     console.log(`wrote ${out}`);
     if (has("carry")) {
       // hard/fail candidates become open carry items (owner-dropped only); skip a target already open
-      const openText = new Set([...items.values()].filter((i) => i.state === "open").map((i) => String(i.item || "")));
+      const openText = new Set(
+        [...items.values()].filter((i) => i.state === "open").map((i) => String(i.item || ""))
+      );
       for (const c of r.candidates.filter((c) => c.severity === "hard" || c.severity === "fail")) {
         const item = `RETRO ${cid} [${c.class}] ${c.target} — from ${c.from.join(", ")} (cycles/${cid}.retro.json)`;
         if ([...openText].some((t) => t.includes(`[${c.class}] ${c.target}`))) continue;
         const { items: now } = foldCarry(readCarry(carryFile));
-        const k = Math.max(0, ...[...now.keys()].filter((id) => id.startsWith(`${cid}-`)).map((id) => Number(id.split("-")[1]))) + 1;
-        const e = appendCarry(carryFile, { cycle: cid, id: `${cid}-${String(k).padStart(2, "0")}`, state: "open", item, owner: "claude", source: "retro" });
+        const k =
+          Math.max(
+            0,
+            ...[...now.keys()]
+              .filter((id) => id.startsWith(`${cid}-`))
+              .map((id) => Number(id.split("-")[1]))
+          ) + 1;
+        const e = appendCarry(carryFile, {
+          cycle: cid,
+          id: `${cid}-${String(k).padStart(2, "0")}`,
+          state: "open",
+          item,
+          owner: "claude",
+          source: "retro"
+        });
         console.log(`  carry ${e.id} opened`);
       }
     }
@@ -255,8 +391,15 @@ if (cmd === "outputs") {
     manifest: readJ(path.join(cyclesDir, `C${k}.json`)),
     closed: fs.existsSync(path.join(cyclesDir, `C${k}.closed.json`))
   }));
-  const runs = all("run").map((f) => readJ(abs(f))).filter(Boolean);
-  const lastRunAt = runs.map((r) => r.finishedAt || r.startedAt).filter(Boolean).sort().pop() || null;
+  const runs = all("run")
+    .map((f) => readJ(abs(f)))
+    .filter(Boolean);
+  const lastRunAt =
+    runs
+      .map((r) => r.finishedAt || r.startedAt)
+      .filter(Boolean)
+      .sort()
+      .pop() || null;
   const inv = readJ(path.join(ws, "longview", "inventory.json"), []);
   const atCycle = opt("sessions-at-cycle") ? Number(opt("sessions-at-cycle")) : null;
   const { items } = foldCarry(readCarry(path.join(cyclesDir, "CARRY.jsonl")));
@@ -267,23 +410,37 @@ if (cmd === "outputs") {
     sessionsAtCycle: atCycle,
     cycles,
     retro: readJ(path.join(cyclesDir, `${after}.retro.json`)),
-    carryOpen: [...items.values()].filter((i) => i.state === "open" || i.state === "carried").map((i) => i.id),
+    carryOpen: [...items.values()]
+      .filter((i) => i.state === "open" || i.state === "carried")
+      .map((i) => i.id),
     latest: readJ(path.join(ws, "data_out", "LATEST.json"), {}),
-    recommendation: opt("recommendation") ? { recommend: opt("recommendation") === "promote", why: opt("why") || "" } : null,
+    recommendation: opt("recommendation")
+      ? { recommend: opt("recommendation") === "promote", why: opt("why") || "" }
+      : null,
     preflightChecks: CHECK_IDS,
     standingSignature: readJ(path.join(cyclesDir, "STANDING-TRIGGER.signature.json"))
   });
   const out = path.join(cyclesDir, "NEXT.json");
-  console.log(`${nextDoc.cycle} after ${nextDoc.after}: trigger ${nextDoc.trigger.fired ? "FIRED" : "not yet"} (${nextDoc.trigger.why}) · start ${nextDoc.start_mode} — ${nextDoc.start_mode_why}`);
-  console.log(`  challenger change class: ${nextDoc.challenger.change_class ?? "none"} · ${nextDoc.candidates.length} candidate(s) · ${nextDoc.carry_open.length} carry open`);
+  console.log(
+    `${nextDoc.cycle} after ${nextDoc.after}: trigger ${nextDoc.trigger.fired ? "FIRED" : "not yet"} (${nextDoc.trigger.why}) · start ${nextDoc.start_mode} — ${nextDoc.start_mode_why}`
+  );
+  console.log(
+    `  challenger change class: ${nextDoc.challenger.change_class ?? "none"} · ${nextDoc.candidates.length} candidate(s) · ${nextDoc.carry_open.length} carry open`
+  );
   if (has("dry-run")) console.log(`dry-run, not written: ${out}`);
   else {
     // NEXT.json is the one live plan; every previous plan is kept, append-only, in NEXT.history.jsonl
-    if (fs.existsSync(out)) fs.appendFileSync(path.join(cyclesDir, "NEXT.history.jsonl"), JSON.stringify(readJ(out)) + "\n");
+    if (fs.existsSync(out))
+      fs.appendFileSync(
+        path.join(cyclesDir, "NEXT.history.jsonl"),
+        JSON.stringify(readJ(out)) + "\n"
+      );
     fs.writeFileSync(out, JSON.stringify(nextDoc, null, 2) + "\n");
     console.log(`wrote ${out}`);
   }
 } else {
-  console.error("usage: cycle.mjs retro C<n> --run … | next --after C<n> [--run …] | preflight [--for Cn] [--only a,b] [--save] [--json] | carry check|add|set|forward … | close Cn | outputs | manifest --run <record> [--run ...] [--edition <dir>] [--cycle Cn] [--evidence O8=pass:ref] [--dry-run] [--json] | show [Cn]");
+  console.error(
+    "usage: cycle.mjs retro C<n> --run … | next --after C<n> [--run …] | preflight [--for Cn] [--only a,b] [--save] [--json] | carry check|add|set|forward … | close Cn | outputs | manifest --run <record> [--run ...] [--edition <dir>] [--cycle Cn] [--evidence O8=pass:ref] [--dry-run] [--json] | show [Cn]"
+  );
   process.exit(1);
 }

@@ -93,7 +93,7 @@ test("documents never reach the itinerary by name, path or reason", async () => 
     JSON.stringify({
       dest: "documents/jobs/Jane-CV-Acme-2026.docx",
       origin_machine: "optimus",
-      origin_path: "C:\Users\nsdha\Documents\Jane-CV-Acme-2026.docx",
+      origin_path: "C:\\Users\\nsdha\\Documents\\Jane-CV-Acme-2026.docx",
       reason: "application to Acme"
     })
   );

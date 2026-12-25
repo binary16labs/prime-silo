@@ -17,5 +17,7 @@ const run = (label, args) => {
 run("U12 tests", ["--test", "tests/library_user_roots_test.mjs"]);
 run("u1 — the catalogue and routes U12 guards", ["scripts/gates/u1.mjs"]);
 
-console.log("[u12] a check or comparison that would reach into OneDrive is refused; a check probes what it is asked about and never opens a cloud-only file");
+console.log(
+  "[u12] a check or comparison that would reach into OneDrive is refused; a check probes what it is asked about and never opens a cloud-only file"
+);
 console.log("[u12] GATE GREEN");

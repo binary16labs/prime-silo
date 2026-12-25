@@ -29,7 +29,8 @@ function fileCheck(stat, p, startedMs, minBytes, label) {
   const s = p ? stat(p) : null;
   if (!s) return { ok: false, check: label, why: "missing" };
   if (s.size < minBytes) return { ok: false, check: label, why: `${s.size} bytes` };
-  if (s.mtimeMs < startedMs - SLACK_MS) return { ok: false, check: label, why: "not rewritten by this run (stale)" };
+  if (s.mtimeMs < startedMs - SLACK_MS)
+    return { ok: false, check: label, why: "not rewritten by this run (stale)" };
   return { ok: true, check: label, why: `${s.size} bytes` };
 }
 
@@ -37,7 +38,8 @@ function fileCheck(stat, p, startedMs, minBytes, label) {
 // means the phase returned without saying what happened — that is a failure.
 function ledgerResult(entries, phase, isResult = (e) => !e.artifact) {
   const results = entries.filter(isResult);
-  if (!results.length) return { ok: false, check: `${phase} result`, why: "phase wrote no result to the ledger" };
+  if (!results.length)
+    return { ok: false, check: `${phase} result`, why: "phase wrote no result to the ledger" };
   const last = results[results.length - 1];
   const ok = last.ok === true || (last.ok === undefined && last.exit === 0);
   const why = ok
@@ -60,13 +62,30 @@ const CONTRACTS = {
     if (rep && rep.ok) {
       const n = Object.values(rep.fixes || {}).reduce((a, b) => a + b, 0);
       if (n)
-        checks.push({ ok: false, soft: true, check: "fence repair", why: `${n} fence fix(es): ${Object.entries(rep.fixes).map(([k, v]) => `${v} ${k}`).join(", ")}` });
+        checks.push({
+          ok: false,
+          soft: true,
+          check: "fence repair",
+          why: `${n} fence fix(es): ${Object.entries(rep.fixes)
+            .map(([k, v]) => `${v} ${k}`)
+            .join(", ")}`
+        });
       if (rep.fallback?.length)
-        checks.push({ ok: false, soft: true, check: "diagram fallback", why: `${rep.fallback.length} diagram(s) printed as source (#${rep.fallback.join(", #")})` });
+        checks.push({
+          ok: false,
+          soft: true,
+          check: "diagram fallback",
+          why: `${rep.fallback.length} diagram(s) printed as source (#${rep.fallback.join(", #")})`
+        });
     }
     const scan = entries.find((e) => e.artifact === "code_scan");
     if (scan && !scan.ok)
-      checks.push({ ok: false, soft: true, check: "code graph refresh", why: `exit ${scan.exit} — robustness may be thin` });
+      checks.push({
+        ok: false,
+        soft: true,
+        check: "code graph refresh",
+        why: `exit ${scan.exit} — robustness may be thin`
+      });
     return checks;
   },
   opus: ({ entries, stat, paths, startedMs }) => {
@@ -77,30 +96,75 @@ const CONTRACTS = {
     const checks = [fileCheck(stat, paths.bookMd, startedMs, 10000, "book markdown")];
     checks.push(
       crashed.length
-        ? { ok: false, check: "sections written", why: `${crashed.length} section(s) crashed: ${crashed.slice(0, 3).map((e) => e.artifact.slice(8)).join(", ")}` }
+        ? {
+            ok: false,
+            check: "sections written",
+            why: `${crashed.length} section(s) crashed: ${crashed
+              .slice(0, 3)
+              .map((e) => e.artifact.slice(8))
+              .join(", ")}`
+          }
         : { ok: true, check: "sections written", why: `${sections.length} written` }
     );
-    if (!coverage) checks.push({ ok: false, check: "coverage", why: "no coverage record — the book was not assembled" });
+    if (!coverage)
+      checks.push({
+        ok: false,
+        check: "coverage",
+        why: "no coverage record — the book was not assembled"
+      });
     else {
       if (coverage.sections_missing > 0)
-        checks.push({ ok: false, check: "coverage", why: `${coverage.sections_missing} section(s) missing` });
+        checks.push({
+          ok: false,
+          check: "coverage",
+          why: `${coverage.sections_missing} section(s) missing`
+        });
       if (!coverage.ok)
-        checks.push({ ok: false, soft: true, check: "citation coverage", why: `${(coverage.citation_coverage * 100).toFixed(1)}% is below the threshold` });
+        checks.push({
+          ok: false,
+          soft: true,
+          check: "citation coverage",
+          why: `${(coverage.citation_coverage * 100).toFixed(1)}% is below the threshold`
+        });
     }
     // T-031: every (sid: …) in the assembled book names a session that exists. HARD: a book
     // that cites invented sessions is not evidence. No audit record = the book was assembled
     // by code that never checked, which is the same failure.
     const audit = entries.filter((e) => e.artifact === "citation_audit").pop();
-    if (!audit) checks.push({ ok: false, check: "citations exist", why: "no citation audit — the book was assembled without checking its session ids" });
-    else if (audit.unknown_after > 0) checks.push({ ok: false, check: "citations exist", why: `${audit.unknown_after} cited session id(s) exist nowhere in the estate` });
+    if (!audit)
+      checks.push({
+        ok: false,
+        check: "citations exist",
+        why: "no citation audit — the book was assembled without checking its session ids"
+      });
+    else if (audit.unknown_after > 0)
+      checks.push({
+        ok: false,
+        check: "citations exist",
+        why: `${audit.unknown_after} cited session id(s) exist nowhere in the estate`
+      });
     else {
-      checks.push({ ok: true, check: "citations exist", why: `${audit.cited} session citation(s) checked against ${audit.known} known sessions` });
+      checks.push({
+        ok: true,
+        check: "citations exist",
+        why: `${audit.cited} session citation(s) checked against ${audit.known} known sessions`
+      });
       if (audit.removed)
-        checks.push({ ok: false, soft: true, check: "invented citations removed", why: `${audit.removed} citation(s) to unknown sessions dropped from ${audit.sections_with_removed} section(s)` });
+        checks.push({
+          ok: false,
+          soft: true,
+          check: "invented citations removed",
+          why: `${audit.removed} citation(s) to unknown sessions dropped from ${audit.sections_with_removed} section(s)`
+        });
     }
     const stripped = sections.reduce((n, e) => n + (e.removed_sids || 0), 0);
     if (stripped)
-      checks.push({ ok: false, soft: true, check: "section citations stripped", why: `${stripped} citation(s) outside a section's evidence removed after its retries` });
+      checks.push({
+        ok: false,
+        soft: true,
+        check: "section citations stripped",
+        why: `${stripped} citation(s) outside a section's evidence removed after its retries`
+      });
     if (gateFailed.length)
       checks.push({
         ok: false,
@@ -112,11 +176,21 @@ const CONTRACTS = {
     return checks;
   },
   pdf: ({ entries, stat, paths, startedMs }) => {
-    const checks = [ledgerResult(entries, "pdf"), fileCheck(stat, paths.bookPdf, startedMs, 10000, "book PDF")];
+    const checks = [
+      ledgerResult(entries, "pdf"),
+      fileCheck(stat, paths.bookPdf, startedMs, 10000, "book PDF")
+    ];
     const rep = entries.filter((e) => e.artifact === "md_repair").pop();
     const n = rep?.ok ? Object.values(rep.fixes || {}).reduce((a, b) => a + b, 0) : 0;
     if (n)
-      checks.push({ ok: false, soft: true, check: "fence repair", why: `${n} fence fix(es): ${Object.entries(rep.fixes).map(([k, v]) => `${v} ${k}`).join(", ")}` });
+      checks.push({
+        ok: false,
+        soft: true,
+        check: "fence repair",
+        why: `${n} fence fix(es): ${Object.entries(rep.fixes)
+          .map(([k, v]) => `${v} ${k}`)
+          .join(", ")}`
+      });
     return checks;
   }
 };
@@ -128,7 +202,12 @@ export function checkPhase(id, { exitOk, startedMs, ledger = [], stat = () => nu
   const checks = [];
   if (!exitOk) checks.push({ ok: false, check: "process exit", why: "non-zero exit" });
   const crash = entries.find((e) => e.action === "phase_error");
-  if (crash) checks.push({ ok: false, check: "phase error", why: String(crash.error || "phase_error").slice(0, 300) });
+  if (crash)
+    checks.push({
+      ok: false,
+      check: "phase error",
+      why: String(crash.error || "phase_error").slice(0, 300)
+    });
   const contract = CONTRACTS[id];
   if (contract) checks.push(...contract({ entries, stat, paths, startedMs }));
   const hard = checks.filter((c) => !c.ok && !c.soft);

@@ -99,6 +99,7 @@ test("Scenario: a sweep with a failing collector still publishes, and says which
   const broken = {
     name: "registry-apps",
     kind: "apps",
+    // eslint-disable-next-line require-yield -- a source that stalls/throws before its first item
     collect: async function* () {
       throw Object.assign(new Error("reg query denied for HKCU\\Software\\x"), { code: "EACCES" });
     }
@@ -291,6 +292,7 @@ test("a collector that dies mid-volume keeps the previous rows; a first-sweep fa
     name: "mft",
     kind: "files",
     volumes: ["E:"],
+    // eslint-disable-next-line require-yield -- a source that stalls/throws before its first item
     async *collect() {
       throw new Error("not ready");
     }
@@ -655,6 +657,7 @@ test("errors: no encoding of a path in an error, and no code matching a rule, re
       name: "boom",
       kind: "files",
       volumes: ["C:"],
+      // eslint-disable-next-line require-yield -- a source that stalls/throws before its first item
       async *collect() {
         throw err;
       }
@@ -1300,6 +1303,7 @@ test("S9 Scenario: a rule added later removes a row whose stored key it matches"
           name: "late",
           kind,
           volumes: ["F:"],
+          // eslint-disable-next-line require-yield -- a source that stalls/throws before its first item
           async *collect() {
             throw new Error("no");
           }
@@ -1416,6 +1420,7 @@ test("S9: the gaps S0's verifier left untested — fingerprint flags, app locati
         name: "fixture-files",
         kind: "files",
         volumes: ["F:"],
+        // eslint-disable-next-line require-yield -- a source that stalls/throws before its first item
         async *collect() {
           throw new Error("no");
         }

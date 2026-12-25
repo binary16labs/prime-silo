@@ -23,7 +23,8 @@ import { catalogue, catalogueLookup } from "../server/coordination/lib/library.m
 
 const made = [];
 test.after(() => {
-  for (const d of made) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  for (const d of made)
+    fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 const tmp = () => made[made.push(fs.mkdtempSync(path.join(os.tmpdir(), "s20-"))) - 1];
 const write = (root, rel, data) => {
@@ -64,10 +65,14 @@ test("a partial-hash match is not a copy until the full hash agrees", async () =
   // Over 8 MB, the partial hash reads only the first and last 4 MB: these two agree there and
   // differ in the middle, so only the full pass can tell them apart.
   const { drive, target } = twoRoots();
-  const make = (mid) => Buffer.concat([Buffer.alloc(4_194_304, 1), Buffer.from(mid), Buffer.alloc(4_194_304, 2)]);
+  const make = (mid) =>
+    Buffer.concat([Buffer.alloc(4_194_304, 1), Buffer.from(mid), Buffer.alloc(4_194_304, 2)]);
   const a = write(drive, "big.bin", make("middle one"));
   const b = write(target, "big.bin", make("middle two"));
-  assert.equal(await partialHash(a, fs.statSync(a).size), await partialHash(b, fs.statSync(b).size));
+  assert.equal(
+    await partialHash(a, fs.statSync(a).size),
+    await partialHash(b, fs.statSync(b).size)
+  );
   assert.notEqual(await fullHash(a), await fullHash(b));
   const r = await compareRoots({ from: drive, to: target, list });
   assert.equal(r.onTarget.files, 0, "a partial match alone is never called a copy");
@@ -91,7 +96,12 @@ test("a file whose size matches nothing on the target is never opened", async ()
   write(target, "other.txt", "x");
   const opened = [];
   const spy = (f, s) => (opened.push(f), partialHash(f, s));
-  const r = await compareRoots({ from: drive, to: target, list, hashers: { partialHash: spy, fullHash } });
+  const r = await compareRoots({
+    from: drive,
+    to: target,
+    list,
+    hashers: { partialHash: spy, fullHash }
+  });
   assert.equal(r.onlyHere.files, 1);
   assert.deepEqual(opened, []);
 });
@@ -118,10 +128,18 @@ test("a private drive-only file is in the totals and in no list, folder or CSV",
   write(drive, "Jobs/CV 2026.docx", "private");
   write(drive, "Photos/beach.jpg", "public");
   // the owner's own CV rule, as the hub parses it from quarantine.json
-  const r = await compareRoots({ from: drive, to: target, list, rules: [/(^|[^a-z])cv([^a-z]|$)/iu] });
+  const r = await compareRoots({
+    from: drive,
+    to: target,
+    list,
+    rules: [/(^|[^a-z])cv([^a-z]|$)/iu]
+  });
   assert.equal(r.onlyHere.files, 2, "both are in the totals");
   assert.equal(r.privateCounted.files, 1);
-  assert.deepEqual(r.only.map((f) => path.basename(f.path)), ["beach.jpg"]);
+  assert.deepEqual(
+    r.only.map((f) => path.basename(f.path)),
+    ["beach.jpg"]
+  );
   assert.ok(!r.folders.some((f) => /Jobs/u.test(f.folder)), "not even its folder is named");
   assert.doesNotMatch(onlyCsv(r), /CV 2026/u);
 });
@@ -134,7 +152,10 @@ test("the drive-only files are grouped into their largest folders", async () => 
   const r = await compareRoots({ from: drive, to: target, list });
   assert.deepEqual(
     r.folders.map((f) => [path.relative(drive, f.folder), f.files, f.bytes]),
-    [[path.join("Photos", "2019"), 2, 500], ["Docs", 1, 10]]
+    [
+      [path.join("Photos", "2019"), 2, 500],
+      ["Docs", 1, 10]
+    ]
   );
 });
 
@@ -144,7 +165,13 @@ async function hub({ quarantine = ["passport"], roots }) {
   const home = tmp();
   const api = createEstateApi({
     quarantine,
-    producer: { machine: "T480", dbPath: path.join(home, "estate", "estate-map-T480.db"), roots: () => roots, list, estateStore: tmp() }
+    producer: {
+      machine: "T480",
+      dbPath: path.join(home, "estate", "estate-map-T480.db"),
+      roots: () => roots,
+      list,
+      estateStore: tmp()
+    }
   });
   const server = http.createServer((req, res) => {
     if (!api.tryHandle(req, res)) res.writeHead(404).end();
@@ -176,7 +203,9 @@ test("the hub compares on request, keeps the result, and serves the list as CSV"
     assert.equal(r.ok, true, r.reason);
     assert.equal(r.onlyHere.files, 1);
     assert.equal(r.onTarget.files, 1);
-    const csv = await h.call(`/compare.csv?from=${encodeURIComponent(drive)}&to=${encodeURIComponent(target)}`);
+    const csv = await h.call(
+      `/compare.csv?from=${encodeURIComponent(drive)}&to=${encodeURIComponent(target)}`
+    );
     assert.equal(csv.status, 200);
     assert.match(csv.text, /only-here\.txt",17/u);
     assert.doesNotMatch(csv.text, /dup/u);
@@ -208,16 +237,31 @@ test("comparisons name files, so every compare route answers this machine only",
   const home = tmp();
   const api = createEstateApi({
     quarantine: [],
-    producer: { machine: "T480", dbPath: path.join(home, "estate", "x.db"), roots: () => [drive, target], list, estateStore: tmp() }
+    producer: {
+      machine: "T480",
+      dbPath: path.join(home, "estate", "x.db"),
+      roots: () => [drive, target],
+      list,
+      estateStore: tmp()
+    }
   });
   const answer = (method, url, remoteAddress) =>
     new Promise((resolve) => {
-      const req = Object.assign(new PassThrough(), { method, url, socket: { remoteAddress }, headers: { host: "127.0.0.1" } });
+      const req = Object.assign(new PassThrough(), {
+        method,
+        url,
+        socket: { remoteAddress },
+        headers: { host: "127.0.0.1" }
+      });
       const res = { writeHead: (s) => ((res.status = s), res), end: () => resolve(res.status) };
       api.tryHandle(req, res);
       req.end(JSON.stringify({ from: drive, to: target }));
     });
-  for (const [method, url] of [["GET", "/api/estate/compare"], ["GET", "/api/estate/compare.csv?from=a&to=b"], ["POST", "/api/estate/compare"]])
+  for (const [method, url] of [
+    ["GET", "/api/estate/compare"],
+    ["GET", "/api/estate/compare.csv?from=a&to=b"],
+    ["POST", "/api/estate/compare"]
+  ])
     assert.equal(await answer(method, url, "192.168.68.125"), 403, `${method} ${url}`);
 });
 
@@ -238,7 +282,11 @@ test("a different drive at the same letter is not shown the last drive's result"
   fs.renameSync(letter, path.join(parent, "A-unplugged"));
   fs.mkdirSync(letter); // drive B, same letter, never compared
   write(letter, "b.txt", "drive B");
-  assert.equal(c.latest(letter, target), null, "drive B reads 'not compared yet', not drive A's result");
+  assert.equal(
+    c.latest(letter, target),
+    null,
+    "drive B reads 'not compared yet', not drive A's result"
+  );
   assert.ok(!fs.existsSync(c.csvPath(letter, target)), "and offers no list of drive A's files");
 
   fs.rmSync(letter, { recursive: true });
@@ -249,7 +297,11 @@ test("a different drive at the same letter is not shown the last drive's result"
 test("a bare drive letter is the drive's root, not the current folder on that drive", () => {
   const drive = path.parse(process.cwd()).root.slice(0, 2); // e.g. "C:"
   assert.equal(rootIdentity(drive), fileIdentity(`${drive}${path.sep}`));
-  assert.notEqual(rootIdentity(drive), fileIdentity(process.cwd()), "not the folder this process runs in");
+  assert.notEqual(
+    rootIdentity(drive),
+    fileIdentity(process.cwd()),
+    "not the folder this process runs in"
+  );
 });
 
 test("a file is never its own copy", async () => {
@@ -301,13 +353,19 @@ test("files that could not be read or confirmed are named in the list, with why"
   const { drive, target } = twoRoots();
   write(drive, "x.txt", "same");
   write(target, "y.txt", "same");
-  const r = await compareRoots({ from: drive, to: target, list, hashers: { fullHash: async () => Promise.reject(new Error("EBUSY")) } });
+  const r = await compareRoots({
+    from: drive,
+    to: target,
+    list,
+    hashers: { fullHash: async () => Promise.reject(new Error("EBUSY")) }
+  });
   assert.match(onlyCsv(r), /x\.txt",4,unconfirmed/u);
 });
 
 test("one comparison at a time", async () => {
   let release;
   const hold = new Promise((r) => (release = r));
+  // eslint-disable-next-line require-yield -- a source that stalls/throws before its first item
   const slow = async function* () {
     await hold;
   };
@@ -337,7 +395,13 @@ const catalogued = async (target) => {
 };
 const spying = () => {
   const read = [];
-  return { read, hashers: { partialHash: (f, s) => (read.push(f), partialHash(f, s)), fullHash: (f) => (read.push(f), fullHash(f)) } };
+  return {
+    read,
+    hashers: {
+      partialHash: (f, s) => (read.push(f), partialHash(f, s)),
+      fullHash: (f) => (read.push(f), fullHash(f))
+    }
+  };
 };
 
 test("a backup drive is compared with F:'s catalogue without reading F:", async () => {
@@ -350,12 +414,24 @@ test("a backup drive is compared with F:'s catalogue without reading F:", async 
   const { look } = await catalogued(target);
   const spy = spying();
   try {
-    const r = await compareRoots({ from: drive, to: target, list, catalogue: look, hashers: spy.hashers });
+    const r = await compareRoots({
+      from: drive,
+      to: target,
+      list,
+      catalogue: look,
+      hashers: spy.hashers
+    });
     assert.equal(r.onTarget.files, 1);
-    assert.deepEqual(r.only.map((f) => path.basename(f.path)).sort(), ["only.jpg", "same-size.txt"]);
+    assert.deepEqual(r.only.map((f) => path.basename(f.path)).sort(), [
+      "only.jpg",
+      "same-size.txt"
+    ]);
     assert.ok(r.catalogueAt, "the result names the catalogue it was asked of");
     assert.ok(!spy.read.some((f) => f.startsWith(target)), `F: read: ${spy.read.join(", ")}`);
-    assert.ok(!spy.read.includes(path.join(drive, "Photos", "only.jpg")), "a size nothing on F: has is never opened");
+    assert.ok(
+      !spy.read.includes(path.join(drive, "Photos", "only.jpg")),
+      "a size nothing on F: has is never opened"
+    );
   } finally {
     look.close();
   }
@@ -383,7 +459,12 @@ test("the comparer hands the target's catalogue to the comparison", async () => 
   write(target, "a.txt", "on both");
   const { dbPath, look } = await catalogued(target);
   look.close(); // the comparer opens its own
-  const c = createComparer({ dir: tmp(), rules: [], list, catalogue: (to) => catalogueLookup(dbPath, to) });
+  const c = createComparer({
+    dir: tmp(),
+    rules: [],
+    list,
+    catalogue: (to) => catalogueLookup(dbPath, to)
+  });
   await c.start(drive, target).done;
   const r = c.latest(drive, target);
   assert.equal(r.onTarget.files, 1);
@@ -396,8 +477,18 @@ test("a comparison asks the catalogue, is refused by an unfinished one, and can 
   fs.utimesSync(write(target, "y.txt", "y"), OLD, OLD);
   const ctl = new AbortController();
   const dbPath = path.join(tmp(), "never.db");
-  const c = createComparer({ dir: tmp(), rules: [], list, catalogue: (to) => catalogueLookup(dbPath, to) });
-  await catalogue({ root: target, dbPath, signal: ctl.signal, hash: async (f) => (ctl.abort(), fullHash(f)) });
+  const c = createComparer({
+    dir: tmp(),
+    rules: [],
+    list,
+    catalogue: (to) => catalogueLookup(dbPath, to)
+  });
+  await catalogue({
+    root: target,
+    dbPath,
+    signal: ctl.signal,
+    hash: async (f) => (ctl.abort(), fullHash(f))
+  });
   assert.match(c.start(drive, target).reason, /never finished/u);
 
   let release;

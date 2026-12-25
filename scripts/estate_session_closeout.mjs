@@ -57,7 +57,10 @@ export async function stampHomeCodeQuarantine({ host = HOST, homeCodeDir = HOME_
   try {
     const mod = await import(pathToFileURL(lib).href);
     if (typeof mod.refreshHostQuarantineStamp !== "function") {
-      return { status: "failed", reason: "home_code has no refreshHostQuarantineStamp (update home_code)" };
+      return {
+        status: "failed",
+        reason: "home_code has no refreshHostQuarantineStamp (update home_code)"
+      };
     }
     return { status: "ok", ...mod.refreshHostQuarantineStamp(host) };
   } catch (e) {
@@ -79,7 +82,11 @@ export function transcriptRoots(home = HOME) {
   return [
     { agent: "claude", root: path.join(home, ".claude", "projects"), ext: ".jsonl" },
     { agent: "antigravity", root: path.join(home, ".gemini", "antigravity", "brain"), ext: null },
-    { agent: "antigravity-ide", root: path.join(home, ".gemini", "antigravity-ide", "brain"), ext: null }
+    {
+      agent: "antigravity-ide",
+      root: path.join(home, ".gemini", "antigravity-ide", "brain"),
+      ext: null
+    }
   ];
 }
 
@@ -131,7 +138,8 @@ export function dueTranscripts(roots, receipts) {
         else if (ext ? e.name.endsWith(ext) : /\.(jsonl|json|md|pb)$/.test(e.name)) {
           const st = fs.statSync(p);
           const prev = receipts.get(p);
-          if (!prev || !prev.ok || prev.mtime < st.mtimeMs) due.push({ agent, transcript: p, mtime: st.mtimeMs, size: st.size });
+          if (!prev || !prev.ok || prev.mtime < st.mtimeMs)
+            due.push({ agent, transcript: p, mtime: st.mtimeMs, size: st.size });
         }
       }
     };
@@ -173,7 +181,11 @@ function backupFile(transcript, agent) {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.copyFileSync(transcript, dest);
   const ok = fs.statSync(dest).size === fs.statSync(transcript).size;
-  return { ok, where: base.startsWith("\\\\") ? "hub-share" : "hub-local", why: ok ? null : "size mismatch after copy" };
+  return {
+    ok,
+    where: base.startsWith("\\\\") ? "hub-share" : "hub-local",
+    why: ok ? null : "size mismatch after copy"
+  };
 }
 
 // `mtime`/`size` are measured BEFORE the memo-ray sync: the question is "did the sync
@@ -239,7 +251,8 @@ async function main() {
     const rows = [...readReceipts().values()];
     const bad = rows.filter((r) => !r.ok);
     console.log(`${rows.length} transcripts have receipts; ${bad.length} not fully captured`);
-    for (const r of bad.slice(0, 20)) console.log(`  ✗ ${r.agent} ${r.session.slice(0, 8)} — ${r.notes.join("; ")}`);
+    for (const r of bad.slice(0, 20))
+      console.log(`  ✗ ${r.agent} ${r.session.slice(0, 8)} — ${r.notes.join("; ")}`);
     return;
   }
 
@@ -256,18 +269,34 @@ async function main() {
     try {
       h = JSON.parse((input || "{}").replace(/^﻿/, "").trim() || "{}");
     } catch (e) {
-      fs.appendFileSync(path.join(STATE, "hook.log"), `${new Date().toISOString()} hook input not JSON: ${e.message}\n`);
+      fs.appendFileSync(
+        path.join(STATE, "hook.log"),
+        `${new Date().toISOString()} hook input not JSON: ${e.message}\n`
+      );
     }
     if (!h.transcript_path || !exists(h.transcript_path)) {
-      fs.appendFileSync(path.join(STATE, "hook.log"), `${new Date().toISOString()} hook without a readable transcript_path (${h.hook_event_name || "?"})\n`);
+      fs.appendFileSync(
+        path.join(STATE, "hook.log"),
+        `${new Date().toISOString()} hook without a readable transcript_path (${h.hook_event_name || "?"})\n`
+      );
     } else {
       const log = fs.openSync(path.join(STATE, "hook.log"), "a");
-      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "--transcript", h.transcript_path, "--event", String(h.hook_event_name || "hook")], {
-        detached: true,
-        stdio: ["ignore", log, log],
-        windowsHide: true,
-        cwd: path.resolve(HERE, "..")
-      });
+      const child = spawn(
+        process.execPath,
+        [
+          fileURLToPath(import.meta.url),
+          "--transcript",
+          h.transcript_path,
+          "--event",
+          String(h.hook_event_name || "hook")
+        ],
+        {
+          detached: true,
+          stdio: ["ignore", log, log],
+          windowsHide: true,
+          cwd: path.resolve(HERE, "..")
+        }
+      );
       child.unref();
     }
     return;
@@ -296,18 +325,39 @@ async function main() {
     const { via } = await syncMemoray();
     synced = via;
   } catch (e) {
-    console.log(`[closeout] memo-ray sync failed (${e.message}); verifying against the store as-is`);
+    console.log(
+      `[closeout] memo-ray sync failed (${e.message}); verifying against the store as-is`
+    );
   }
   const results = [];
   for (const it of items) results.push(await closeOne(it, { synced }));
   const ok = results.filter((r) => r.ok).length;
   const qstamp = await stampHomeCodeQuarantine();
-  if (flag("--json")) console.log(JSON.stringify({ host: HOST, due: items.length, ok, quarantine_stamp: qstamp, results: results.map(({ transcript, ...r }) => r) }, null, 1));
+  if (flag("--json"))
+    console.log(
+      JSON.stringify(
+        {
+          host: HOST,
+          due: items.length,
+          ok,
+          quarantine_stamp: qstamp,
+          results: results.map(({ transcript, ...r }) => r)
+        },
+        null,
+        1
+      )
+    );
   else {
-    console.log(`[closeout] ${HOST}: ${ok}/${results.length} captured + backed up (memo-ray sync: ${synced || "failed"})`);
-    for (const r of results.filter((x) => !x.ok).slice(0, 20)) console.log(`  ✗ ${r.agent} ${r.session.slice(0, 8)} — ${r.notes.join("; ")}`);
+    console.log(
+      `[closeout] ${HOST}: ${ok}/${results.length} captured + backed up (memo-ray sync: ${synced || "failed"})`
+    );
+    for (const r of results.filter((x) => !x.ok).slice(0, 20))
+      console.log(`  ✗ ${r.agent} ${r.session.slice(0, 8)} — ${r.notes.join("; ")}`);
     const mark = { ok: "✓", skipped: "–", failed: "✗" }[qstamp.status];
-    const detail = qstamp.status === "ok" ? `${qstamp.cards} cards → ${String(qstamp.quarantine_export_sha256).slice(0, 12)}` : qstamp.reason;
+    const detail =
+      qstamp.status === "ok"
+        ? `${qstamp.cards} cards → ${String(qstamp.quarantine_export_sha256).slice(0, 12)}`
+        : qstamp.reason;
     console.log(`  ${mark} quarantine stamp (HQ-01): ${qstamp.status} — ${detail}`);
   }
   if (ok < results.length || qstamp.status === "failed") process.exitCode = 1;

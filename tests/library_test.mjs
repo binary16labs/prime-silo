@@ -1039,7 +1039,10 @@ test("Scenario: the query routes refuse without a policy, and say when the store
     for (let i = 0; i < 400 && JSON.parse((await unset.call("/library")).text).running; i++)
       await new Promise((done) => setTimeout(done, 10));
     const placed = fs.readdirSync(path.join(unset.home, "estate", "library"));
-    assert.ok(placed.some((f) => f.endsWith(".db")), "the catalogue is on the machine, in BENNY_HOME");
+    assert.ok(
+      placed.some((f) => f.endsWith(".db")),
+      "the catalogue is on the machine, in BENNY_HOME"
+    );
     // the paired positive: with a store configured the same request is answered. Closed, or the
     // listening server keeps the test process alive for ever.
     const configured = await hub({ roots: [root] });

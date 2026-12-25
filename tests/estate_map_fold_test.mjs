@@ -19,7 +19,8 @@ import {
 import { register } from "../server/coordination/lib/estate_register.mjs";
 import { createEstateApi } from "../server/coordination/lib/estate_api.mjs";
 
-const T = (h, m = 0) => `2026-09-21T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00.000Z`;
+const T = (h, m = 0) =>
+  `2026-09-21T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00.000Z`;
 
 const push = (machine, at, over = {}) => ({
   machine,
@@ -32,13 +33,32 @@ const push = (machine, at, over = {}) => ({
     { name: "registry", kind: "apps", volume: null, status: "ok", rows: 65 }
   ],
   counts: over.counts ?? {
-    files: 3_331_000, bytes: 1_449_800_000_000, listed_files: 3_331_000,
-    apps: 1073, listed_apps: 1073, media: 0, listed_media: 0
+    files: 3_331_000,
+    bytes: 1_449_800_000_000,
+    listed_files: 3_331_000,
+    apps: 1073,
+    listed_apps: 1073,
+    media: 0,
+    listed_media: 0
   },
   // deliberately NOT in size order: the biggest category must be found by ranking, not by position
   totals: over.totals ?? [
-    { kind: "files", collector: "everything", volume: "C:\\", category: "code", items: 900, bytes: 100 },
-    { kind: "files", collector: "everything", volume: "F:\\", category: "media", items: 400, bytes: 900 }
+    {
+      kind: "files",
+      collector: "everything",
+      volume: "C:\\",
+      category: "code",
+      items: 900,
+      bytes: 100
+    },
+    {
+      kind: "files",
+      collector: "everything",
+      volume: "F:\\",
+      category: "media",
+      items: 400,
+      bytes: 900
+    }
   ],
   digest: over.digest ?? "a".repeat(64),
   snapshot: over.snapshot ?? `sha256:${"b".repeat(64)}`
@@ -72,17 +92,25 @@ test("a node inside the threshold is not stale and has no since", () => {
 // --- Scenario: a late older sweep does not overwrite a newer one -----------------------------------
 
 test("a delayed older sweep never overwrites a newer one", () => {
-  const noon = push("t480", T(12), { sweep_id: "01M31Y102Z4631D8992T33C1FW", digest: "c".repeat(64) });
+  const noon = push("t480", T(12), {
+    sweep_id: "01M31Y102Z4631D8992T33C1FW",
+    digest: "c".repeat(64)
+  });
   const eleven = push("t480", T(11), {
     sweep_id: "01M31Y102Z4631D8992T33C1FV",
     digest: "d".repeat(64),
-    collectors: [
-      { name: "walker", kind: "files", volume: "F:\\", status: "ok", rows: 7 }
-    ]
+    collectors: [{ name: "walker", kind: "files", volume: "F:\\", status: "ok", rows: 7 }]
   });
-  for (const order of [[noon, eleven], [eleven, noon]]) {
+  for (const order of [
+    [noon, eleven],
+    [eleven, noon]
+  ]) {
     const m = foldEstateMap(order, { now: Date.parse(T(12, 1)) }).machines.t480;
-    assert.equal(m.at, T(12), `the 12:00 sweep wins, arriving ${order[0] === noon ? "first" : "second"}`);
+    assert.equal(
+      m.at,
+      T(12),
+      `the 12:00 sweep wins, arriving ${order[0] === noon ? "first" : "second"}`
+    );
     assert.equal(m.digest, "c".repeat(64));
     assert.equal(m.volumes["F:\\"].rows, 1_117_036, "F: reflects the 12:00 sweep");
     assert.equal(m.volumes["F:\\"].collector, "everything");
@@ -179,7 +207,11 @@ test("a hub with no privacy policy accepts no map", () => {
     assert.match(r.reason, /no quarantine policy/u);
     assert.deepEqual(r.state.maps, [], "and nothing is recorded");
   }
-  assert.equal(register({ maps: [] }, manifest, ctx({ quarantine: [] })).ok, true, "an empty list is");
+  assert.equal(
+    register({ maps: [] }, manifest, ctx({ quarantine: [] })).ok,
+    true,
+    "an empty list is"
+  );
 });
 
 test("an unusable policy file is no policy, never an empty one", () => {
@@ -263,7 +295,7 @@ test("a volume must look like a volume, not merely be short", () => {
     "U+2216 carrying a path inside a segment": "F:\\clients\u2216Acme\u2216contract.pdf",
     "U+FE68 the same way": "F:\\clients\ufe68Acme",
     "U+29F9 the same way": "F:\\clients\u29f9Acme",
-    "prose": "MEMO: acquisition price 4.2m GBP and the buyer walked away",
+    prose: "MEMO: acquisition price 4.2m GBP and the buyer walked away",
     "three segments deep": "F:\\a\\b\\c",
     "a NUL": "F:\\a\u0000b",
     "a newline": "F:\\a\nb",
@@ -365,13 +397,26 @@ test("what the volume rule does NOT promise is written down", () => {
 test("the volume rule binds collectors and totals, not just scope", () => {
   const viaCollector = push("t480", T(12), {
     collectors: [
-      { name: "walker", kind: "files", volume: "\\\\NAS\\private$\\hr\\payroll.xlsx", status: "ok", rows: 1 }
+      {
+        name: "walker",
+        kind: "files",
+        volume: "\\\\NAS\\private$\\hr\\payroll.xlsx",
+        status: "ok",
+        rows: 1
+      }
     ]
   });
   assert.match(mapPayloadProblem(viaCollector), /collector names a volume name/u);
   const viaTotal = push("t480", T(12), {
     totals: [
-      { kind: "files", collector: "walker", volume: "F:\\clients\\Acme\\contract.pdf", category: "docs", items: 1, bytes: 2 }
+      {
+        kind: "files",
+        collector: "walker",
+        volume: "F:\\clients\\Acme\\contract.pdf",
+        category: "docs",
+        items: 1,
+        bytes: 2
+      }
     ]
   });
   assert.match(mapPayloadProblem(viaTotal), /total names a volume name/u);
@@ -409,7 +454,13 @@ test("a payload cannot be made arbitrarily large", () => {
   assert.equal(
     mapPayloadProblem(
       push("t480", T(12), {
-        collectors: Array(10_000).fill({ name: "w", kind: "files", volume: "F:\\", status: "ok", rows: 1 })
+        collectors: Array(10_000).fill({
+          name: "w",
+          kind: "files",
+          volume: "F:\\",
+          status: "ok",
+          rows: 1
+        })
       })
     ),
     "map collectors is too long"
@@ -439,7 +490,11 @@ test("a volume the HUB calls private cannot be named by a node", () => {
   const p = push("t480", T(12), { scope: ["C:\\", "F:\\clients\\cv-archive"] });
   assert.equal(mapPayloadProblem(p, []), null, "the node's own rules let it through");
   assert.match(mapPayloadProblem(p, [/cv/iu]), /quarantined volume/u, "the hub's rules do not");
-  const r = register({ satellites: {}, maps: [] }, { machine: "t480", map: p }, ctx({ quarantine: [/cv/iu] }));
+  const r = register(
+    { satellites: {}, maps: [] },
+    { machine: "t480", map: p },
+    ctx({ quarantine: [/cv/iu] })
+  );
   assert.equal(r.ok, false);
   assert.deepEqual(r.state.maps, []);
 });
@@ -450,13 +505,26 @@ test("a collector or total naming a quarantined volume is refused too", () => {
   });
   assert.match(mapPayloadProblem(byCollector, [/cv/iu]), /collector names a quarantined volume/u);
   const byTotal = push("t480", T(12), {
-    totals: [{ kind: "files", collector: "walker", volume: "F:\\cv-archive", category: "docs", items: 1, bytes: 2 }]
+    totals: [
+      {
+        kind: "files",
+        collector: "walker",
+        volume: "F:\\cv-archive",
+        category: "docs",
+        items: 1,
+        bytes: 2
+      }
+    ]
   });
   assert.match(mapPayloadProblem(byTotal, [/cv/iu]), /total names a quarantined volume/u);
 });
 
 test("a map cannot be pushed on another machine's behalf", () => {
-  const r = register({ satellites: {}, maps: [] }, { machine: "optimus", map: push("t480", T(12)) }, ctx());
+  const r = register(
+    { satellites: {}, maps: [] },
+    { machine: "optimus", map: push("t480", T(12)) },
+    ctx()
+  );
   assert.equal(r.ok, false);
   assert.match(r.reason, /another machine/u);
   assert.deepEqual(r.state.maps, []);
@@ -524,7 +592,15 @@ test("the payload is built by enumerating fields, so a new sweep field cannot st
       // a collector that knows a file path and no volume: the payload must not reach for it
       { name: "walker", kind: "files", status: "ok", rows: 1, path: "C:\\Users\\nsdha\\cv.docx" }
     ],
-    counts: { files: 3, bytes: 4, listed_files: 3, apps: 0, listed_apps: 0, media: 0, listed_media: 0 },
+    counts: {
+      files: 3,
+      bytes: 4,
+      listed_files: 3,
+      apps: 0,
+      listed_apps: 0,
+      media: 0,
+      listed_media: 0
+    },
     digest: "e".repeat(64),
     // a field somebody adds to the sweep later; it must NOT appear on the wire
     workspacePath: "C:\\Users\\nsdha\\OneDrive\\binary16"

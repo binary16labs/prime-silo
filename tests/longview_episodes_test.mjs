@@ -12,9 +12,19 @@ import { walkSessionWindows } from "../scripts/longview/lib/walk.mjs";
 
 const at = (day, h = 10) => Date.parse(`${day}T${String(h).padStart(2, "0")}:00:00Z`);
 const inputs = (day, n) =>
-  Array.from({ length: n }, (_, i) => ({ id: `${day}-u${i}`, type: "User Input", timestamp: at(day) + i * 1000, content: `ask ${day} ${i}` }));
+  Array.from({ length: n }, (_, i) => ({
+    id: `${day}-u${i}`,
+    type: "User Input",
+    timestamp: at(day) + i * 1000,
+    content: `ask ${day} ${i}`
+  }));
 const steps = (day, n, type = "Tool Call") =>
-  Array.from({ length: n }, (_, i) => ({ id: `${day}-s${i}-${type}`, type, timestamp: at(day, 11) + i * 1000, content: `${type} ${day} ${i}` }));
+  Array.from({ length: n }, (_, i) => ({
+    id: `${day}-s${i}-${type}`,
+    type,
+    timestamp: at(day, 11) + i * 1000,
+    content: `${type} ${day} ${i}`
+  }));
 
 // 1. A one-day session is not split.
 assert.deepEqual(planEpisodes([...inputs("2026-09-03", 40), ...steps("2026-09-03", 100)]), []);
@@ -65,8 +75,16 @@ assert.equal(episodeSig(eps2[0], grown), episodeSig(eps[0], tl));
 
 // 6. Walk windows carry the first timestamp of their steps, and a supplied
 // timeline is walked whole (no 5,000-node cap).
-const big = Array.from({ length: 6000 }, (_, i) => ({ id: `s${i}`, type: "Tool Call", timestamp: at("2026-10-01") + i, content: "x".repeat(50) }));
-const { windows, stepCount } = walkSessionWindows({ id: "root" }, { inputChars: 7000, timeline: big });
+const big = Array.from({ length: 6000 }, (_, i) => ({
+  id: `s${i}`,
+  type: "Tool Call",
+  timestamp: at("2026-10-01") + i,
+  content: "x".repeat(50)
+}));
+const { windows, stepCount } = walkSessionWindows(
+  { id: "root" },
+  { inputChars: 7000, timeline: big }
+);
 assert.equal(stepCount, 6000);
 const covered = new Set(windows.flatMap((w) => w.steps));
 assert.equal(covered.size, 6000);

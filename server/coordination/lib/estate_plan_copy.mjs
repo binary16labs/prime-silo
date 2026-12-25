@@ -26,11 +26,15 @@ export function validatePolicy(p = {}, { target = DEFAULT_POLICY.target } = {}) 
   // known keys only: an unknown key in the owner's file is dropped, never carried into a plan
   const out = { ...DEFAULT_POLICY };
   for (const k of Object.keys(DEFAULT_POLICY)) if (k in p) out[k] = p[k];
-  if (out.target !== target) throw new Error(`the target is the signed consolidation drive, ${target}`);
+  if (out.target !== target)
+    throw new Error(`the target is the signed consolidation drive, ${target}`);
   if (typeof out.folder !== "string" || !/^[A-Za-z0-9 _-]{1,64}$/u.test(out.folder))
     throw new Error("the folder is one plain folder name on the target");
   for (const k of ["exclude", "never"])
-    if (!Array.isArray(out[k]) || out[k].some((x) => typeof x !== "string" || !x.trim() || /[\\/]/u.test(x)))
+    if (
+      !Array.isArray(out[k]) ||
+      out[k].some((x) => typeof x !== "string" || !x.trim() || /[\\/]/u.test(x))
+    )
       throw new Error(`${k} is a list of plain names`);
   return out;
 }
@@ -65,7 +69,9 @@ export function planCopy({ sourceDb, sourceRoot, sourceName, targetDb, policy, r
     // is case-insensitive, so Notes.TXT on F: is the same name as notes.txt - read once, and every
     // planned path (renames included) is checked against it and against what this plan already uses
     const taken = new Map();
-    for (const t of tgt.prepare("SELECT path, sha256 FROM files WHERE path LIKE ? ESCAPE '!'").iterate(`${policy.folder.replace(/[!%_]/gu, "!$&")}/%`))
+    for (const t of tgt
+      .prepare("SELECT path, sha256 FROM files WHERE path LIKE ? ESCAPE '!'")
+      .iterate(`${policy.folder.replace(/[!%_]/gu, "!$&")}/%`))
       taken.set(t.path.toLowerCase(), t.sha256);
     const used = new Set();
     const free = (rel) => !taken.has(rel.toLowerCase()) && !used.has(rel.toLowerCase());
@@ -81,8 +87,13 @@ export function planCopy({ sourceDb, sourceRoot, sourceName, targetDb, policy, r
       private: 0,
       on_f: 0
     };
-    for (const r of src.prepare("SELECT path, size, sha256 FROM files WHERE size > 0 ORDER BY path").iterate()) {
-      const dirs = r.path.split("/").slice(0, -1).map((s) => s.toLowerCase());
+    for (const r of src
+      .prepare("SELECT path, size, sha256 FROM files WHERE size > 0 ORDER BY path")
+      .iterate()) {
+      const dirs = r.path
+        .split("/")
+        .slice(0, -1)
+        .map((s) => s.toLowerCase());
       const rule = excludes.find((x) => dirs.includes(x));
       if (rule) {
         const e = (out.excluded[rule] ??= { files: 0, bytes: 0 });
@@ -117,7 +128,11 @@ export function planCopy({ sourceDb, sourceRoot, sourceName, targetDb, policy, r
       items.push({ from: r.path, to, sha256: r.sha256, size: r.size });
     }
     if (hasTable(src, "online_only")) {
-      const c = src.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS b FROM online_only WHERE size > 0").get();
+      const c = src
+        .prepare(
+          "SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS b FROM online_only WHERE size > 0"
+        )
+        .get();
       out.cannot_tell = { files: c.n, bytes: c.b };
     }
     const lines = items.map((i) => JSON.stringify(i));
@@ -129,9 +144,15 @@ export function planCopy({ sourceDb, sourceRoot, sourceName, targetDb, policy, r
   }
 }
 
-const policyHash = (policy) => crypto.createHash("sha256").update(JSON.stringify(policy)).digest("hex").slice(0, 12);
+const policyHash = (policy) =>
+  crypto.createHash("sha256").update(JSON.stringify(policy)).digest("hex").slice(0, 12);
 const keyFor = (sourceDb, targetDb, rules, policy, sourceName) =>
-  JSON.stringify([rollupKeyFor(sourceDb, rules), rollupKeyFor(targetDb, rules), policyHash(policy), sourceName]);
+  JSON.stringify([
+    rollupKeyFor(sourceDb, rules),
+    rollupKeyFor(targetDb, rules),
+    policyHash(policy),
+    sourceName
+  ]);
 
 // The hub's side, as U6's: a saved plan current for both catalogues' last passes, the privacy
 // rules and the policy is served; otherwise one worker per source builds it, off the hub's thread.
@@ -144,9 +165,14 @@ export function createCopyPlanner({ dir, rules = [], retryMs = 60_000 }) {
       if (policy.never.some((n) => n.toLowerCase() === String(sourceName).toLowerCase()))
         return { id, source: sourceName, never: true };
       if (!finishedPass(sourceDb)) return { id, source: sourceName, why: "not catalogued yet" };
-      if (!finishedPass(targetDb)) return { id, source: sourceName, why: "F: has no finished catalogue" };
+      if (!finishedPass(targetDb))
+        return { id, source: sourceName, why: "F: has no finished catalogue" };
       if (unfinished(sourceDb) || unfinished(targetDb))
-        return { id, source: sourceName, why: "a catalogue's last pass did not finish: catalogue it again first" };
+        return {
+          id,
+          source: sourceName,
+          why: "a catalogue's last pass did not finish: catalogue it again first"
+        };
       const base = path.join(dir, `plan-${id}`);
       const key = keyFor(sourceDb, targetDb, rules, policy, sourceName);
       let had = null;
@@ -160,16 +186,28 @@ export function createCopyPlanner({ dir, rules = [], retryMs = 60_000 }) {
       const proposal = (digest) =>
         `copy-${id}-${crypto.createHash("sha256").update(`${digest}|${key}`).digest("hex").slice(0, 16)}`;
       if (had?.key === key)
-        return { id, source: sourceName, key, ...had.plan, proposal_id: proposal(had.plan.digest), items_file: `${base}.items.jsonl` };
+        return {
+          id,
+          source: sourceName,
+          key,
+          ...had.plan,
+          proposal_id: proposal(had.plan.digest),
+          items_file: `${base}.items.jsonl`
+        };
       const f = failed.get(base);
-      if (f?.key === key && Date.now() - f.at < retryMs) return { id, source: sourceName, why: `could not be planned: ${f.why}` };
+      if (f?.key === key && Date.now() - f.at < retryMs)
+        return { id, source: sourceName, why: `could not be planned: ${f.why}` };
       if (!working.has(base)) {
         working.add(base);
         failed.delete(base);
         const w = new Worker(new URL(import.meta.url), {
-          workerData: { copyPlan: { sourceDb, sourceRoot, sourceName, targetDb, policy, rules, base, key } }
+          workerData: {
+            copyPlan: { sourceDb, sourceRoot, sourceName, targetDb, policy, rules, base, key }
+          }
         });
-        w.on("error", (e) => failed.set(base, { key, at: Date.now(), why: String(e?.message || e) }));
+        w.on("error", (e) =>
+          failed.set(base, { key, at: Date.now(), why: String(e?.message || e) })
+        );
         w.on("exit", () => working.delete(base));
       }
       return { id, source: sourceName, computing: true };
@@ -178,11 +216,22 @@ export function createCopyPlanner({ dir, rules = [], retryMs = 60_000 }) {
 }
 
 if (!isMainThread && workerData?.copyPlan) {
-  const { sourceDb, sourceRoot, sourceName, targetDb, policy, rules, base, key } = workerData.copyPlan;
+  const { sourceDb, sourceRoot, sourceName, targetDb, policy, rules, base, key } =
+    workerData.copyPlan;
   fs.mkdirSync(path.dirname(base), { recursive: true });
-  const { counts, folder, digest, items } = planCopy({ sourceDb, sourceRoot, sourceName, targetDb, policy, rules });
+  const { counts, folder, digest, items } = planCopy({
+    sourceDb,
+    sourceRoot,
+    sourceName,
+    targetDb,
+    policy,
+    rules
+  });
   fs.writeFileSync(`${base}.items.jsonl.tmp`, `${items.join("\n")}\n`);
   fs.renameSync(`${base}.items.jsonl.tmp`, `${base}.items.jsonl`);
-  fs.writeFileSync(`${base}.json.tmp`, JSON.stringify({ key, plan: { ...counts, folder, digest } }));
+  fs.writeFileSync(
+    `${base}.json.tmp`,
+    JSON.stringify({ key, plan: { ...counts, folder, digest } })
+  );
   fs.renameSync(`${base}.json.tmp`, `${base}.json`);
 }

@@ -156,7 +156,10 @@ function discoverTogaf(ws) {
     for (const f of ls(base)) {
       const m = f.match(/^TOGAF_EPIC_V(\d+)_SAD_(.+)\.md$/);
       if (!m) continue;
-      const v = fileVersion(path.join(base, f), { version: `v${m[1]}`, label: `V${m[1]} — ${name}` });
+      const v = fileVersion(path.join(base, f), {
+        version: `v${m[1]}`,
+        label: `V${m[1]} — ${name}`
+      });
       if (!v) continue;
       v.rank = Number(m[1]);
       v.workspace = ws.name;

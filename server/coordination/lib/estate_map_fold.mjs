@@ -119,14 +119,9 @@ export const volumeNameProblem = (v, rules = []) => volumeProblem(v, rules);
 // mapPayloadProblem(payload, rules) — null when the payload may cross the wire, otherwise the
 // reason it may not. Names the FIELD, never the value: a rejection message is not a side channel.
 export function mapPayloadProblem(payload, rules = [], { now = Date.now() } = {}) {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return "map must be an object";
-  const allowed = new Set([
-    ...Object.keys(SCALAR),
-    "scope",
-    "collectors",
-    "counts",
-    "totals"
-  ]);
+  if (!payload || typeof payload !== "object" || Array.isArray(payload))
+    return "map must be an object";
+  const allowed = new Set([...Object.keys(SCALAR), "scope", "collectors", "counts", "totals"]);
   for (const key of Object.keys(payload))
     if (!allowed.has(key)) return `map carries an unknown field: ${key}`;
   for (const [key, re] of Object.entries(SCALAR)) {
@@ -418,7 +413,8 @@ export function readQuarantinePolicy(file, { readFile, warn = console.error } = 
     return null; // absent: no policy, so no map — and nothing to warn about
   }
   const rules = parseQuarantinePolicy(raw);
-  if (rules === null) warn(`[estate] ${file} is not a usable quarantine policy — estate maps refused`);
+  if (rules === null)
+    warn(`[estate] ${file} is not a usable quarantine policy — estate maps refused`);
   return rules;
 }
 

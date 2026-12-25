@@ -21,7 +21,10 @@ const U1 = "0143e682-9fff-4e91-9e33-9dd5862ca0f5";
 const U2 = "15342bdc-e2cf-4eb4-b7e4-d5fcd0303d11";
 
 // 1. Snapshot → machine: the satellite's own name wins, then the folder suffix, else the hub.
-assert.equal(snapshotHost("sessions-2026-07-27-asus", "x  host=OPTIMUS  created=", "t480"), "optimus");
+assert.equal(
+  snapshotHost("sessions-2026-07-27-asus", "x  host=OPTIMUS  created=", "t480"),
+  "optimus"
+);
 assert.equal(snapshotHost("sessions-2026-11-21-t480", "", "t480"), "t480");
 assert.equal(snapshotHost("sessions-2026-07-27-asus", "", "t480"), "optimus");
 assert.equal(snapshotHost("sessions-2026-07-26", "Sessions backup 2026-07-26", "t480"), "t480");
@@ -48,20 +51,34 @@ const claude = (id, file, n = 1, extra = {}) => ({
   metadata: { filePath: file, ...extra }
 });
 assert.equal(sessionKey(claude("x", `C:\\Users\\nsdha\\.claude\\projects\\p\\${U2}.jsonl`)), U2);
-assert.equal(sessionKey(claude("x", `F:\\backups\\satellite\\optimus\\claude\\projects\\p\\${U2}.jsonl`)), U2);
-assert.equal(sessionKey(claude("x", "C:\\p\\s\\subagents\\agent-a4e478f0f0087aff7.jsonl")), "agent-a4e478f0f0087aff7");
+assert.equal(
+  sessionKey(claude("x", `F:\\backups\\satellite\\optimus\\claude\\projects\\p\\${U2}.jsonl`)),
+  U2
+);
+assert.equal(
+  sessionKey(claude("x", "C:\\p\\s\\subagents\\agent-a4e478f0f0087aff7.jsonl")),
+  "agent-a4e478f0f0087aff7"
+);
 // Generic file names are NOT ids: two different audit.jsonl sessions must not merge.
 assert.equal(sessionKey(claude("e1", "C:\\a\\one\\audit.jsonl", 1, { logSessionId: "L1" })), "L1");
 assert.equal(sessionKey(claude("e2", "C:\\a\\two\\audit.jsonl")), "e2");
 assert.equal(
-  sessionKey({ id: "z", agent: "Antigravity", metadata: { sessionPath: `F:\\b\\brain\\${U1.toUpperCase()}\\` } }),
+  sessionKey({
+    id: "z",
+    agent: "Antigravity",
+    metadata: { sessionPath: `F:\\b\\brain\\${U1.toUpperCase()}\\` }
+  }),
   U1
 );
 
 // 4. Copies collapse to the most complete one; distinct sessions stay distinct.
 {
   const old = claude("old", `C:\\Users\\nsdha\\.claude\\projects\\p\\${U2}.jsonl`, 3);
-  const grown = claude("new", `F:\\backups\\satellite\\optimus\\claude\\projects\\p\\${U2}.jsonl`, 7);
+  const grown = claude(
+    "new",
+    `F:\\backups\\satellite\\optimus\\claude\\projects\\p\\${U2}.jsonl`,
+    7
+  );
   const other = claude("o", `C:\\p\\${U1}.jsonl`, 1);
   const a1 = claude("e1", "C:\\a\\one\\audit.jsonl");
   const a2 = claude("e2", "C:\\a\\two\\audit.jsonl");
@@ -73,16 +90,27 @@ assert.equal(
 // 4b. Equal copies: the already-carded one is kept, whatever its id or date.
 {
   const carded = claude("zzz", `C:\\Users\\nsdha\\.claude\\projects\\p\\${U2}.jsonl`, 4);
-  const fresh = claude("aaa", `F:\\backups\\satellite\\optimus\\claude\\projects\\p\\${U2}.jsonl`, 4);
+  const fresh = claude(
+    "aaa",
+    `F:\\backups\\satellite\\optimus\\claude\\projects\\p\\${U2}.jsonl`,
+    4
+  );
   fresh.timestamp = 99;
   const { keep } = dedupeSessions([fresh, carded], new Set(), (id) => id === "zzz");
-  assert.deepEqual(keep.map((s) => s.id), ["zzz"]);
+  assert.deepEqual(
+    keep.map((s) => s.id),
+    ["zzz"]
+  );
 }
 
 // 5. PRIVACY: if any copy is quarantined, no copy gets through under a fresh id.
 {
   const q = claude("q-old", `C:\\Users\\nsdha\\.claude\\projects\\p\\${U2}.jsonl`, 3);
-  const fresh = claude("q-new", `F:\\backups\\satellite\\optimus\\claude\\projects\\p\\${U2}.jsonl`, 9);
+  const fresh = claude(
+    "q-new",
+    `F:\\backups\\satellite\\optimus\\claude\\projects\\p\\${U2}.jsonl`,
+    9
+  );
   const { keep, dropped } = dedupeSessions([q, fresh], new Set(["q-old"]));
   assert.deepEqual(keep, []);
   assert.deepEqual(dropped, [{ id: "q-new", kept: null, reason: "copy_of_quarantined" }]);
@@ -91,9 +119,21 @@ assert.equal(
 // 6. Machine labels come from the hub's map, else a local file, else "unknown" (never guessed).
 {
   const prov = { keys: { [U2]: "optimus" } };
-  assert.equal(hostOf(claude("a", `C:\\x\\${U2}.jsonl`), prov, { localHost: "t480", localExists: () => true }), "optimus");
-  assert.equal(hostOf(claude("b", `C:\\x\\${U1}.jsonl`), prov, { localHost: "t480", localExists: () => true }), "t480");
-  assert.equal(hostOf(claude("c", `C:\\x\\${U1}.jsonl`), prov, { localHost: "t480", localExists: () => false }), "unknown");
+  assert.equal(
+    hostOf(claude("a", `C:\\x\\${U2}.jsonl`), prov, { localHost: "t480", localExists: () => true }),
+    "optimus"
+  );
+  assert.equal(
+    hostOf(claude("b", `C:\\x\\${U1}.jsonl`), prov, { localHost: "t480", localExists: () => true }),
+    "t480"
+  );
+  assert.equal(
+    hostOf(claude("c", `C:\\x\\${U1}.jsonl`), prov, {
+      localHost: "t480",
+      localExists: () => false
+    }),
+    "unknown"
+  );
 }
 
 // 6b. A session starts at its earliest dated event, not the store's (file) time.
@@ -145,7 +185,11 @@ assert.equal(
   assert.equal(m.methods.sad.label, "TOGAF EPIC V7 SAD");
   assert.equal(m.methods.book.label, "The AI Vampire — V2 method");
   assert.equal(m.edition, "2026-11-21-t480+optimus");
-  assert.deepEqual(m.inputs.by_machine_agent, { "t480/Claude": 1, "optimus/Antigravity": 1, "optimus/Claude": 1 });
+  assert.deepEqual(m.inputs.by_machine_agent, {
+    "t480/Claude": 1,
+    "optimus/Antigravity": 1,
+    "optimus/Claude": 1
+  });
   assert.equal(m.inputs.carded, 3);
   assert.equal(m.inputs.sessions_or_episodes, 4);
   assert.deepEqual(m.prompts.on_cards, { unrecorded: 1, "prompts@aaa": 2 });
@@ -159,10 +203,16 @@ assert.equal(
     fs.writeFileSync(path.join(root, p), s);
   };
   put(`live/optimus/claude/proj/${U2}.jsonl`, '{"a":1}\n{"b":2}\n');
-  put(`sessions-2026-07-27-asus/MANIFEST.txt`, "sessions-2026-07-27-asus  host=OPTIMUS  created=x\n");
+  put(
+    `sessions-2026-07-27-asus/MANIFEST.txt`,
+    "sessions-2026-07-27-asus  host=OPTIMUS  created=x\n"
+  );
   put(`sessions-2026-07-27-asus/claude/projects/proj/${U2}.jsonl`, '{"a":1}\n');
   put(`sessions-2026-07-27-asus/claude/history.jsonl`, "{}\n");
-  put(`sessions-2026-07-27-asus/antigravity/antigravity-ide-brain/${U1}/.system_generated/logs/transcript.jsonl`, "{}\n");
+  put(
+    `sessions-2026-07-27-asus/antigravity/antigravity-ide-brain/${U1}/.system_generated/logs/transcript.jsonl`,
+    "{}\n"
+  );
   put(`live/t480/claude/proj/aaaaaaaa-1111-2222-3333-444444444444.jsonl`, "{}\n");
   // a fake memo-ray store that already holds the Antigravity conversation U1
   const store = fs.mkdtempSync(path.join(os.tmpdir(), "lvs-"));
@@ -170,28 +220,49 @@ assert.equal(
   fs.writeFileSync(path.join(store, "index.json"), JSON.stringify({ sessions: ["e1"] }));
   fs.writeFileSync(
     path.join(store, "entities", "e1.json"),
-    JSON.stringify({ id: "e1", agent: "Antigravity", metadata: { sessionPath: `C:\\Users\\nsdha\\.gemini\\antigravity-ide\\brain\\${U1}` } })
+    JSON.stringify({
+      id: "e1",
+      agent: "Antigravity",
+      metadata: { sessionPath: `C:\\Users\\nsdha\\.gemini\\antigravity-ide\\brain\\${U1}` }
+    })
   );
-  const env = { ...process.env, ESTATE_BACKUP_ROOT: root, ESTATE_HUB_HOST: "t480", MEMORAY_DATA_DIR: store };
+  const env = {
+    ...process.env,
+    ESTATE_BACKUP_ROOT: root,
+    ESTATE_HUB_HOST: "t480",
+    MEMORAY_DATA_DIR: store
+  };
   const run = () => {
-    const r = spawnSync(process.execPath, [path.join(REPO, "scripts/estate_satellite_merge.mjs"), "--host", "optimus"], {
-      env,
-      encoding: "utf8"
-    });
+    const r = spawnSync(
+      process.execPath,
+      [path.join(REPO, "scripts/estate_satellite_merge.mjs"), "--host", "optimus"],
+      {
+        env,
+        encoding: "utf8"
+      }
+    );
     assert.equal(r.status, 0, r.stderr);
     return JSON.parse(r.stdout);
   };
   const first = run();
   assert.equal(first.merge.claude.sessions, 1);
   assert.equal(first.merge.antigravity.conversations, 1);
-  const merged = fs.readFileSync(path.join(root, `satellite/optimus/claude/projects/proj/${U2}.jsonl`), "utf8");
+  const merged = fs.readFileSync(
+    path.join(root, `satellite/optimus/claude/projects/proj/${U2}.jsonl`),
+    "utf8"
+  );
   assert.equal(merged, '{"a":1}\n{"b":2}\n', "the bigger (live) copy wins");
-  assert.ok(!fs.existsSync(path.join(root, "satellite/optimus/claude/projects/history.jsonl")), "history is not a session");
+  assert.ok(
+    !fs.existsSync(path.join(root, "satellite/optimus/claude/projects/history.jsonl")),
+    "history is not a session"
+  );
   // memo-ray ingests ONLY what it lacks: re-reading U1 from a new path would duplicate its events
   assert.equal(first.merge.ingest.claude_new, 1);
   assert.equal(first.merge.ingest.antigravity_new, 0);
   assert.equal(first.merge.ingest.known_skipped, 1);
-  assert.ok(fs.existsSync(path.join(root, `satellite/optimus/ingest/claude/projects/proj/${U2}.jsonl`)));
+  assert.ok(
+    fs.existsSync(path.join(root, `satellite/optimus/ingest/claude/projects/proj/${U2}.jsonl`))
+  );
   assert.ok(!fs.existsSync(path.join(root, `satellite/optimus/ingest/antigravity/brain/${U1}`)));
   const second = run();
   assert.equal(second.merge.files_copied, 0, "second run copies nothing");
@@ -200,13 +271,24 @@ assert.equal(
   fs.writeFileSync(path.join(store, "index.json"), JSON.stringify({ sessions: ["e1", "e2"] }));
   fs.writeFileSync(
     path.join(store, "entities", "e2.json"),
-    JSON.stringify({ id: "e2", agent: "Claude", metadata: { filePath: path.join(root, `satellite/optimus/ingest/claude/projects/proj/${U2}.jsonl`) } })
+    JSON.stringify({
+      id: "e2",
+      agent: "Claude",
+      metadata: {
+        filePath: path.join(root, `satellite/optimus/ingest/claude/projects/proj/${U2}.jsonl`)
+      }
+    })
   );
   put(`live/optimus/claude/proj/${U2}.jsonl`, '{"a":1}\n{"b":2}\n{"c":3}\n');
   const third = run();
   assert.equal(third.merge.ingest.claude_new, 1, "a session already in ingest keeps updating");
   assert.equal(
-    fs.readFileSync(path.join(root, `satellite/optimus/ingest/claude/projects/proj/${U2}.jsonl`), "utf8").split("\n").length,
+    fs
+      .readFileSync(
+        path.join(root, `satellite/optimus/ingest/claude/projects/proj/${U2}.jsonl`),
+        "utf8"
+      )
+      .split("\n").length,
     4
   );
   fs.rmSync(store, { recursive: true, force: true });
@@ -215,10 +297,14 @@ assert.equal(
   assert.equal(prov.keys[U1], "optimus");
   assert.equal(prov.keys["aaaaaaaa-1111-2222-3333-444444444444"], "t480");
   // the hub's own sessions are never merged into a satellite folder
-  const self = spawnSync(process.execPath, [path.join(REPO, "scripts/estate_satellite_merge.mjs"), "--host", "t480"], {
-    env,
-    encoding: "utf8"
-  });
+  const self = spawnSync(
+    process.execPath,
+    [path.join(REPO, "scripts/estate_satellite_merge.mjs"), "--host", "t480"],
+    {
+      env,
+      encoding: "utf8"
+    }
+  );
   assert.equal(self.status, 2);
   fs.rmSync(root, { recursive: true, force: true });
 }

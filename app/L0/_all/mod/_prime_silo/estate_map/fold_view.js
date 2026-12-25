@@ -83,8 +83,7 @@ export function machineCards(fold = {}, { now = Date.now() } = {}) {
     .sort((a, b) => Number(a.stale) - Number(b.stale) || a.machine.localeCompare(b.machine));
 }
 
-const withheldCount = (m) =>
-  Math.max(0, (m.counts?.files ?? 0) - (m.counts?.listed_files ?? 0));
+const withheldCount = (m) => Math.max(0, (m.counts?.files ?? 0) - (m.counts?.listed_files ?? 0));
 
 // --- the treemap ----------------------------------------------------------------------------------
 
@@ -115,7 +114,10 @@ export function treemap(items = [], box = { x: 0, y: 0, w: 1, h: 1 }) {
   // the worst aspect ratio in the row if `next` joined it
   const worst = (sum, side) => {
     const s = sum * area;
-    return Math.max((side * side * rowMax() * area) / (s * s), (s * s) / (side * side * rowMin() * area));
+    return Math.max(
+      (side * side * rowMax() * area) / (s * s),
+      (s * s) / (side * side * rowMin() * area)
+    );
   };
 
   const flush = () => {
@@ -131,7 +133,8 @@ export function treemap(items = [], box = { x: 0, y: 0, w: 1, h: 1 }) {
       );
       offset += length;
     }
-    if (rect.w === side) rect = { x: rect.x, y: rect.y + thickness, w: rect.w, h: rect.h - thickness };
+    if (rect.w === side)
+      rect = { x: rect.x, y: rect.y + thickness, w: rect.w, h: rect.h - thickness };
     else rect = { x: rect.x + thickness, y: rect.y, w: rect.w - thickness, h: rect.h };
     row = [];
   };
@@ -336,7 +339,10 @@ export function storageRects(view, box) {
       for (const v of m.volumes ?? []) rects.push({ ...v, level: "volume", tooSmall: true });
       continue;
     }
-    for (const v of treemap((m.volumes ?? []).map((v) => ({ ...v, value: v.files })), inner))
+    for (const v of treemap(
+      (m.volumes ?? []).map((v) => ({ ...v, value: v.files })),
+      inner
+    ))
       rects.push({ ...v, level: "volume", ...(v.w >= 1 && v.h >= 1 ? {} : { tooSmall: true }) });
   }
   return rects;
@@ -470,8 +476,17 @@ export function sweepView(s, { now = Date.now() } = {}) {
       : `Last sweep of ${s.last.volumes.join(", ")} did not reach the map: ${s.last.reason}`;
   // a root the map could never carry is named with its reason, not offered as a button
   const unusable = (s?.unusable ?? []).map((u) => `${u.root} cannot be swept: ${u.reason}`);
-  const off = (why) => ({ can: false, why, machine: s?.machine ?? null, roots: [], unusable, running: null, last });
-  if (!s || typeof s !== "object") return off("The hub did not say whether this machine can sweep.");
+  const off = (why) => ({
+    can: false,
+    why,
+    machine: s?.machine ?? null,
+    roots: [],
+    unusable,
+    running: null,
+    last
+  });
+  if (!s || typeof s !== "object")
+    return off("The hub did not say whether this machine can sweep.");
   if (s.error) return off(`This machine cannot sweep: ${s.error}.`);
   if (s.policy !== true)
     return off(
@@ -485,7 +500,9 @@ export function sweepView(s, { now = Date.now() } = {}) {
     machine: s.machine ?? null,
     roots: s.roots,
     unusable,
-    running: s.running ? `Sweeping ${s.running.volumes.join(", ")} — started ${since(s.running.since)}` : null,
+    running: s.running
+      ? `Sweeping ${s.running.volumes.join(", ")} — started ${since(s.running.since)}`
+      : null,
     last
   };
 }
@@ -499,18 +516,25 @@ export function compareView(s, { now = Date.now() } = {}) {
   const ago = (iso) => `${ageLabel(now - (Date.parse(iso ?? "") || NaN))} ago`;
   const n = (x) => (Number(x) || 0).toLocaleString();
   const off = (why) => ({ can: false, why, to: s?.to ?? null, drives: [], running: null });
-  if (!s || typeof s !== "object") return off("The hub did not say whether this machine can compare.");
+  if (!s || typeof s !== "object")
+    return off("The hub did not say whether this machine can compare.");
   if (s.error) return off(`This machine cannot compare: ${s.error}.`);
   if (s.policy !== true)
-    return off("Comparing is off: there is no quarantine policy, so private files could be listed.");
+    return off(
+      "Comparing is off: there is no quarantine policy, so private files could be listed."
+    );
   if (!s.to) return off("There is no F: on this machine to compare against.");
   const line = (drive, r) => {
     if (!r) return "Not compared yet.";
     if (!r.ok) return `The last comparison failed: ${r.reason}`;
-    const priv = r.privateCounted.files ? `, ${n(r.privateCounted.files)} of them private and not listed` : "";
+    const priv = r.privateCounted.files
+      ? `, ${n(r.privateCounted.files)} of them private and not listed`
+      : "";
     const unsure = r.unconfirmed.files ? ` ${n(r.unconfirmed.files)} unconfirmed.` : "";
     const unread = r.unreadable.files ? ` ${n(r.unreadable.files)} could not be read.` : "";
-    const against = r.catalogueAt ? ` Against the catalogue of ${s.to} from ${ago(r.catalogueAt)}.` : "";
+    const against = r.catalogueAt
+      ? ` Against the catalogue of ${s.to} from ${ago(r.catalogueAt)}.`
+      : "";
     // U1: a user root is named, and its result reads as the owner asked: in Downloads, not on F:
     const role = s.labels?.[drive];
     const only = role ? `In ${nameOf(role, drive)}, not on ${s.to}:` : `Only on ${drive}:`;
@@ -524,13 +548,23 @@ export function compareView(s, { now = Date.now() } = {}) {
     drive,
     name: nameOf(s.labels?.[drive], drive),
     line: line(drive, r),
-    folders: r?.ok ? r.folders.map((f) => ({ folder: f.folder, line: `${n(f.files)} files · ${bytes(f.bytes)}` })) : [],
-    csv: r?.ok && r.listed ? `/api/estate/compare.csv?from=${encodeURIComponent(drive)}&to=${encodeURIComponent(s.to)}` : null
+    folders: r?.ok
+      ? r.folders.map((f) => ({
+          folder: f.folder,
+          line: `${n(f.files)} files · ${bytes(f.bytes)}`
+        }))
+      : [],
+    csv:
+      r?.ok && r.listed
+        ? `/api/estate/compare.csv?from=${encodeURIComponent(drive)}&to=${encodeURIComponent(s.to)}`
+        : null
   }));
   const r = s.running;
   return {
     can: !r && drives.length > 0,
-    why: drives.length ? null : `Plug in a backup drive: it will appear here, to compare with ${s.to}.`,
+    why: drives.length
+      ? null
+      : `Plug in a backup drive: it will appear here, to compare with ${s.to}.`,
     to: s.to,
     drives,
     running: r
@@ -559,11 +593,27 @@ const nameOf = (role, root) => (role ? (ROLE[role] ?? role) : root);
 export function libraryView(s, { now = Date.now() } = {}) {
   const ago = (iso) => `${ageLabel(now - (Date.parse(iso ?? "") || NaN))} ago`;
   const n = (x) => (Number(x) || 0).toLocaleString();
-  const off = (why) => ({ can: false, why, root: null, line: null, running: null, kinds: [], dups: null, top: [], csv: null, shelf: [], all: false, queue: null });
-  if (!s || typeof s !== "object") return off("The hub did not say whether this machine can catalogue.");
+  const off = (why) => ({
+    can: false,
+    why,
+    root: null,
+    line: null,
+    running: null,
+    kinds: [],
+    dups: null,
+    top: [],
+    csv: null,
+    shelf: [],
+    all: false,
+    queue: null
+  });
+  if (!s || typeof s !== "object")
+    return off("The hub did not say whether this machine can catalogue.");
   if (s.error) return off(`This machine cannot catalogue: ${s.error}.`);
   if (s.policy !== true)
-    return off("Cataloguing is off: there is no quarantine policy, so private files could be listed.");
+    return off(
+      "Cataloguing is off: there is no quarantine policy, so private files could be listed."
+    );
   // U1: EVERY ROOT THIS MACHINE OFFERS, in the owner's order: Downloads first, OneDrive holding its
   // sections, then the data drives. Each says where it stands; one press catalogues them all.
   const q = s.queue ?? null;
@@ -588,7 +638,9 @@ export function libraryView(s, { now = Date.now() } = {}) {
       : p?.finished_at
         ? `Catalogued ${ago(p.finished_at)}: ${n(c.files)} files, ${bytes(c.bytes)}.`
         : `Not finished after ${n(p?.seen)} files.`;
-    const cloud = p?.online_only ? ` ${n(p.online_only)} files are only in OneDrive's cloud: listed, never opened.` : "";
+    const cloud = p?.online_only
+      ? ` ${n(p.online_only)} files are only in OneDrive's cloud: listed, never opened.`
+      : "";
     return {
       root: e.root,
       name: nameOf(e.role, e.root),
@@ -606,10 +658,15 @@ export function libraryView(s, { now = Date.now() } = {}) {
         : `Catalogue my data: ${n(q.done.length)} done, ${n(q.waiting.length)} waiting.`
   };
   if (!(s.roots ?? []).includes("F:"))
-    return { ...off(shelf.length ? null : "There is no F: on this machine to catalogue."), ...more, can: !s.running };
+    return {
+      ...off(shelf.length ? null : "There is no F: on this machine to catalogue."),
+      ...more,
+      can: !s.running
+    };
   const c = s.catalogues?.["F:"] ?? null;
   const p = c?.last;
-  const failed = s.last?.root === "F:" && s.last.failed ? ` The last pass failed: ${s.last.failed}` : "";
+  const failed =
+    s.last?.root === "F:" && s.last.failed ? ` The last pass failed: ${s.last.failed}` : "";
   // S23: how the last pass found its files, and when the next one is due - or that none will come
   const listed = !p?.finished_at
     ? ""
@@ -630,7 +687,9 @@ export function libraryView(s, { now = Date.now() } = {}) {
       ? "Never catalogued."
       : p?.finished_at
         ? `Catalogued ${ago(p.finished_at)}: ${n(c.files)} files, ${bytes(c.bytes)}.` +
-          (p.unreadable_dirs ? ` ${n(p.unreadable_dirs)} folders could not be read, so their files were kept as they were.` : "") +
+          (p.unreadable_dirs
+            ? ` ${n(p.unreadable_dirs)} folders could not be read, so their files were kept as they were.`
+            : "") +
           listed
         : `${p?.stopped_at ? `Stopped ${ago(p.stopped_at)}` : "Not finished"} after ${n(p?.seen)} files: ` +
           `Catalogue again resumes where it stopped.${c.finishedAt ? ` Last finished ${ago(c.finishedAt)}.` : ""}`) +
@@ -652,7 +711,10 @@ export function libraryView(s, { now = Date.now() } = {}) {
       ? `Cataloguing ${named(r.root)}${r.started_by === "schedule" ? " (started by the schedule)" : ""}: ${n(r.seen)} files read, ${n(r.hashed)} hashed (${bytes(r.bytes_hashed)}), ` +
         `${Math.round(r.rate || 0)} files/s${eta}. Started ${ago(r.since)}.`
       : null,
-    kinds: (c?.kinds ?? []).map((k) => ({ kind: k.kind, line: `${n(k.files)} files · ${bytes(k.bytes)}` })),
+    kinds: (c?.kinds ?? []).map((k) => ({
+      kind: k.kind,
+      line: `${n(k.files)} files · ${bytes(k.bytes)}`
+    })),
     // The hub works the duplicates out off its own thread after each pass (claude-s21-verifier: 90 s on
     // the real F:); until then it says so, beside the last answer if it has one under the same rules.
     dups:
@@ -660,8 +722,14 @@ export function libraryView(s, { now = Date.now() } = {}) {
         ? `${n(d.sets)} sets of duplicates, ${bytes(d.wasted)} that one copy each would free` +
           `${d.private ? `, ${n(d.private)} private copies counted and not listed` : ""}` +
           `${c.finishedAt ? "" : " (of the files catalogued so far)"}.`
-        : "") + (c?.computing ? `${d ? " " : ""}Working out the duplicates of the latest pass…` : "") || null,
-    top: (d?.top ?? []).map((t) => ({ key: t.sha256, title: `${n(t.copies)} copies · ${bytes(t.size)} each`, paths: t.paths })),
+        : "") +
+        (c?.computing ? `${d ? " " : ""}Working out the duplicates of the latest pass…` : "") ||
+      null,
+    top: (d?.top ?? []).map((t) => ({
+      key: t.sha256,
+      title: `${n(t.copies)} copies · ${bytes(t.size)} each`,
+      paths: t.paths
+    })),
     csv: d?.sets && !c.computing ? "/api/estate/library.csv?root=F%3A" : null
   };
 }
@@ -673,16 +741,21 @@ export function libraryView(s, { now = Date.now() } = {}) {
 export function soleView(s, { now = Date.now() } = {}) {
   const n = (x) => (Number(x) || 0).toLocaleString();
   const ago = (iso) => `${ageLabel(now - (Date.parse(iso ?? "") || NaN))} ago`;
-  if (!s || typeof s !== "object" || s.error) return { why: s?.error ? `Cannot tell: ${s.error}.` : null, rows: [], computing: false };
+  if (!s || typeof s !== "object" || s.error)
+    return { why: s?.error ? `Cannot tell: ${s.error}.` : null, rows: [], computing: false };
   if (s.why) return { why: `${s.why}.`, rows: [], computing: false };
   const rows = (s.sources ?? []).map((x) => {
     const name = `${nameOf(x.role, x.root)}${x.attached ? "" : " (away)"}`;
-    if (x.why) return { key: x.id, name, line: `${x.why[0].toUpperCase()}${x.why.slice(1)}.`, csv: null };
-    if (x.computing && !x.last) return { key: x.id, name, line: "Working out what is only here…", csv: null };
+    if (x.why)
+      return { key: x.id, name, line: `${x.why[0].toUpperCase()}${x.why.slice(1)}.`, csv: null };
+    if (x.computing && !x.last)
+      return { key: x.id, name, line: "Working out what is only here…", csv: null };
     const c = x.computing ? x.last : x;
     // the owner's choice (2026-11-15): the headline counts each content once; repeats are said apart
     const repeats = c.to_copy.repeat_bytes ? ` (+${bytes(c.to_copy.repeat_bytes)} of repeats)` : "";
-    const cloud = c.cannot_tell.files ? ` Cannot tell for ${n(c.cannot_tell.files)} files only in the cloud (${bytes(c.cannot_tell.bytes)}).` : "";
+    const cloud = c.cannot_tell.files
+      ? ` Cannot tell for ${n(c.cannot_tell.files)} files only in the cloud (${bytes(c.cannot_tell.bytes)}).`
+      : "";
     const priv = c.private ? ` ${n(c.private)} private files counted, not listed.` : "";
     return {
       key: x.id,
@@ -727,27 +800,36 @@ function copyLine(c) {
     k.changed ? `${n(k.changed)} changed since the plan (re-plan to copy them)` : "",
     k.cloud_only ? `${n(k.cloud_only)} only in the cloud` : "",
     k.unreadable ? `${n(k.unreadable)} could not be read` : "",
-    k.unsafe_name ? `${n(k.unsafe_name)} with a name robocopy would read as a switch (rename them)` : "",
+    k.unsafe_name
+      ? `${n(k.unsafe_name)} with a name robocopy would read as a switch (rename them)`
+      : "",
     k.repeats_unplaced ? `${n(k.repeats_unplaced)} repeats of a file not placed` : ""
   ].filter(Boolean);
   return `Last copy of ${l.source}: ${l.outcome}${l.why ? ` (${l.why})` : ""}. ${said.join(", ")}.`;
 }
 export function planView(s) {
   const n = (x) => (Number(x) || 0).toLocaleString();
-  if (!s || typeof s !== "object" || s.error) return { why: s?.error ? `Cannot plan: ${s.error}.` : null, cards: [] };
+  if (!s || typeof s !== "object" || s.error)
+    return { why: s?.error ? `Cannot plan: ${s.error}.` : null, cards: [] };
   if (s.why) return { why: `${s.why}.`, cards: [] };
-  const free = s.free_bytes == null ? "free space unknown" : `${bytes(s.free_bytes)} free on ${s.target}`;
+  const free =
+    s.free_bytes == null ? "free space unknown" : `${bytes(s.free_bytes)} free on ${s.target}`;
   const cards = (s.sources ?? []).map((x) => {
     const name = `${x.source}${x.attached ? "" : " (away)"}`;
     if (x.never) return { key: x.id, name, line: "Never proposed (your policy).", raise: false };
-    if (x.why) return { key: x.id, name, line: `${x.why[0].toUpperCase()}${x.why.slice(1)}.`, raise: false };
+    if (x.why)
+      return { key: x.id, name, line: `${x.why[0].toUpperCase()}${x.why.slice(1)}.`, raise: false };
     if (x.computing) return { key: x.id, name, line: "Working out the plan…", raise: false };
     const left = Object.entries(x.excluded ?? {})
       .map(([rule, e]) => `${rule} ${n(e.files)} files, ${bytes(e.bytes)}`)
       .join("; ");
     const parts = [
       `Copy ${n(x.copy.files)} files, ${bytes(x.copy.bytes)} to ${s.target}\\${x.folder.replace("/", "\\")}.`,
-      x.fits == null ? `Cannot tell if it fits (${free}).` : x.fits ? `Fits (${free}).` : `Does not fit (${free}).`,
+      x.fits == null
+        ? `Cannot tell if it fits (${free}).`
+        : x.fits
+          ? `Fits (${free}).`
+          : `Does not fit (${free}).`,
       x.repeats.files ? `${n(x.repeats.files)} repeats copied once.` : "",
       x.renames ? `${n(x.renames)} names already on ${s.target} get "(from ${x.source})".` : "",
       left ? `Left out: ${left}.` : "",
@@ -767,7 +849,12 @@ export function planView(s) {
     };
   });
   return {
-    why: s.governance_ok === false ? "The governance log does not verify: nothing can be raised until it does." : cards.length ? null : "Nothing to plan yet.",
+    why:
+      s.governance_ok === false
+        ? "The governance log does not verify: nothing can be raised until it does."
+        : cards.length
+          ? null
+          : "Nothing to plan yet.",
     cards,
     copying: copyLine(s.copy),
     stop: Boolean(s.copy?.running),
@@ -781,7 +868,12 @@ export function planView(s) {
 // and the view must render that as "cannot tell" rather than as an estate with nothing in it.
 export function estateView(fold, { now = Date.now(), reason = null } = {}) {
   if (!fold || typeof fold !== "object" || !fold.machines)
-    return { reachable: false, empty: false, reason: reason ?? "the hub did not answer", machines: [] };
+    return {
+      reachable: false,
+      empty: false,
+      reason: reason ?? "the hub did not answer",
+      machines: []
+    };
   const matrix = applicationMatrix(fold);
   const machines = machineCards(fold, { now });
   return {

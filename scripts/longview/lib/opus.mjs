@@ -13,8 +13,22 @@ import { appendLedger, writeStatus } from "./ledger.mjs";
 import { evidenceForWithSources } from "./retrieve.mjs";
 import { buildArcs, arcsForChapter, arcBriefs } from "./arcs.mjs";
 import { CHALLENGER_METHODS } from "./edition.mjs";
-import { knownSids, shownSids, checkCitations, stripInvalidCitations, allowedBlock } from "./citations.mjs";
-import { BOOK_ERA_METHOD, chunkTag, eraCounts, eraOutline, loadEras, scopeChunks, sessionIndex } from "./eras.mjs";
+import {
+  knownSids,
+  shownSids,
+  checkCitations,
+  stripInvalidCitations,
+  allowedBlock
+} from "./citations.mjs";
+import {
+  BOOK_ERA_METHOD,
+  chunkTag,
+  eraCounts,
+  eraOutline,
+  loadEras,
+  scopeChunks,
+  sessionIndex
+} from "./eras.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const prompt = (name) =>
@@ -209,7 +223,8 @@ async function buildOutline(interrupted) {
       // V3: chapters the book must contain (C0 had no machines, no dual brain) — added
       // deterministically, never left to the model.
       for (const fc of part.forced_chapters || [])
-        if (!part.chapters.some((c) => c.forced === fc.forced)) part.chapters.push({ ...fc, n: nextChapter++ });
+        if (!part.chapters.some((c) => c.forced === fc.forced))
+          part.chapters.push({ ...fc, n: nextChapter++ });
       // Cohesion contract (enforced deterministically, not asked of the model):
       // every part closes with a Reflection chapter grounded in the post-graph
       // session reviews — the "greater than the sum" interludes of the journey.
@@ -329,7 +344,9 @@ function knownSessionIds() {
   };
   let superseded = [];
   try {
-    superseded = fs.readdirSync(stateDir("superseded")).filter((f) => f.endsWith(".json") && !f.endsWith(".meta.json"));
+    superseded = fs
+      .readdirSync(stateDir("superseded"))
+      .filter((f) => f.endsWith(".json") && !f.endsWith(".meta.json"));
   } catch {
     /* none */
   }
@@ -338,7 +355,10 @@ function knownSessionIds() {
     quarantined: (read(stateDir("quarantine.json"), {}) || {}).sids || [],
     superseded
   });
-  if (!KNOWN.size) throw new Error("T-031: no known session ids (inventory.json empty or unreadable) — refusing to write cited prose");
+  if (!KNOWN.size)
+    throw new Error(
+      "T-031: no known session ids (inventory.json empty or unreadable) — refusing to write cited prose"
+    );
   return KNOWN;
 }
 
@@ -402,13 +422,17 @@ export function sectionGate(text, arcSids = [], allowed = null) {
       .toLowerCase()
   );
   // T-031: never demand an arc sid the section may not cite (unknown / quarantined).
-  const arcSet = new Set(arcSids.map((s) => s.slice(0, 8).toLowerCase()).filter((s) => !allowed || allowed.has(s)));
+  const arcSet = new Set(
+    arcSids.map((s) => s.slice(0, 8).toLowerCase()).filter((s) => !allowed || allowed.has(s))
+  );
   const hitsArc = arcSet.size ? citedSids.some((s) => arcSet.has(s)) : true;
   const errs = [];
   if (words < 400) errs.push(`too short (${words} words; need 650-950)`);
   if (words > 1300) errs.push(`too long (${words} words; need 650-950)`);
   if (cites < 4)
-    errs.push(`only ${cites} inline citation(s); need 5-9 distinct — (sid: …) from your allowed list, or (concept: X) / (doc: name)`);
+    errs.push(
+      `only ${cites} inline citation(s); need 5-9 distinct — (sid: …) from your allowed list, or (concept: X) / (doc: name)`
+    );
   const bad = allowed ? checkCitations(text, allowed).invalid : [];
   if (bad.length)
     errs.push(
@@ -638,7 +662,9 @@ export async function runOpus({ interrupted = () => false } = {}) {
       if (stripped.removed.length) {
         best = stripped.text;
         bestGate = sectionGate(best, arcSids, allowed);
-        console.log(`[opus] ${s.id} removed ${stripped.removed.length} citation(s) to ids not in its evidence`);
+        console.log(
+          `[opus] ${s.id} removed ${stripped.removed.length} citation(s) to ids not in its evidence`
+        );
       }
       fs.writeFileSync(file, best);
       // Benny Record provenance: WHAT went into this section — the lineage edge.
@@ -858,8 +884,17 @@ function assembleBook(outline) {
   const book = parts.join("\n\n");
   fs.writeFileSync(opusDir("THE-AI-VAMPIRE.md"), book);
   const unknownAfter = checkCitations(book, known).invalid.length;
-  appendLedger({ phase: "opus", artifact: "citation_audit", ok: unknownAfter === 0, ...audit, unknown_after: unknownAfter, known: known.size });
+  appendLedger({
+    phase: "opus",
+    artifact: "citation_audit",
+    ok: unknownAfter === 0,
+    ...audit,
+    unknown_after: unknownAfter,
+    known: known.size
+  });
   if (audit.removed)
-    console.log(`[opus] citation audit: removed ${audit.removed} citation(s) to unknown sessions from ${audit.sections_with_removed} section(s)`);
+    console.log(
+      `[opus] citation audit: removed ${audit.removed} citation(s) to unknown sessions from ${audit.sections_with_removed} section(s)`
+    );
   return words;
 }
