@@ -57,8 +57,37 @@ function printCheck(c) {
   for (const p of c.problems) console.log(`  line ${p.line}${p.id ? ` (${p.id})` : ""}: ${p.problem}`);
 }
 
+// T-063: the ledger is append-only and a done line can never be corrected, so text must arrive
+// whole. When a shell splits a quoted value (12-25: `cmd //c` with escaped quotes), node gets the
+// first word with a leading quote and the rest as stray words — 56 lines lost their reason text.
+// Refuse both signs before anything is written.
+const CARRY_TEXT = ["ref", "note", "item", "signed-quote", "owner", "source", "cycle"];
+const CARRY_POSITIONALS = { check: 1, add: 0, set: 2, forward: 1 };
+function carryQuotingProblems(argv) {
+  const p = [];
+  const takesValue = new Set(CARRY_TEXT.map((n) => `--${n}`));
+  let positional = 0;
+  for (let i = 2; i < argv.length; i++) {
+    const a = argv[i];
+    if (takesValue.has(a)) {
+      const v = argv[i + 1];
+      if (typeof v === "string" && (/^["']/.test(v) || v.includes('\\"'))) p.push(`${a} value starts with a quote or holds \\" — the shell split it; pass the text as one argument`);
+      i++;
+    } else if (!a.startsWith("--")) positional++;
+  }
+  const want = CARRY_POSITIONALS[argv[1]];
+  if (want != null && positional > want) p.push(`${positional - want} stray word(s) after the command — a quoted value was split by the shell`);
+  return p;
+}
+
 function carry(sub) {
   const file = path.join(cyclesDir, "CARRY.jsonl");
+  const quoting = carryQuotingProblems(args);
+  if (quoting.length) {
+    for (const q of quoting) console.error(`✗ carry: ${q}`);
+    process.exitCode = 2;
+    return;
+  }
   if (sub === "check") {
     const c = closeCheck(readCarry(file), args[2]);
     printCheck(c);
