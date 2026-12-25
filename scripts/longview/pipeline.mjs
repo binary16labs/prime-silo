@@ -492,6 +492,18 @@ async function main() {
       console.error(`\nV8 preflight failed (${preflight.failed} check(s)) — no phase run. Fix them and re-run: node scripts/longview/cycle.mjs preflight`);
       process.exit(4);
     }
+  } else if (process.env.LONGVIEW_PREFLIGHT_RECORD) {
+    // T-060: runners that preflight separately (c4/c5 steps: no --cycle, so a failed attempt never
+    // takes the cycle slot) attach THEIR passed preflight record, so the judge's C1 can be scored.
+    try {
+      const rec = JSON.parse(fs.readFileSync(process.env.LONGVIEW_PREFLIGHT_RECORD, "utf8"));
+      const checks = rec.checks || [];
+      const failedN = Number.isFinite(rec.failed) ? rec.failed : checks.filter((c) => c.verdict === "fail").length;
+      preflight = { target: rec.target || null, ok: rec.ok === true && failedN === 0, passed: rec.passed ?? checks.length - failedN, saved: process.env.LONGVIEW_PREFLIGHT_RECORD };
+      console.log(`  preflight    : attached ${path.basename(preflight.saved)} (${preflight.passed}/${checks.length} passed)`);
+    } catch (e) {
+      console.log(`  preflight    : record not attached (${e.code || e.message})`);
+    }
   }
 
   const go = await confirm(
