@@ -17,6 +17,8 @@ import {
   THIN_BUCKET_MAX
 } from "../scripts/longview/lib/spine.mjs";
 import { selectThreads } from "../scripts/longview/lib/arcs.mjs";
+import { sessionRows } from "../scripts/longview/lib/media.mjs";
+import { publicSlice } from "../scripts/longview/lib/audience.mjs";
 
 let pass = 0;
 const check = (name, fn) => {
@@ -201,6 +203,15 @@ check("arcs: learning touchpoints never make an arc alone and are down-weighted"
   const picked = selectThreads(threads, 10).map((t) => t.key || t.th?.display || t.display);
   assert.ok(!picked.includes("learned only"));
   assert.ok(picked.some((k) => String(k).includes("learned then built")));
+});
+
+check("takeout rows are never sessions for moments, and never cross into the public slice", () => {
+  const inv = [{ id: "s1", agent: "claude", timestamp: 1, project: "prime-silo" }, { id: "t1", agent: "takeout", timestamp: 2, project: "youtube-learning" }];
+  const cards = [{ session_id: "s1", project: "prime-silo", intent: "x", concepts: [] }, { session_id: "t1", project: "youtube-learning", intent: "y", concepts: [], agent: "takeout" }];
+  assert.deepEqual(sessionRows(inv, cards).map((r) => r.sid), ["s1"]);
+  const sl = publicSlice(inv, cards);
+  assert.deepEqual([...sl.sids], ["s1"]);
+  assert.equal(sl.excluded.takeout, 1);
 });
 
 console.log(`longview_spine_test: ${pass} passed`);

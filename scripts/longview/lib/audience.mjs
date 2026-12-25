@@ -72,11 +72,13 @@ export const hostRole = (h) => ({ t480: "workstation", optimus: "desktop" })[Str
 export function publicSlice(inventory, cards, quarantined = new Set()) {
   const bySid = new Map(cards.map((c) => [String(c.session_id || ""), c]));
   const sids = new Set();
-  const excluded = { quarantined: 0, no_card: 0, not_public: 0 };
+  const excluded = { quarantined: 0, no_card: 0, not_public: 0, takeout: 0 };
   const inv = [];
   const out = [];
   for (const it of inventory || []) {
     if (quarantined.has(it.id)) { excluded.quarantined++; continue; }
+    // T-059c: private Takeout cards never cross; the public tree is woven into the public workspace.
+    if (it.agent === "takeout") { excluded.takeout++; continue; }
     const c = bySid.get(it.id);
     if (!c) { excluded.no_card++; continue; }
     if (!isPublicCard(c)) { excluded.not_public++; continue; }

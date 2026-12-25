@@ -45,7 +45,7 @@ check("publicSlice: quarantined and card-less sessions never enter; hosts become
   ];
   const s = publicSlice(inv, cards, new Set(["q3"]));
   assert.deepEqual([...s.sids], ["a1"]);
-  assert.deepEqual(s.excluded, { quarantined: 1, no_card: 1, not_public: 1 });
+  assert.deepEqual(s.excluded, { quarantined: 1, no_card: 1, not_public: 1, takeout: 0 });
   assert.equal(s.inventory[0].host, "workstation");
   assert.equal(s.inventory[0].title, null);
   assert.equal(s.cards[0].card.intent, "on the workstation");

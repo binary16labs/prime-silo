@@ -66,6 +66,7 @@ export function sessionRows(inventory, cards, quarantined = new Set()) {
   const rows = [];
   for (const it of inventory || []) {
     if (!it?.id || quarantined.has(it.id) || !Number.isFinite(it.timestamp)) continue;
+    if (it.agent === "takeout") continue; // T-059c: a Takeout card is what was watched, not a session
     const c = bySid.get(it.id);
     if (!c) continue;
     const text = [c.intent, c.project, ...(c.concepts || []), ...(c.applications || []), ...(c.capabilities || [])].join(" ");
