@@ -10,6 +10,7 @@ Phase 1 Refactor (6-Sigma):
 """
 
 import logging
+import os
 from typing import Any, Dict, List
 
 import numpy as np
@@ -75,6 +76,23 @@ async def run_safe_correlation(workspace: str) -> int:
         return link_count
 
 
+# T-062 (carry C1-10, owner 12-25: "scope as you recommend"): embedding every CodeEntity was
+# infeasible (~523k of ~535k unembedded = days at LM Studio pace). Aggressive correlation links
+# concepts to the symbols that carry meaning: classes and documentation only.
+# BENNY_CORRELATION_TYPES="Class,Documentation" (comma list) overrides; "*" = every valid type.
+DEFAULT_CORRELATION_TYPES = ("Class", "Documentation")
+
+
+def scope_symbol_types(valid_types, env=None) -> list:
+    """The symbol types aggressive correlation may embed: the scope among the types present."""
+    raw = (os.environ if env is None else env).get("BENNY_CORRELATION_TYPES", "").strip()
+    if raw == "*":
+        return list(valid_types)
+    wanted = [t.strip() for t in raw.split(",") if t.strip()] if raw else list(DEFAULT_CORRELATION_TYPES)
+    present = list(valid_types) + [t for t in ("Documentation",) if t not in valid_types]
+    return [t for t in present if t in wanted]
+
+
 @aer_tracked("aggressive_correlation")
 async def run_aggressive_correlation(
     workspace: str,
@@ -106,7 +124,10 @@ async def run_aggressive_correlation(
     from .schema_adapter import SchemaAdapter
 
     adapter = SchemaAdapter(workspace)
-    valid_types = adapter.get_valid_entity_types()
+    valid_types = scope_symbol_types(adapter.get_valid_entity_types())
+    if not valid_types:
+        logger.info("Aggressive Correlation: no in-scope symbol types in workspace=%r; skipped", workspace)
+        return 0
     type_list = ", ".join(f"'{t}'" for t in valid_types)
 
     # 1. Fetch data
