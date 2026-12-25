@@ -338,7 +338,7 @@
     {
       "command": "node scripts/estate_satellite_pull.mjs",
       "file": "scripts/estate_satellite_pull.mjs",
-      "summary": "satellite-pull — the governed satellite -> hub session pull."
+      "summary": "RETIRED 2026-12-25 — satellite sessions arrive through the merge (satellite/<host>/ingest). Refuses to run."
     },
     {
       "command": "node scripts/evidence_pack.mjs",

@@ -95,14 +95,7 @@ export const LAUNCHABLE = {
   // the satellite pull as raw SMB copy — which is exactly the uncontracted-execution
   // pattern the register exists to surface. Registering them makes the audited path the
   // default path. Neither can move data without its own human-signed step.
-  "satellite-pull": {
-    label: "Satellite → hub session pull (proposal only; sync needs a signature)",
-    script: "scripts/estate_satellite_pull.mjs",
-    node: true,
-    argv: (w) => ["scripts/estate_satellite_pull.mjs", "--workspace", w],
-    mutating: false,          // the LAUNCHABLE form proposes; --sign is out-of-band by design
-    produces: "a signed sync proposal (drift delta vs the hub estate KEL)"
-  },
+  // "satellite-pull" retired 2026-12-25 (carry C0-06): satellite sessions arrive through the merge.
   "estate-backup": {
     label: "Estate backup — content-addressed copy to the shared workspace",
     script: "scripts/estate_backup.mjs",

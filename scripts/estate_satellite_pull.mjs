@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// satellite-pull — the governed satellite -> hub session pull.
+// satellite-pull — RETIRED 2026-12-25 (see the guard below). Was: the governed satellite -> hub session pull.
 //
 // WHY THIS EXISTS. EP-N built the machinery (N4 drift, N5 approve-to-sync, N0 CAS sync,
 // N7 live register) as PURE functions with an HTTP surface, and then the ASUS was pulled
@@ -262,6 +262,18 @@ const invokedDirectly = (() => {
     .toLowerCase();
   return entry === self;
 })();
+
+// RETIRED 2026-12-25 (carry C0-06, owner: "retire ... as you recommend"): this Claude-only pull
+// landed on the old D: shuttle. Satellite sessions now arrive through the merge
+// (satellite/<host>/ingest + provenance.json). The CLI refuses to run; canonicalSid stays
+// exported for the quarantine-grain test. The file is kept (moved, never deleted) as history.
+if (invokedDirectly) {
+  console.error(
+    "estate_satellite_pull is RETIRED (2026-12-25): satellite sessions arrive through the merge " +
+      "(satellite/<host>/ingest + provenance.json). Nothing was read or copied."
+  );
+  process.exit(3);
+}
 
 if (!invokedDirectly) {
   // imported as a library — expose the pure helpers, run nothing
