@@ -15,7 +15,12 @@ import { createComparer, listRoot, rootIdentity } from "./estate_compare.mjs";
 import { everythingAdapter } from "./estate_map_files.mjs";
 import { createSoleReporter } from "./estate_sole.mjs";
 import { createCopyPlanner, readPolicy, validatePolicy } from "./estate_plan_copy.mjs";
-import { proposalRaisedEvent, loadGovernance, buildGovernance, isAuthorised } from "./governance.mjs";
+import {
+  proposalRaisedEvent,
+  loadGovernance,
+  buildGovernance,
+  isAuthorised
+} from "./governance.mjs";
 import { appendKelEvent, ulid } from "./kel.mjs";
 import { copyRefusal, startCopy } from "./estate_copy.mjs";
 import { runRecordedEvent } from "./runs.mjs";
@@ -249,13 +254,17 @@ export function createEstateApi({
           also: storeLib && homeLib ? [homeLib] : [],
           placeFor: (root) => {
             const e = entryOf(root);
-            return storeLib && !(e && (e.kind === "user" || !e.removable)) ? storeLib : (homeLib ?? storeLib);
+            return storeLib && !(e && (e.kind === "user" || !e.removable))
+              ? storeLib
+              : (homeLib ?? storeLib);
           },
           // U1: every user root is asked which of its files are only in the cloud; a drive never is
           // round 2: and a drive that holds a OneDrive root
           checkCloudOnly: cloudProbe,
           cloudOnlyFor: (root) =>
-            entryOf(root)?.kind === "user" || inOneDrive(root) || shelf().some((e) => e.in_onedrive && inside(e.root, root))
+            entryOf(root)?.kind === "user" ||
+            inOneDrive(root) ||
+            shelf().some((e) => e.in_onedrive && inside(e.root, root))
               ? cloudProbe
               : null,
           skip: store ? [store] : [],
@@ -320,13 +329,16 @@ export function createEstateApi({
     } finally {
       db?.close();
     }
-    return producer.roots().map((root) => ({ root, kind: "drive", role: null, removable: true, sections: [] }));
+    return producer
+      .roots()
+      .map((root) => ({ root, kind: "drive", role: null, removable: true, sections: [] }));
   };
   const entryOf = (root) => shelf().find((e) => e.root === root) ?? null;
   // any path inside an offered OneDrive root, whichever root it is asked through
   const inOneDrive = (p) => shelf().some((e) => e.in_onedrive && inside(p, e.root));
   // U12: or one that HOLDS such a root - reading it would walk into OneDrive
-  const touchesOneDrive = (p) => inOneDrive(p) || shelf().some((e) => e.in_onedrive && inside(e.root, p));
+  const touchesOneDrive = (p) =>
+    inOneDrive(p) || shelf().some((e) => e.in_onedrive && inside(e.root, p));
   // a read of a OneDrive root's files would download every one that is only in the cloud
   const CLOUD_READ =
     "that is in OneDrive, where reading a file that is only in the cloud downloads it: it is never compared or checked";
@@ -344,7 +356,10 @@ export function createEstateApi({
       q.current = root;
       s.done.then((r) => {
         if (q !== queue) return;
-        q.done.push({ root, ...(r.failed ? { why: r.failed } : { finished: Boolean(r.finished) }) });
+        q.done.push({
+          root,
+          ...(r.failed ? { why: r.failed } : { finished: Boolean(r.finished) })
+        });
         q.current = null;
         nextInQueue(q); // Stop's route has already cleared the queue, so a stopped pass ends here
       });
@@ -363,7 +378,12 @@ export function createEstateApi({
   // U6: WHAT IS ONLY OUTSIDE F:, per source, from the catalogues alone (stage 2 of the signed plan).
   // Every offered root but F: itself, and every catalogued drive that is away, dated.
   const TARGET = producer?.target ?? "F:"; // the one consolidation drive (signed 2026-11-15)
-  const sole = producer && createSoleReporter({ dir: path.join(path.dirname(producer.dbPath), "sole"), rules: Array.isArray(quarantine) ? quarantine : [] });
+  const sole =
+    producer &&
+    createSoleReporter({
+      dir: path.join(path.dirname(producer.dbPath), "sole"),
+      rules: Array.isArray(quarantine) ? quarantine : []
+    });
   const soleSources = () => {
     const out = shelf()
       .filter((e) => e.root !== TARGET)
@@ -371,10 +391,16 @@ export function createEstateApi({
       .filter((s) => s.db);
     const db = registry();
     try {
-      for (const r of db ? db.prepare("SELECT identity, root FROM drives WHERE attached = 0").all() : []) {
-        const f = [storeLib, homeLib].filter(Boolean).map((d) => libraryPathFor(d, r.identity)).find((x) => fs.existsSync(x));
+      for (const r of db
+        ? db.prepare("SELECT identity, root FROM drives WHERE attached = 0").all()
+        : []) {
+        const f = [storeLib, homeLib]
+          .filter(Boolean)
+          .map((d) => libraryPathFor(d, r.identity))
+          .find((x) => fs.existsSync(x));
         // round 2: one line per catalogue - an away drive that is also attached is not listed twice
-        if (f && !out.some((s) => path.resolve(s.db) === path.resolve(f))) out.push({ root: r.root, role: null, attached: false, db: f });
+        if (f && !out.some((s) => path.resolve(s.db) === path.resolve(f)))
+          out.push({ root: r.root, role: null, attached: false, db: f });
       }
     } finally {
       db?.close();
@@ -385,10 +411,26 @@ export function createEstateApi({
   // U7: THE COPY PLAN. Per source, what would be added to F: and where, from the catalogues alone;
   // raised as a governance proposal that only the owner signs (gov_sign). The policy file is the
   // owner's; the target can never leave the signed drive.
-  const policyFile = producer?.policyFile ?? fileURLToPath(new URL("../../../coordination/estate/storage-policy.json", import.meta.url));
+  const policyFile =
+    producer?.policyFile ??
+    fileURLToPath(new URL("../../../coordination/estate/storage-policy.json", import.meta.url));
   const govFile = () => producer?.governanceLog ?? governanceLogPath().file;
-  const planner = producer && createCopyPlanner({ dir: path.join(path.dirname(producer.dbPath), "plans"), rules: Array.isArray(quarantine) ? quarantine : [] });
-  const ROLE_NAME = { downloads: "Downloads", onedrive: "OneDrive", documents: "Documents", desktop: "Desktop", pictures: "Pictures", music: "Music", videos: "Videos", added: "Added" };
+  const planner =
+    producer &&
+    createCopyPlanner({
+      dir: path.join(path.dirname(producer.dbPath), "plans"),
+      rules: Array.isArray(quarantine) ? quarantine : []
+    });
+  const ROLE_NAME = {
+    downloads: "Downloads",
+    onedrive: "OneDrive",
+    documents: "Documents",
+    desktop: "Desktop",
+    pictures: "Pictures",
+    music: "Music",
+    videos: "Videos",
+    added: "Added"
+  };
   // the owner's answer (signature 2026-11-15): the role for a user folder, else the name the owner
   // gave the drive, else its short identity - never a volume label, which can be private
   const nameFor = (s) => {
@@ -405,7 +447,11 @@ export function createEstateApi({
     const db = registry();
     try {
       for (const r of db ? db.prepare("SELECT identity, owner_name FROM drives").all() : [])
-        if (r.owner_name && !labelProblem(r.owner_name, Array.isArray(quarantine) ? quarantine : []) && path.basename(libraryPathFor(".", r.identity) ?? "", ".db") === sourceIdOf(s.db))
+        if (
+          r.owner_name &&
+          !labelProblem(r.owner_name, Array.isArray(quarantine) ? quarantine : []) &&
+          path.basename(libraryPathFor(".", r.identity) ?? "", ".db") === sourceIdOf(s.db)
+        )
           return r.owner_name.replace(/[^A-Za-z0-9 _-]+/gu, "_");
     } finally {
       db?.close();
@@ -420,12 +466,13 @@ export function createEstateApi({
     // injectable for tests (a number, or a function that may answer null = cannot tell); otherwise the drive's own answer
     const asked = typeof producer?.freeBytes === "function";
     let free = asked ? producer.freeBytes() : (producer?.freeBytes ?? null);
-    if (free == null && !asked) try {
-      const s = fs.statfsSync(/^[A-Za-z]:$/u.test(TARGET) ? `${TARGET}${path.sep}` : TARGET);
-      free = Number(s.bavail) * Number(s.bsize);
-    } catch {
-      // unknown free space is said as unknown, never as "fits"
-    }
+    if (free == null && !asked)
+      try {
+        const s = fs.statfsSync(/^[A-Za-z]:$/u.test(TARGET) ? `${TARGET}${path.sep}` : TARGET);
+        free = Number(s.bavail) * Number(s.bsize);
+      } catch {
+        // unknown free space is said as unknown, never as "fits"
+      }
     // U8: the raw events too, so a proposal says whether a HUMAN signed it (only that authorises a copy)
     const { ok: govOk, events = [] } = readKelEvents(govFile());
     const gov = { ok: govOk, ...buildGovernance(events) };
@@ -434,22 +481,48 @@ export function createEstateApi({
     const names = listed.map(nameFor);
     const seen = new Map();
     for (const nm of names) seen.set(nm.toLowerCase(), (seen.get(nm.toLowerCase()) ?? 0) + 1);
-    const sources = listed
-      .map((s, i) => {
-        const nm = seen.get(names[i].toLowerCase()) > 1 ? `${names[i]}-${sourceIdOf(s.db).slice(-8)}` : names[i];
-        const p = planner.plan({ sourceRoot: s.root, sourceName: nm, sourceDb: s.db, targetDb, policy });
-        const proposalId = p.proposal_id ?? null;
-        const prop = proposalId ? (gov.proposals ?? []).find((x) => x.id === proposalId) : null;
-        // a 5% margin: a copy that would leave F: nearly full is said not to fit
-        const fits = free == null || !p.copy ? null : p.copy.bytes <= free * 0.95;
-        // U8 round 2: authorised means the proposal is SIGNED now (a declined one stays declined, whatever
-        // is appended after it) AND the very signature that signed it was a human's. The fold's state
-        // does not ask who signed, and isAuthorised does not ask when: a human signature appended
-        // before the raise plus an agent's after it passed both separately.
-        const signedBy = prop?.state === "signed" ? events.find((x) => x.id === prop.signature?.event_id) : null;
-        return { ...p, role: s.role, attached: s.attached, fits, proposal: proposalId && { id: proposalId, state: prop?.state ?? "not raised", authorised: signedBy?.authorship === "human" && isAuthorised(events, proposalId) } };
+    const sources = listed.map((s, i) => {
+      const nm =
+        seen.get(names[i].toLowerCase()) > 1
+          ? `${names[i]}-${sourceIdOf(s.db).slice(-8)}`
+          : names[i];
+      const p = planner.plan({
+        sourceRoot: s.root,
+        sourceName: nm,
+        sourceDb: s.db,
+        targetDb,
+        policy
       });
-    return { target: TARGET, policy, free_bytes: free, governance_ok: gov.ok !== false, sources, events };
+      const proposalId = p.proposal_id ?? null;
+      const prop = proposalId ? (gov.proposals ?? []).find((x) => x.id === proposalId) : null;
+      // a 5% margin: a copy that would leave F: nearly full is said not to fit
+      const fits = free == null || !p.copy ? null : p.copy.bytes <= free * 0.95;
+      // U8 round 2: authorised means the proposal is SIGNED now (a declined one stays declined, whatever
+      // is appended after it) AND the very signature that signed it was a human's. The fold's state
+      // does not ask who signed, and isAuthorised does not ask when: a human signature appended
+      // before the raise plus an agent's after it passed both separately.
+      const signedBy =
+        prop?.state === "signed" ? events.find((x) => x.id === prop.signature?.event_id) : null;
+      return {
+        ...p,
+        role: s.role,
+        attached: s.attached,
+        fits,
+        proposal: proposalId && {
+          id: proposalId,
+          state: prop?.state ?? "not raised",
+          authorised: signedBy?.authorship === "human" && isAuthorised(events, proposalId)
+        }
+      };
+    });
+    return {
+      target: TARGET,
+      policy,
+      free_bytes: free,
+      governance_ok: gov.ok !== false,
+      sources,
+      events
+    };
   };
 
   // U8: THE SIGNED COPY - one at a time, off the hub's thread. Its state rides on GET /library/plan.
@@ -458,7 +531,12 @@ export function createEstateApi({
   // every pass - the button, Catalogue my data's queue, the schedule - starts here: while a copy writes
   // to F:, F: is not catalogued (it would read the staging folder and half a copy; round 1 note)
   function startPass(root, opts) {
-    return copying && root === TARGET ? { started: false, reason: `${TARGET} is being copied onto: catalogue it when the copy ends` } : librarian.start(root, opts);
+    return copying && root === TARGET
+      ? {
+          started: false,
+          reason: `${TARGET} is being copied onto: catalogue it when the copy ends`
+        }
+      : librarian.start(root, opts);
   }
   const copyState = () => ({
     running: copying && { run_id: copying.run_id, source: copying.source, ...copying.progress },
@@ -476,8 +554,12 @@ export function createEstateApi({
     } catch {
       // no list: the refusal says it does not match
     }
-    const raised = all.events.find((x) => x.type === "proposal_raised" && x.subject?.id === `proposal:${p.proposal?.id}`);
-    const claimed = (raised?.payload?.evidence ?? []).find((x) => String(x).startsWith("digest:"))?.slice(7) ?? null;
+    const raised = all.events.find(
+      (x) => x.type === "proposal_raised" && x.subject?.id === `proposal:${p.proposal?.id}`
+    );
+    const claimed =
+      (raised?.payload?.evidence ?? []).find((x) => String(x).startsWith("digest:"))?.slice(7) ??
+      null;
     const why = copyRefusal({
       machine: producer.machine,
       writer: producer.copyWriter,
@@ -491,7 +573,11 @@ export function createEstateApi({
       free: all.free_bytes,
       target: TARGET
     });
-    if (why) return [String(producer.machine).toLowerCase() !== (producer.copyWriter ?? "t480") ? 403 : 409, { error: why }];
+    if (why)
+      return [
+        String(producer.machine).toLowerCase() !== (producer.copyWriter ?? "t480") ? 403 : 409,
+        { error: why }
+      ];
     const run_id = `copy-${ulid()}`;
     const job = {
       items: items.map((l) => JSON.parse(l)),
@@ -502,18 +588,38 @@ export function createEstateApi({
       recordFile: path.join(storeLib ?? homeLib, "copies", `${run_id}.jsonl`)
     };
     const run = { run_id, source: p.source, progress: {} };
-    const handle = startCopy(job, { inline: producer.copyWith ?? null, onProgress: (x) => (run.progress = x) });
+    const handle = startCopy(job, {
+      inline: producer.copyWith ?? null,
+      onProgress: (x) => (run.progress = x)
+    });
     copying = Object.assign(run, { stop: handle.stop });
     const finish = (r) => {
       // one run record: what ran, under which proposal, and counts - never a path
       const outcome = r.outcome ?? "failed";
       try {
-        appendKelEvent(govFile(), runRecordedEvent({ runId: run_id, machine: producer.machine, task: "estate.copy", proposalId: p.proposal.id, outcome, detail: { counts: r.counts ?? null } }));
+        appendKelEvent(
+          govFile(),
+          runRecordedEvent({
+            runId: run_id,
+            machine: producer.machine,
+            task: "estate.copy",
+            proposalId: p.proposal.id,
+            outcome,
+            detail: { counts: r.counts ?? null }
+          })
+        );
       } catch {
         // the copy happened; a ledger that cannot be written is said in the last result
         r.ledger = "not recorded";
       }
-      lastCopy = { run_id, source: p.source, outcome, counts: r.counts ?? null, ...(r.why ? { why: r.why } : {}), ...(r.ledger ? { ledger: r.ledger } : {}) };
+      lastCopy = {
+        run_id,
+        source: p.source,
+        outcome,
+        counts: r.counts ?? null,
+        ...(r.why ? { why: r.why } : {}),
+        ...(r.ledger ? { ledger: r.ledger } : {})
+      };
       copying = null;
     };
     handle.done.then(finish, (e) => finish({ outcome: "failed", why: String(e?.message || e) }));
@@ -716,7 +822,10 @@ export function createEstateApi({
                         .find((f) => fs.existsSync(f));
                 if (!db || !fs.existsSync(db))
                   return storeLib && !fs.existsSync(storeLib)
-                    ? { unknown: "the estate store is not attached, so its catalogues cannot be read" }
+                    ? {
+                        unknown:
+                          "the estate store is not attached, so its catalogues cannot be read"
+                      }
                     : { at: null };
                 const at = finishedAtOf(db);
                 return at ? { at } : { unknown: "its catalogue has never finished" };
@@ -821,13 +930,27 @@ export function createEstateApi({
 
       const offer = shelf();
       const roots = offer.map((e) => e.root);
-      if (rest === "/library/plan" || rest === "/library/plan/raise" || rest === "/library/policy" || rest === "/library/copy" || rest === "/library/copy/stop") {
+      if (
+        rest === "/library/plan" ||
+        rest === "/library/plan/raise" ||
+        rest === "/library/policy" ||
+        rest === "/library/copy" ||
+        rest === "/library/copy/stop"
+      ) {
         if (!Array.isArray(quarantine)) return sendJson(res, 412, { error: NO_POLICY });
         if (req.method === "GET" && rest === "/library/plan") {
           const { events, ...all } = planAll();
-          return sendJson(res, 200, { ...all, sources: all.sources.map(({ items_file, key, ...x }) => x), copy: copyState() });
+          return sendJson(res, 200, {
+            ...all,
+            sources: all.sources.map(({ items_file, key, ...x }) => x),
+            copy: copyState()
+          });
         }
-        if (req.method !== "POST") return sendJson(res, 405, { error: "GET /library/plan, POST /library/plan/raise, /library/policy, /library/copy or /library/copy/stop" });
+        if (req.method !== "POST")
+          return sendJson(res, 405, {
+            error:
+              "GET /library/plan, POST /library/plan/raise, /library/policy, /library/copy or /library/copy/stop"
+          });
         // U8: Stop ends the run between batches; what was placed stays placed, and a re-run resumes
         if (rest === "/library/copy/stop") {
           if (!copying) return sendJson(res, 409, { error: "no copy is running" });
@@ -843,7 +966,10 @@ export function createEstateApi({
             if (rest === "/library/policy") {
               let next;
               try {
-                next = validatePolicy({ ...readPolicy(policyFile, { target: TARGET }), ...b, target: TARGET }, { target: TARGET });
+                next = validatePolicy(
+                  { ...readPolicy(policyFile, { target: TARGET }), ...b, target: TARGET },
+                  { target: TARGET }
+                );
               } catch (e) {
                 return sendJson(res, 400, { error: e.message });
               }
@@ -851,19 +977,39 @@ export function createEstateApi({
               fs.writeFileSync(policyFile, `${JSON.stringify(next, null, 2)}\n`);
               // each edit is logged, beside the owner's other decisions
               fs.mkdirSync(path.dirname(producer.dbPath), { recursive: true });
-              fs.appendFileSync(path.join(path.dirname(producer.dbPath), "policy-changes.jsonl"), `${JSON.stringify({ at: new Date().toISOString(), policy: next })}\n`);
+              fs.appendFileSync(
+                path.join(path.dirname(producer.dbPath), "policy-changes.jsonl"),
+                `${JSON.stringify({ at: new Date().toISOString(), policy: next })}\n`
+              );
               return sendJson(res, 200, { policy: next });
             }
             // RAISE, never sign: an agent or the hub may put a plan forward; only the owner signs
             const p = planAll().sources.find((x) => x.id === b.source);
             if (!p) return sendJson(res, 404, { error: "no plan for that source" });
-            if (!p.digest) return sendJson(res, 409, { error: p.why || (p.never ? "this source is never proposed" : "the plan is still being worked out") });
-            if (!p.copy.files) return sendJson(res, 409, { error: "nothing to copy: F: already holds everything here" });
-            if (p.fits === false) return sendJson(res, 409, { error: `it does not fit on ${TARGET}: free space first` });
-            if (p.fits == null) return sendJson(res, 409, { error: `${TARGET}'s free space cannot be read, so whether it fits is unknown` });
+            if (!p.digest)
+              return sendJson(res, 409, {
+                error:
+                  p.why ||
+                  (p.never ? "this source is never proposed" : "the plan is still being worked out")
+              });
+            if (!p.copy.files)
+              return sendJson(res, 409, {
+                error: "nothing to copy: F: already holds everything here"
+              });
+            if (p.fits === false)
+              return sendJson(res, 409, {
+                error: `it does not fit on ${TARGET}: free space first`
+              });
+            if (p.fits == null)
+              return sendJson(res, 409, {
+                error: `${TARGET}'s free space cannot be read, so whether it fits is unknown`
+              });
             const file = govFile();
             const gov = loadGovernance(file);
-            if (gov.ok === false) return sendJson(res, 409, { error: `governance chain is broken at line ${gov.badLine}; refusing to append` });
+            if (gov.ok === false)
+              return sendJson(res, 409, {
+                error: `governance chain is broken at line ${gov.badLine}; refusing to append`
+              });
             if ((gov.proposals ?? []).some((x) => x.id === p.proposal.id))
               return sendJson(res, 409, { error: "already raised", proposal: p.proposal });
             const gb = (p.copy.bytes / 1e9).toFixed(1);
@@ -876,7 +1022,13 @@ export function createEstateApi({
               rationale:
                 "Content only outside F:, from the catalogues (U6). Add-only under the signed consolidation plan: " +
                 "nothing at the source is touched, a name already on F: becomes a visible rename, and U8 reads every copy back and checks it.",
-              evidence: [`digest:${p.digest}`, `files:${p.copy.files}`, `bytes:${p.copy.bytes}`, `repeats:${p.repeats.files}`, `renames:${p.renames}`],
+              evidence: [
+                `digest:${p.digest}`,
+                `files:${p.copy.files}`,
+                `bytes:${p.copy.bytes}`,
+                `repeats:${p.repeats.files}`,
+                `renames:${p.renames}`
+              ],
               cost: { files: p.copy.files, bytes: p.copy.bytes },
               reversible: true
             });
@@ -887,26 +1039,44 @@ export function createEstateApi({
               : sendJson(res, 201, { proposal: { id: p.proposal.id, state: "open" } });
           })
           .catch((e) => {
-            if (!res.headersSent) sendJson(res, 500, { error: `${rest === "/library/policy" ? "the policy could not be saved" : rest === "/library/copy" ? "the copy could not be started" : "the plan could not be raised"}: ${e?.message || e}` });
+            if (!res.headersSent)
+              sendJson(res, 500, {
+                error: `${rest === "/library/policy" ? "the policy could not be saved" : rest === "/library/copy" ? "the copy could not be started" : "the plan could not be raised"}: ${e?.message || e}`
+              });
           });
         return;
       }
       if (req.method === "GET" && (rest === "/library/sole" || rest === "/library/sole.csv")) {
         if (!Array.isArray(quarantine)) return sendJson(res, 412, { error: NO_POLICY });
         const targetDb = librarian.dbFor(TARGET);
-        if (!targetDb) return sendJson(res, 200, { target: TARGET, why: `${TARGET} is not attached`, sources: [] });
+        if (!targetDb)
+          return sendJson(res, 200, {
+            target: TARGET,
+            why: `${TARGET} is not attached`,
+            sources: []
+          });
         // round 2: never F: against itself, whatever a stale registry says
-        const sources = soleSources().filter((s) => path.resolve(s.db) !== path.resolve(targetDb)).map((s) => ({
-          role: s.role,
-          attached: s.attached,
-          ...sole.report({ sourceRoot: s.root, sourceDb: s.db, targetDb })
-        }));
-        if (rest === "/library/sole") return sendJson(res, 200, { target: TARGET, sources: sources.map(({ csv, ...x }) => ({ ...x, listed: Boolean(csv) })) });
+        const sources = soleSources()
+          .filter((s) => path.resolve(s.db) !== path.resolve(targetDb))
+          .map((s) => ({
+            role: s.role,
+            attached: s.attached,
+            ...sole.report({ sourceRoot: s.root, sourceDb: s.db, targetDb })
+          }));
+        if (rest === "/library/sole")
+          return sendJson(res, 200, {
+            target: TARGET,
+            sources: sources.map(({ csv, ...x }) => ({ ...x, listed: Boolean(csv) }))
+          });
         // round 2: by the catalogue's id, never by a letter two drives can share
         const want = new URL(req.url, "http://localhost").searchParams.get("source");
         const csv = sources.find((s) => s.id === want)?.csv;
-        if (!csv || !fs.existsSync(csv)) return sendJson(res, 404, { error: "no list for that source yet" });
-        res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="only-outside-F-${want}.csv"` });
+        if (!csv || !fs.existsSync(csv))
+          return sendJson(res, 404, { error: "no list for that source yet" });
+        res.writeHead(200, {
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": `attachment; filename="only-outside-F-${want}.csv"`
+        });
         return void fs.createReadStream(csv).pipe(res);
       }
       if (req.method === "GET" && rest === "/library") {
@@ -1046,7 +1216,8 @@ export function createEstateApi({
             const paths = (Array.isArray(b.paths) ? b.paths : [b.path]).filter(
               (x) => typeof x === "string" && x
             );
-            if (inOneDrive(root) || paths.some(touchesOneDrive)) return sendJson(res, 400, { error: CLOUD_READ });
+            if (inOneDrive(root) || paths.some(touchesOneDrive))
+              return sendJson(res, 400, { error: CLOUD_READ });
             if (!paths.length) return sendJson(res, 400, { error: "path (or paths) is required" });
             const r = await librarian.check(root, { paths });
             // the answer's own figure, counting BOTH channels: paths the rules kept the walk out of
@@ -1090,7 +1261,9 @@ export function createEstateApi({
       readBody(req).then((b) => {
         // U1: Windows' own folders are never offered, and asked for directly they are refused by name
         if (!roots.includes(b.root) && forbiddenRoot(b.root))
-          return sendJson(res, 400, { error: `${b.root} is Windows' own, not the owner's data: never catalogued` });
+          return sendJson(res, 400, {
+            error: `${b.root} is Windows' own, not the owner's data: never catalogued`
+          });
         if (!roots.includes(b.root))
           return sendJson(res, 400, { error: "root must be one this machine offers", roots });
         const r = startPass(b.root);
@@ -1151,7 +1324,8 @@ export function createEstateApi({
             roots
           });
         // round 2: either side - a target with no catalogue is walked and its files hashed
-        if (touchesOneDrive(b.from) || touchesOneDrive(b.to)) return sendJson(res, 400, { error: CLOUD_READ });
+        if (touchesOneDrive(b.from) || touchesOneDrive(b.to))
+          return sendJson(res, 400, { error: CLOUD_READ });
         // one inside the other would list the same files on both sides (claude-s20-verifier)
         const key = (r) => {
           const k = path.resolve(`${r}${path.sep}`);

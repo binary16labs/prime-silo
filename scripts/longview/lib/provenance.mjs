@@ -44,7 +44,8 @@ export function dedupeSessions(sessions, quarantined = new Set(), hasCard = () =
   for (const g of groups.values()) {
     if (g.length > 1 && g.some((s) => quarantined.has(s.id))) {
       for (const s of g)
-        if (!quarantined.has(s.id)) dropped.push({ id: s.id, kept: null, reason: "copy_of_quarantined" });
+        if (!quarantined.has(s.id))
+          dropped.push({ id: s.id, kept: null, reason: "copy_of_quarantined" });
       continue; // the quarantined id itself is filtered later as usual
     }
     g.sort(
@@ -97,7 +98,10 @@ export function promptVersion(dir) {
   const h = crypto.createHash("sha1");
   let files = [];
   try {
-    files = fs.readdirSync(dir).filter((f) => f.endsWith(".md")).sort();
+    files = fs
+      .readdirSync(dir)
+      .filter((f) => f.endsWith(".md"))
+      .sort();
   } catch {
     return null;
   }

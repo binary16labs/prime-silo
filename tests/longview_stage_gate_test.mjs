@@ -6,8 +6,16 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { checkPhase, PHASES_WITH_CONTRACTS } from "../scripts/longview/lib/phase_gate.mjs";
-import { runtimePython, runtimeEnv, checkRuntimePython } from "../scripts/longview/lib/runtime_py.mjs";
-import { repairMarkdown, mermaidBlocks, fallbackDiagrams } from "../scripts/longview/lib/md_fences.mjs";
+import {
+  runtimePython,
+  runtimeEnv,
+  checkRuntimePython
+} from "../scripts/longview/lib/runtime_py.mjs";
+import {
+  repairMarkdown,
+  mermaidBlocks,
+  fallbackDiagrams
+} from "../scripts/longview/lib/md_fences.mjs";
 import { checkModelPins, pinLabel } from "../scripts/longview/lib/model_pin.mjs";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -35,7 +43,11 @@ g = run(
   ],
   { "S.md": fresh, "S.pdf": fresh }
 );
-assert.equal(g.verdict, "fail", "C0 sad: PDF diagram gate exit 1 must fail even with files present");
+assert.equal(
+  g.verdict,
+  "fail",
+  "C0 sad: PDF diagram gate exit 1 must fail even with files present"
+);
 assert.match(g.problem, /exit 1/);
 
 // ── 2. Silence is not success. ──
@@ -44,7 +56,10 @@ assert.equal(g.verdict, "fail", "no ledger result = the phase never said what ha
 assert.match(g.problem, /no result/);
 g = run("code", [{ ts: at(-90), phase: "code", ok: true }]);
 assert.equal(g.verdict, "fail", "a PREVIOUS run's ok must not pass this run");
-g = run("code", [{ ts: at(-90), phase: "code", ok: false }, { ts: at(2), phase: "code", ok: true }]);
+g = run("code", [
+  { ts: at(-90), phase: "code", ok: false },
+  { ts: at(2), phase: "code", ok: true }
+]);
 assert.equal(g.verdict, "pass", "this run's ok passes");
 assert.equal(g.contract, "outputs");
 
@@ -66,15 +81,48 @@ assert.equal(g.verdict, "warn", "a failed code-graph refresh is recorded, not fa
 assert.match(g.warnings.join(), /code graph refresh/);
 
 // ── 4. Book (opus): crashes fail; kept-best-draft is a recorded warning. ──
-const cov = (o = {}) => ({ ts: at(170), phase: "opus", artifact: "coverage", sections_missing: 0, citation_coverage: 0.5, ok: true, ...o });
-const sec = (id, o = {}) => ({ ts: at(5), phase: "opus", artifact: `section:${id}`, ok: true, ...o });
+const cov = (o = {}) => ({
+  ts: at(170),
+  phase: "opus",
+  artifact: "coverage",
+  sections_missing: 0,
+  citation_coverage: 0.5,
+  ok: true,
+  ...o
+});
+const sec = (id, o = {}) => ({
+  ts: at(5),
+  phase: "opus",
+  artifact: `section:${id}`,
+  ok: true,
+  ...o
+});
 // T-031: assembly writes a citation audit; every assembled-book fixture carries one.
-const aud = (o = {}) => ({ ts: at(171), phase: "opus", artifact: "citation_audit", ok: true, cited: 12, removed: 0, sections_with_removed: 0, unknown_after: 0, known: 400, ...o });
+const aud = (o = {}) => ({
+  ts: at(171),
+  phase: "opus",
+  artifact: "citation_audit",
+  ok: true,
+  cited: 12,
+  removed: 0,
+  sections_with_removed: 0,
+  unknown_after: 0,
+  known: 400,
+  ...o
+});
 assert.equal(run("opus", [sec("a"), sec("b"), cov(), aud()], { "B.md": fresh }).verdict, "pass");
-g = run("opus", [sec("a"), sec("b", { ok: false, gate_errors: ["cites<6"] }), cov(), aud()], { "B.md": fresh });
-assert.equal(g.verdict, "warn", "gate-failed sections never stop the run (thresholds are Y2's, signed)");
+g = run("opus", [sec("a"), sec("b", { ok: false, gate_errors: ["cites<6"] }), cov(), aud()], {
+  "B.md": fresh
+});
+assert.equal(
+  g.verdict,
+  "warn",
+  "gate-failed sections never stop the run (thresholds are Y2's, signed)"
+);
 assert.deepEqual(g.checks.find((c) => c.check === "section quality gate").sections, ["b"]);
-g = run("opus", [sec("a"), sec("b", { ok: false, error: "LLM deadline" }), cov(), aud()], { "B.md": fresh });
+g = run("opus", [sec("a"), sec("b", { ok: false, error: "LLM deadline" }), cov(), aud()], {
+  "B.md": fresh
+});
 assert.equal(g.verdict, "fail", "a crashed section fails");
 g = run("opus", [sec("a")], { "B.md": fresh });
 assert.equal(g.verdict, "fail", "no coverage record = not assembled");
@@ -87,22 +135,40 @@ assert.equal(g.verdict, "fail", "no book markdown fails");
 
 // ── 4b. T-031 citations: a book citing a session that exists nowhere is not evidence. ──
 g = run("opus", [sec("a"), cov()], { "B.md": fresh });
-assert.equal(g.verdict, "fail", "assembled without a citation audit must fail (old code never checked)");
+assert.equal(
+  g.verdict,
+  "fail",
+  "assembled without a citation audit must fail (old code never checked)"
+);
 assert.match(g.problem, /citation audit/);
 g = run("opus", [sec("a"), cov(), aud({ ok: false, unknown_after: 3 })], { "B.md": fresh });
 assert.equal(g.verdict, "fail", "an unknown id left in the book is a HARD fail");
 assert.match(g.problem, /3 cited session id/);
-g = run("opus", [sec("a"), cov(), aud({ removed: 5, sections_with_removed: 2 })], { "B.md": fresh });
+g = run("opus", [sec("a"), cov(), aud({ removed: 5, sections_with_removed: 2 })], {
+  "B.md": fresh
+});
 assert.equal(g.verdict, "warn", "removed invented ids are recorded, never silent");
 assert.match(g.warnings.join(), /5 citation\(s\) to unknown sessions dropped from 2 section/);
-g = run("opus", [sec("a", { removed_sids: 2 }), sec("b", { removed_sids: 1 }), cov(), aud()], { "B.md": fresh });
+g = run("opus", [sec("a", { removed_sids: 2 }), sec("b", { removed_sids: 1 }), cov(), aud()], {
+  "B.md": fresh
+});
 assert.equal(g.verdict, "warn");
 assert.match(g.warnings.join(), /3 citation\(s\) outside a section's evidence/);
 
 // ── 5. Book PDF. ──
-assert.equal(run("pdf", [{ ts: at(1), phase: "pdf", ok: true, bytes: 9e6 }], { "B.pdf": fresh }).verdict, "pass");
-assert.equal(run("pdf", [{ ts: at(1), phase: "pdf", ok: false, error: "no assembled book" }]).verdict, "fail");
-assert.equal(run("pdf", [{ ts: at(1), phase: "pdf", ok: true }], {}).verdict, "fail", "ok:true but no file");
+assert.equal(
+  run("pdf", [{ ts: at(1), phase: "pdf", ok: true, bytes: 9e6 }], { "B.pdf": fresh }).verdict,
+  "pass"
+);
+assert.equal(
+  run("pdf", [{ ts: at(1), phase: "pdf", ok: false, error: "no assembled book" }]).verdict,
+  "fail"
+);
+assert.equal(
+  run("pdf", [{ ts: at(1), phase: "pdf", ok: true }], {}).verdict,
+  "fail",
+  "ok:true but no file"
+);
 
 // ── 6. Any phase: a recorded phase_error fails; exit code still counts. ──
 g = run("map", [{ ts: at(3), phase: "map", action: "phase_error", error: "boom" }]);
@@ -110,12 +176,20 @@ assert.equal(g.verdict, "fail");
 assert.equal(run("map", []).verdict, "pass", "no contract → exit code decides");
 assert.equal(run("map", []).contract, "exit-code only");
 assert.equal(run("map", [], {}, false).verdict, "fail");
-assert.equal(run("sad", sadOk, { "S.md": fresh, "S.pdf": fresh }, false).verdict, "fail", "non-zero exit always fails");
-for (const id of ["code", "enrich", "sad", "opus", "pdf"]) assert.ok(PHASES_WITH_CONTRACTS.includes(id), id);
+assert.equal(
+  run("sad", sadOk, { "S.md": fresh, "S.pdf": fresh }, false).verdict,
+  "fail",
+  "non-zero exit always fails"
+);
+for (const id of ["code", "enrich", "sad", "opus", "pdf"])
+  assert.ok(PHASES_WITH_CONTRACTS.includes(id), id);
 
 // ── 7. One python: override → bundle → PATH (flagged). ──
 const W = { APPDATA: "C:\\A" };
-assert.equal(runtimePython({ env: { ...W, PRIME_SILO_RUNTIME_PY: "X:\\py.exe" } }).source, "PRIME_SILO_RUNTIME_PY");
+assert.equal(
+  runtimePython({ env: { ...W, PRIME_SILO_RUNTIME_PY: "X:\\py.exe" } }).source,
+  "PRIME_SILO_RUNTIME_PY"
+);
 let rp = runtimePython({ env: W, exists: () => true });
 assert.equal(rp.source, "runtime-bundle");
 assert.ok(rp.py.includes("runtime-bundle"));
@@ -134,7 +208,10 @@ const bad = checkRuntimePython("R", {
 });
 assert.equal(bad.ok, false);
 assert.equal(bad.error, pyErr);
-assert.equal(checkRuntimePython("R", { env: W, spawn: () => ({ status: 0, stderr: "" }) }).ok, true);
+assert.equal(
+  checkRuntimePython("R", { env: W, spawn: () => ({ status: 0, stderr: "" }) }).ok,
+  true
+);
 
 // ── 8. Source guards: no phase spawns the bare PATH python again, and every
 //       benny-backed phase reports its failure through the exit code. ──
@@ -153,18 +230,50 @@ for (const [fn, n] of Object.entries(FAIL_PATHS)) {
 // ── 9. Fence repair (the C0 SAD's three defects, in miniature). ──
 const F = "```";
 const doc = [
-  "# A", "", `${F}markdown`, "## wrapped section", "prose", `${F}`, "",
-  `${F}mermaid`, "flowchart LR", "  a --> b", `${F}`,
-  "References: [EV-1]", `${F}`, "",                       // stray closer
-  "**Diagram**", "", `${F}mermaid`, "flowchart LR", "  c --> d", `${F}`,
-  `${F}mermaid`, "classDiagram-diagnostics", "  class x", `${F}`,
-  `${F}js`, "let a = 1;", `${F}`
+  "# A",
+  "",
+  `${F}markdown`,
+  "## wrapped section",
+  "prose",
+  `${F}`,
+  "",
+  `${F}mermaid`,
+  "flowchart LR",
+  "  a --> b",
+  `${F}`,
+  "References: [EV-1]",
+  `${F}`,
+  "", // stray closer
+  "**Diagram**",
+  "",
+  `${F}mermaid`,
+  "flowchart LR",
+  "  c --> d",
+  `${F}`,
+  `${F}mermaid`,
+  "classDiagram-diagnostics",
+  "  class x",
+  `${F}`,
+  `${F}js`,
+  "let a = 1;",
+  `${F}`
 ].join("\n");
-const naive = (md) => { // the HTML renderer's rule: any fence closes
-  let mode = null, n = 0;
-  for (const l of md.split("\n")) { const t = l.trim(), f = /^```(\w*)/.exec(t);
-    if (mode) { if (t.startsWith("```")) mode = null; continue; }
-    if (f) { mode = f[1] || "c"; if (f[1] === "mermaid") n++; } }
+const naive = (md) => {
+  // the HTML renderer's rule: any fence closes
+  let mode = null,
+    n = 0;
+  for (const l of md.split("\n")) {
+    const t = l.trim(),
+      f = /^```(\w*)/.exec(t);
+    if (mode) {
+      if (t.startsWith("```")) mode = null;
+      continue;
+    }
+    if (f) {
+      mode = f[1] || "c";
+      if (f[1] === "mermaid") n++;
+    }
+  }
   return n;
 };
 assert.notEqual(naive(doc), 3, "fixture reproduces the parity flip");
@@ -178,7 +287,11 @@ assert.match(rep.md, /^classDiagram$/m);
 assert.match(rep.md, /```js\nlet a = 1;\n```/, "ordinary code blocks untouched");
 assert.equal(repairMarkdown(rep.md).fixes.length, 0, "idempotent");
 assert.equal(repairMarkdown("x\n```mermaid\nflowchart LR\n").fixes[0].kind, "unclosed_block");
-assert.equal(repairMarkdown("ok\n```\ncode\n```\n").fixes.length, 0, "a balanced bare block is not an orphan");
+assert.equal(
+  repairMarkdown("ok\n```\ncode\n```\n").fixes.length,
+  0,
+  "a balanced bare block is not an orphan"
+);
 const fb = fallbackDiagrams(rep.md, [2]);
 assert.equal(mermaidBlocks(fb), 2, "fallback removes exactly the named diagram");
 assert.match(fb, /⚠ Diagram could not be rendered[\s\S]*```text\nclassDiagram/);
@@ -187,7 +300,14 @@ assert.match(fb, /⚠ Diagram could not be rendered[\s\S]*```text\nclassDiagram/
 g = run(
   "sad",
   [
-    { ts: at(100), phase: "sad", artifact: "md_repair", ok: true, fixes: { orphan_fence: 1 }, fallback: [189] },
+    {
+      ts: at(100),
+      phase: "sad",
+      artifact: "md_repair",
+      ok: true,
+      fixes: { orphan_fence: 1 },
+      fallback: [189]
+    },
     { ts: at(101), phase: "sad", flow: "togaf_epic_v7", exit: 0, v7_exit: 1 }
   ],
   { "S.md": fresh, "S.pdf": fresh }
@@ -225,18 +345,44 @@ const none = () => null;
 const all = () => ".env";
 let mp = checkModelPins(["code"], none);
 assert.equal(mp.ok, false, "code shells into benny: an unpinned BENNY_DEFAULT_MODEL stops the run");
-assert.deepEqual(mp.pins.map((p) => p.key), ["BENNY_DEFAULT_MODEL"]);
+assert.deepEqual(
+  mp.pins.map((p) => p.key),
+  ["BENNY_DEFAULT_MODEL"]
+);
 mp = checkModelPins(["map", "model", "opus"], none);
-assert.deepEqual(mp.problems.map((p) => p.split(" ")[0]).sort(), ["BENNY_DEFAULT_MODEL", "LONGVIEW_INGEST_MODEL", "LONGVIEW_MODEL"]);
+assert.deepEqual(mp.problems.map((p) => p.split(" ")[0]).sort(), [
+  "BENNY_DEFAULT_MODEL",
+  "LONGVIEW_INGEST_MODEL",
+  "LONGVIEW_MODEL"
+]);
 assert.equal(checkModelPins(["map", "model", "code", "sad", "opus"], all).ok, true);
-assert.equal(checkModelPins(["inventory", "extract", "privacy", "graph", "pdf"], none).ok, true, "no-LLM plans need no pin");
-assert.equal(checkModelPins(["opus"], (k) => (k === "BENNY_DEFAULT_MODEL" ? ".env" : null)).ok, false, "benny's pin does not stand in for the proven agent");
+assert.equal(
+  checkModelPins(["inventory", "extract", "privacy", "graph", "pdf"], none).ok,
+  true,
+  "no-LLM plans need no pin"
+);
+assert.equal(
+  checkModelPins(["opus"], (k) => (k === "BENNY_DEFAULT_MODEL" ? ".env" : null)).ok,
+  false,
+  "benny's pin does not stand in for the proven agent"
+);
 assert.equal(pinLabel("LONGVIEW_MODEL", null), "⚠ NOT PINNED — code default");
 assert.equal(pinLabel("LONGVIEW_MODEL", ".env"), "pinned: LONGVIEW_MODEL via .env");
 const pipe = fs.readFileSync(path.join(REPO, "scripts/longview/pipeline.mjs"), "utf8");
-assert.doesNotMatch(pipe, /env-pinned: LONGVIEW_MODEL\)/, "the unconditional 'env-pinned' label is back");
+assert.doesNotMatch(
+  pipe,
+  /env-pinned: LONGVIEW_MODEL\)/,
+  "the unconditional 'env-pinned' label is back"
+);
 const pinAt = pipe.indexOf("if (!pinCheck.ok)");
-assert.ok(pinAt > 0 && pinAt < pipe.indexOf("const go = await confirm("), "pin preflight runs before the run is confirmed");
-assert.match(pipe.slice(pinAt, pinAt + 500), /process\.exit\(4\)/, "an unpinned model stops the run");
+assert.ok(
+  pinAt > 0 && pinAt < pipe.indexOf("const go = await confirm("),
+  "pin preflight runs before the run is confirmed"
+);
+assert.match(
+  pipe.slice(pinAt, pinAt + 500),
+  /process\.exit\(4\)/,
+  "an unpinned model stops the run"
+);
 
 console.log("longview_stage_gate_test: all assertions passed");

@@ -12,7 +12,11 @@
     <section class="rel" x-data="releasePage()" x-init="init()" x-cloak>
       <header class="rel__head">
         <h1 class="rel__title">Release</h1>
-        <span class="rel__badge" :data-state="s.health?.state || 'unknown'" x-text="verdict()"></span>
+        <span
+          class="rel__badge"
+          :data-state="s.health?.state || 'unknown'"
+          x-text="verdict()"
+        ></span>
         <span class="rel__age" x-show="s.reachable" x-cloak x-text="ageLine()"></span>
       </header>
 
@@ -41,9 +45,11 @@
                 <template x-for="g in c.gaps" :key="g.arch">
                   <p class="rel__gap" :data-severity="g.severity">
                     <b x-text="g.arch"></b>
-                    <span x-text="g.severity === 'stranded'
+                    <span
+                      x-text="g.severity === 'stranded'
                       ? 'is offered an installer for the wrong architecture — nothing rescues it'
-                      : 'is missing from the feed; the app downloads the right file itself'"></span>
+                      : 'is missing from the feed; the app downloads the right file itself'"
+                    ></span>
                   </p>
                 </template>
                 <p class="rel__ok" x-show="!c.gaps.length" x-cloak>every architecture is listed</p>
@@ -57,9 +63,7 @@
             <h2 class="rel__gatetitle">Publishing</h2>
             <template x-for="t in s.health.unpublished" :key="t">
               <div class="rel__tag">
-                <p class="rel__tagname">
-                  <b x-text="t"></b> is tagged but was never published
-                </p>
+                <p class="rel__tagname"><b x-text="t"></b> is tagged but was never published</p>
                 <ol class="rel__steps">
                   <li :data-met="proposalFor(t) !== null">
                     <span x-text="proposalFor(t) ? 'Proposed' : 'Not proposed'"></span>
@@ -118,8 +122,8 @@
       </template>
 
       <p class="rel__foot">
-        Nothing here signs. Publishing asks the governance ledger whether a person already
-        decided, and refuses when nobody did.
+        Nothing here signs. Publishing asks the governance ledger whether a person already decided,
+        and refuses when nobody did.
       </p>
     </section>
   </body>

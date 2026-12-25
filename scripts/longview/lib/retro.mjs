@@ -78,13 +78,24 @@ const SEV = { hard: 0, fail: 1, warn: 2, info: 3 };
  *   prevScores   [{ file, rec }]  the previous cycle's scorecards (for deltas)
  *   carry        foldCarry(...) result: { items: Map|object } — open items are counted
  */
-export function mineRetro({ cycle, runs = [], ledger = [], scores = [], prevScores = [], carryOpen = [] }) {
+export function mineRetro({
+  cycle,
+  runs = [],
+  ledger = [],
+  scores = [],
+  prevScores = [],
+  carryOpen = []
+}) {
   const findings = [];
-  const add = (f) => findings.push({ id: `${cycle}-F${String(findings.length + 1).padStart(2, "0")}`, ...f });
+  const add = (f) =>
+    findings.push({ id: `${cycle}-F${String(findings.length + 1).padStart(2, "0")}`, ...f });
 
   // ── 1. phases: failed attempts, wedges, soft warnings, minutes ──
   const t0 = Math.min(...runs.map((r) => Date.parse(r.rec.startedAt || "") || Infinity));
-  const t1 = Math.max(...runs.map((r) => Date.parse(r.rec.finishedAt || r.rec.startedAt || "") || -Infinity), t0);
+  const t1 = Math.max(
+    ...runs.map((r) => Date.parse(r.rec.finishedAt || r.rec.startedAt || "") || -Infinity),
+    t0
+  );
   const fails = new Map();
   const warns = new Map();
   const minutes = {};
@@ -119,9 +130,21 @@ export function mineRetro({ cycle, runs = [], ledger = [], scores = [], prevScor
       });
   }
   for (const e of fails.values())
-    add({ kind: "phase-fail", severity: "fail", phase: e.phase, text: `${e.phase} failed ${e.n}× — ${e.sig}`, evidence: e.evidence });
+    add({
+      kind: "phase-fail",
+      severity: "fail",
+      phase: e.phase,
+      text: `${e.phase} failed ${e.n}× — ${e.sig}`,
+      evidence: e.evidence
+    });
   for (const e of warns.values())
-    add({ kind: "phase-warn", severity: "warn", phase: e.phase, text: `${e.phase}: ${e.sample}${e.n > 1 ? ` (${e.n} runs)` : ""}`, evidence: e.evidence });
+    add({
+      kind: "phase-warn",
+      severity: "warn",
+      phase: e.phase,
+      text: `${e.phase}: ${e.sample}${e.n > 1 ? ` (${e.n} runs)` : ""}`,
+      evidence: e.evidence
+    });
 
   // ── 2. ledger: per-item failures inside the cycle window, grouped by phase + kind ──
   const inWindow = ledger.filter((x) => {
@@ -132,7 +155,11 @@ export function mineRetro({ cycle, runs = [], ledger = [], scores = [], prevScor
   for (const x of inWindow) {
     const kind = String(x.artifact || "item").split(":")[0];
     // group by the KIND of reason: counts inside a message ("only 2 citations") never split a group
-    const raw = x.error ? x.error : x.gate_errors?.length ? String(x.gate_errors[0]).split("(")[0] : "not ok";
+    const raw = x.error
+      ? x.error
+      : x.gate_errors?.length
+        ? String(x.gate_errors[0]).split("(")[0]
+        : "not ok";
     const why = scrub(raw, 80).replace(/\b\d+\b/g, "N");
     const k = `${x.phase}|${kind}|${why}`;
     const g = groups.get(k) || { phase: x.phase, kind, why, n: 0 };
@@ -140,7 +167,15 @@ export function mineRetro({ cycle, runs = [], ledger = [], scores = [], prevScor
     groups.set(k, g);
   }
   for (const g of [...groups.values()].sort((a, b) => b.n - a.n).slice(0, 12))
-    add({ kind: "ledger-fail", severity: g.why.startsWith("not ok") ? "info" : "warn", phase: g.phase, text: `${g.n} ${g.kind} item(s) in ${g.phase}: ${g.why}`, evidence: [{ ledger: "longview/ledger.jsonl", phase: g.phase, artifact_kind: g.kind, count: g.n }] });
+    add({
+      kind: "ledger-fail",
+      severity: g.why.startsWith("not ok") ? "info" : "warn",
+      phase: g.phase,
+      text: `${g.n} ${g.kind} item(s) in ${g.phase}: ${g.why}`,
+      evidence: [
+        { ledger: "longview/ledger.jsonl", phase: g.phase, artifact_kind: g.kind, count: g.n }
+      ]
+    });
 
   // ── 3. scores: failing metrics + deltas against the previous cycle (same edition role) ──
   const prevBy = new Map(prevScores.map((s) => [s.rec.edition?.role || "champion", s]));
@@ -166,14 +201,22 @@ export function mineRetro({ cycle, runs = [], ledger = [], scores = [], prevScor
           metric: m.id,
           role,
           text: `${role} ${m.id}: ${was.verdict} → ${m.verdict} (${scrub(was.value, 30)} → ${scrub(m.value, 30)})`,
-          evidence: [{ scorecard: file, metric: m.id }, { scorecard: prev.file, metric: m.id }]
+          evidence: [
+            { scorecard: file, metric: m.id },
+            { scorecard: prev.file, metric: m.id }
+          ]
         });
     }
   }
 
   // ── 4. debt: carry items still open ──
   if (carryOpen.length)
-    add({ kind: "debt", severity: "info", text: `${carryOpen.length} carry item(s) open at retro time`, evidence: carryOpen.map((i) => ({ carry: i })) });
+    add({
+      kind: "debt",
+      severity: "info",
+      text: `${carryOpen.length} carry item(s) open at retro time`,
+      evidence: carryOpen.map((i) => ({ carry: i }))
+    });
 
   // ── candidates: one per distinct (class, target), strongest evidence first ──
   const cands = new Map();
@@ -189,7 +232,8 @@ export function mineRetro({ cycle, runs = [], ledger = [], scores = [], prevScor
       propose(METRIC_CANDIDATES[f.metric].class, METRIC_CANDIDATES[f.metric].target, f);
     else if (f.kind === "phase-fail" || f.kind === "infra-wedge")
       propose("code", PHASE_CANDIDATE[f.phase] || `${f.phase} phase`, f);
-    else if (f.kind === "phase-warn" && /fence|diagram/i.test(f.text)) propose("code", "markdown fence / diagram output", f);
+    else if (f.kind === "phase-warn" && /fence|diagram/i.test(f.text))
+      propose("code", "markdown fence / diagram output", f);
   }
   const candidates = [...cands.values()]
     .sort((a, b) => SEV[a.severity] - SEV[b.severity] || b.from.length - a.from.length)
@@ -203,10 +247,20 @@ export function mineRetro({ cycle, runs = [], ledger = [], scores = [], prevScor
   return {
     schema: RETRO_SCHEMA,
     cycle,
-    window: { from: Number.isFinite(t0) ? new Date(t0).toISOString() : null, to: Number.isFinite(t1) ? new Date(t1).toISOString() : null },
-    inputs: { runs: runs.map((r) => r.file), scores: scores.map((s) => s.file), prev_scores: prevScores.map((s) => s.file), ledger_failures_in_window: inWindow.length },
+    window: {
+      from: Number.isFinite(t0) ? new Date(t0).toISOString() : null,
+      to: Number.isFinite(t1) ? new Date(t1).toISOString() : null
+    },
+    inputs: {
+      runs: runs.map((r) => r.file),
+      scores: scores.map((s) => s.file),
+      prev_scores: prevScores.map((s) => s.file),
+      ledger_failures_in_window: inWindow.length
+    },
     minutes: Object.fromEntries(Object.entries(minutes).map(([k, v]) => [k, +v.toFixed(1)])),
-    summary: Object.fromEntries(Object.keys(SEV).map((k) => [k, findings.filter((f) => f.severity === k).length])),
+    summary: Object.fromEntries(
+      Object.keys(SEV).map((k) => [k, findings.filter((f) => f.severity === k).length])
+    ),
     findings,
     candidates
   };

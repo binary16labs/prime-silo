@@ -46,7 +46,12 @@ export function register(hubState = {}, manifest = {}, ctx = {}) {
   const { key, expectedKey, remoteAddress = "127.0.0.1", hubHashes = [], quarantine } = ctx;
   // typed, not just compared: with a loose comparison an array key ["secret"] authenticates, and
   // a caller who controls the JSON body controls the type (claude-s3-verifier's D6)
-  if (typeof expectedKey !== "string" || !expectedKey || typeof key !== "string" || key !== expectedKey)
+  if (
+    typeof expectedKey !== "string" ||
+    !expectedKey ||
+    typeof key !== "string" ||
+    key !== expectedKey
+  )
     return { ok: false, reason: "unauthenticated", state: hubState };
   if (!isLanOrigin(remoteAddress))
     return { ok: false, reason: "non-LAN origin refused", state: hubState };
@@ -95,7 +100,11 @@ export function register(hubState = {}, manifest = {}, ctx = {}) {
 // Pure: a NEW state, or { ok:false, reason, state:<unchanged> }.
 export function acceptMap(hubState = {}, map, { machine, quarantine, now = Date.now() } = {}) {
   if (!Array.isArray(quarantine))
-    return { ok: false, reason: "hub has no quarantine policy — map refused (R31)", state: hubState };
+    return {
+      ok: false,
+      reason: "hub has no quarantine policy — map refused (R31)",
+      state: hubState
+    };
   const problem = mapPayloadProblem(map, quarantine, { now });
   if (problem) return { ok: false, reason: `${problem} (R31)`, state: hubState };
   if (map.machine !== machine)
@@ -117,6 +126,9 @@ export function acceptMap(hubState = {}, map, { machine, quarantine, now = Date.
   const i = maps.findIndex(same);
   return {
     ok: true,
-    state: { ...hubState, maps: i < 0 ? [...maps, heard] : maps.map((m, j) => (j === i ? heard : m)) }
+    state: {
+      ...hubState,
+      maps: i < 0 ? [...maps, heard] : maps.map((m, j) => (j === i ? heard : m))
+    }
   };
 }

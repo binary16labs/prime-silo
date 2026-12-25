@@ -10,8 +10,15 @@ import { PassThrough } from "node:stream";
 import test from "node:test";
 
 import { createEstateApi } from "../server/coordination/lib/estate_api.mjs";
-import { DEFAULT_MAP_MAX_AGE_MS, foldEstateMap } from "../server/coordination/lib/estate_map_fold.mjs";
-import { createSweeper, mapDbPath, sweepRoots } from "../server/coordination/lib/estate_map_producer.mjs";
+import {
+  DEFAULT_MAP_MAX_AGE_MS,
+  foldEstateMap
+} from "../server/coordination/lib/estate_map_fold.mjs";
+import {
+  createSweeper,
+  mapDbPath,
+  sweepRoots
+} from "../server/coordination/lib/estate_map_producer.mjs";
 import { acceptMap } from "../server/coordination/lib/estate_register.mjs";
 import { sweepView } from "../app/L0/_all/mod/_prime_silo/estate_map/fold_view.js";
 
@@ -20,10 +27,12 @@ const MACHINE = "T480";
 const homes = [];
 const home = () => homes[homes.push(fs.mkdtempSync(path.join(os.tmpdir(), "s17-home-"))) - 1];
 test.after(() => {
-  for (const d of homes) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  for (const d of homes)
+    fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 // rules that differ every run, so no guard can be honest only for the words a fixture always uses
-const word = () => Array.from({ length: 8 }, () => "ghijklmnopqrstuvwxyz"[crypto.randomInt(20)]).join("");
+const word = () =>
+  Array.from({ length: 8 }, () => "ghijklmnopqrstuvwxyz"[crypto.randomInt(20)]).join("");
 const RULES = [word(), word()];
 
 // A collector that lists what the test says, and can be held open so a sweep is still RUNNING
@@ -36,13 +45,19 @@ function fakeFiles({ files = 3, hold = null } = {}) {
       volumes,
       async *collect({ volume }) {
         if (hold) await hold;
-        for (let i = 0; i < files; i++) yield { path: `${volume}\\docs\\note-${i}.txt`, size: 100, mtimeMs: 0 };
+        for (let i = 0; i < files; i++)
+          yield { path: `${volume}\\docs\\note-${i}.txt`, size: 100, mtimeMs: 0 };
       }
     }
   ];
 }
 
-async function hub({ quarantine = RULES, roots = ["C:", "F:"], collectors = fakeFiles(), dir = home() } = {}) {
+async function hub({
+  quarantine = RULES,
+  roots = ["C:", "F:"],
+  collectors = fakeFiles(),
+  dir = home()
+} = {}) {
   const api = createEstateApi({
     quarantine,
     producer: { machine: MACHINE, dbPath: mapDbPath(dir, MACHINE), roots: () => roots, collectors }
@@ -73,7 +88,11 @@ async function hub({ quarantine = RULES, roots = ["C:", "F:"], collectors = fake
 test("a sweep pressed on the hub puts this machine in the map", async () => {
   const h = await hub();
   try {
-    assert.deepEqual(Object.keys((await h.call("/map")).body.machines), [], "no map before the sweep");
+    assert.deepEqual(
+      Object.keys((await h.call("/map")).body.machines),
+      [],
+      "no map before the sweep"
+    );
     const started = await h.call("/sweep", { volumes: ["F:"] });
     assert.equal(started.status, 202);
     const done = await h.settled();
@@ -83,7 +102,10 @@ test("a sweep pressed on the hub puts this machine in the map", async () => {
     assert.deepEqual(m.scope, ["F:"]);
     assert.equal(m.counts.files, 3);
     assert.equal(m.stale, false);
-    assert.ok(m.heard_at, "it was HEARD — stamped by acceptMap, which is the only writer of heard_at");
+    assert.ok(
+      m.heard_at,
+      "it was HEARD — stamped by acceptMap, which is the only writer of heard_at"
+    );
   } finally {
     await h.close();
   }
@@ -117,9 +139,20 @@ test("a root the map could never carry is named with its reason, not offered", a
       { root: deep, reason: "volume name" },
       { root: quarantined, reason: "quarantined volume" }
     ]);
-    assert.equal((await h.call("/sweep", { volumes: [deep] })).status, 400, "and it cannot be swept");
-    assert.deepEqual(sweepView(s).unusable, [`${deep} cannot be swept: volume name`, `${quarantined} cannot be swept: quarantined volume`]);
-    assert.equal(sweepView({ ...s, roots: [] }).can, false, "with nothing usable there is no button");
+    assert.equal(
+      (await h.call("/sweep", { volumes: [deep] })).status,
+      400,
+      "and it cannot be swept"
+    );
+    assert.deepEqual(sweepView(s).unusable, [
+      `${deep} cannot be swept: volume name`,
+      `${quarantined} cannot be swept: quarantined volume`
+    ]);
+    assert.equal(
+      sweepView({ ...s, roots: [] }).can,
+      false,
+      "with nothing usable there is no button"
+    );
     assert.match(sweepView({ ...s, roots: [] }).why, /offers no volume the map can carry/u);
   } finally {
     await h.close();
@@ -173,7 +206,11 @@ test("with no policy the hub folds none of its own sweeps and starts none", asyn
   // the same machine, the same finished sweep on disk, and no policy this time
   const h = await hub({ dir, quarantine: null });
   try {
-    assert.deepEqual(Object.keys((await h.call("/map")).body.machines), [], "the sweep on disk is refused");
+    assert.deepEqual(
+      Object.keys((await h.call("/map")).body.machines),
+      [],
+      "the sweep on disk is refused"
+    );
     const status = (await h.call("/sweep")).body;
     assert.equal(status.policy, false);
     const r = await h.call("/sweep", { volumes: ["C:"] });
@@ -181,7 +218,11 @@ test("with no policy the hub folds none of its own sweeps and starts none", asyn
     assert.match(r.body.error, /quarantine policy/u);
     const view = sweepView(status);
     assert.equal(view.can, false);
-    assert.match(view.why, /coordination\/estate\/quarantine\.json/u, "the panel says why, and where");
+    assert.match(
+      view.why,
+      /coordination\/estate\/quarantine\.json/u,
+      "the panel says why, and where"
+    );
   } finally {
     await h.close();
   }
@@ -212,7 +253,12 @@ test("a hub that keeps running keeps hearing itself, so it never goes stale to i
   t.mock.timers.enable({ apis: ["setInterval", "Date"], now: Date.now() });
   const api = createEstateApi({
     quarantine: [],
-    producer: { machine: MACHINE, dbPath: mapDbPath(dir, MACHINE), roots: () => ["C:"], collectors: fakeFiles() }
+    producer: {
+      machine: MACHINE,
+      dbPath: mapDbPath(dir, MACHINE),
+      roots: () => ["C:"],
+      collectors: fakeFiles()
+    }
   });
   const map = () =>
     new Promise((resolve) => {
@@ -240,11 +286,23 @@ test("a node heard two minutes ago is live however old its sweep is", () => {
     finished_at: swept,
     scope: ["F:"],
     collectors: [{ name: "walker", kind: "files", volume: "F:", status: "ok", rows: 1 }],
-    counts: { files: 1, bytes: 1, listed_files: 0, apps: 0, listed_apps: 0, media: 0, listed_media: 0 },
+    counts: {
+      files: 1,
+      bytes: 1,
+      listed_files: 0,
+      apps: 0,
+      listed_apps: 0,
+      media: 0,
+      listed_media: 0
+    },
     digest: "a".repeat(64),
     snapshot: `sha256:${"b".repeat(64)}`
   };
-  const heard = acceptMap({ maps: [] }, push, { machine: "optimus", quarantine: [], now: now - 2 * 60_000 });
+  const heard = acceptMap({ maps: [] }, push, {
+    machine: "optimus",
+    quarantine: [],
+    now: now - 2 * 60_000
+  });
   assert.equal(heard.ok, true, heard.reason);
   const live = foldEstateMap(heard.state.maps, { now }).machines.optimus;
   assert.equal(live.stale, false, "pushed two minutes ago: live");
@@ -263,7 +321,11 @@ test("a node heard two minutes ago is live however old its sweep is", () => {
 
   // "already held" is the same id, finish time AND digest: a push reusing an id with other content is
   // kept beside the first for the fold to judge, never swapped in by arriving last
-  const imposter = acceptMap(again.state, { ...push, digest: "c".repeat(64) }, { machine: "optimus", quarantine: [], now });
+  const imposter = acceptMap(
+    again.state,
+    { ...push, digest: "c".repeat(64) },
+    { machine: "optimus", quarantine: [], now }
+  );
   assert.equal(imposter.state.maps.length, 2);
   assert.equal(imposter.state.maps[0].digest, "a".repeat(64), "the first is untouched");
 });
@@ -277,12 +339,20 @@ test("while a sweep runs the map answers, and a second sweep is refused with the
   try {
     const first = await h.call("/sweep", { volumes: ["C:"] });
     assert.equal(first.status, 202, "the route answers before the sweep ends");
-    assert.equal((await h.call("/map")).status, 200, "the map answers while the sweep is held open");
+    assert.equal(
+      (await h.call("/map")).status,
+      200,
+      "the map answers while the sweep is held open"
+    );
     const status = (await h.call("/sweep")).body;
     assert.deepEqual(status.running.volumes, ["C:"]);
     const second = await h.call("/sweep", { volumes: ["F:"] });
     assert.equal(second.status, 409);
-    assert.equal(second.body.since, first.body.since, "refused WITH the running sweep's start time");
+    assert.equal(
+      second.body.since,
+      first.body.since,
+      "refused WITH the running sweep's start time"
+    );
     release();
     assert.equal((await h.settled()).last.ok, true);
   } finally {
@@ -295,7 +365,12 @@ test("a second process sweeping the same database is refused, and the lock dies 
   let release;
   const hold = new Promise((r) => (release = r));
   const dbPath = mapDbPath(home(), MACHINE);
-  const a = createSweeper({ dbPath, machine: MACHINE, quarantine: [], collectors: fakeFiles({ hold }) });
+  const a = createSweeper({
+    dbPath,
+    machine: MACHINE,
+    quarantine: [],
+    collectors: fakeFiles({ hold })
+  });
   const b = createSweeper({ dbPath, machine: MACHINE, quarantine: [], collectors: fakeFiles() });
   const ra = await a.start(["C:"]);
   assert.equal(ra.started, true);
@@ -313,7 +388,12 @@ test("a sweep requested from the LAN is refused and nothing runs", async () => {
   const dir = home();
   const api = createEstateApi({
     quarantine: [],
-    producer: { machine: MACHINE, dbPath: mapDbPath(dir, MACHINE), roots: () => ["C:"], collectors: fakeFiles() }
+    producer: {
+      machine: MACHINE,
+      dbPath: mapDbPath(dir, MACHINE),
+      roots: () => ["C:"],
+      collectors: fakeFiles()
+    }
   });
   // The route reads the caller's address off req.socket, exactly as it does for a real request; a
   // LAN address cannot be produced from this machine's loopback, so the request object carries one.
@@ -359,19 +439,31 @@ test("a sweep requested from the LAN is refused and nothing runs", async () => {
 
 test("the Sweep control says what it is doing and why it cannot", () => {
   const now = Date.parse("2026-10-03T12:00:00.000Z");
-  const ready = sweepView({ machine: "T480", roots: ["C:"], policy: true, running: null, last: null }, { now });
+  const ready = sweepView(
+    { machine: "T480", roots: ["C:"], policy: true, running: null, last: null },
+    { now }
+  );
   assert.equal(ready.can, true);
   assert.deepEqual(ready.roots, ["C:"]);
 
   const running = sweepView(
-    { machine: "T480", roots: ["C:"], policy: true, running: { volumes: ["F:"], since: "2026-10-03T11:57:00.000Z" } },
+    {
+      machine: "T480",
+      roots: ["C:"],
+      policy: true,
+      running: { volumes: ["F:"], since: "2026-10-03T11:57:00.000Z" }
+    },
     { now }
   );
   assert.equal(running.can, false, "no second sweep offered while one runs");
   assert.equal(running.running, "Sweeping F: — started 3 minutes ago");
 
   const refused = sweepView(
-    { policy: true, roots: [], last: { ok: false, volumes: ["F:"], at: "x", reason: "volume name (R31)" } },
+    {
+      policy: true,
+      roots: [],
+      last: { ok: false, volumes: ["F:"], at: "x", reason: "volume name (R31)" }
+    },
     { now }
   );
   assert.match(refused.last, /did not reach the map: volume name \(R31\)/u);

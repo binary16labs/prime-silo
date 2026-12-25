@@ -14,7 +14,13 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PANEL = path.join(ROOT, "app/L0/_all/mod/_prime_silo/estate_map");
 
-for (const f of ["view.html", "estate_map.js", "estate_map.css", "fold_view.js", "ext/panels/estate_map.yaml"])
+for (const f of [
+  "view.html",
+  "estate_map.js",
+  "estate_map.css",
+  "fold_view.js",
+  "ext/panels/estate_map.yaml"
+])
   if (!fs.existsSync(path.join(PANEL, f))) {
     console.error(`[s4] FAIL: the panel is missing ${f}`);
     process.exit(1);
@@ -24,9 +30,11 @@ for (const f of ["view.html", "estate_map.js", "estate_map.css", "fold_view.js",
 const view = fs.readFileSync(path.join(PANEL, "view.html"), "utf8");
 const js = fs.readFileSync(path.join(PANEL, "estate_map.js"), "utf8");
 const called = new Set(
-  [...view.matchAll(/(?:x-text|x-show|x-init|@click|:style|:data-\w+)="[^"]*?\b([a-z][\w$]*)\s*\(/gu)].map(
-    (m) => m[1]
-  )
+  [
+    ...view.matchAll(
+      /(?:x-text|x-show|x-init|@click|:style|:data-\w+)="[^"]*?\b([a-z][\w$]*)\s*\(/gu
+    )
+  ].map((m) => m[1])
 );
 const defined = new Set([
   ...[...js.matchAll(/^\s{4}(?:async\s+)?([a-z][\w$]*)\s*\(/gmu)].map((m) => m[1]),
@@ -47,7 +55,9 @@ const builtin = new Set([
 ]);
 const missing = [...called].filter((c) => !defined.has(c) && !builtin.has(c));
 if (missing.length) {
-  console.error(`[s4] FAIL: view.html calls ${missing.join(", ")} — the panel defines no such helper`);
+  console.error(
+    `[s4] FAIL: view.html calls ${missing.join(", ")} — the panel defines no such helper`
+  );
   process.exit(1);
 }
 

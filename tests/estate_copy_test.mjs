@@ -8,16 +8,31 @@ import path from "node:path";
 import test from "node:test";
 import { catalogue } from "../server/coordination/lib/library.mjs";
 import { DEFAULT_POLICY, planCopy } from "../server/coordination/lib/estate_plan_copy.mjs";
-import { copyRefusal, robocopyArgs, runCopy, targetCheck } from "../server/coordination/lib/estate_copy.mjs";
+import {
+  copyRefusal,
+  robocopyArgs,
+  runCopy,
+  targetCheck
+} from "../server/coordination/lib/estate_copy.mjs";
 import { createEstateApi } from "../server/coordination/lib/estate_api.mjs";
-import { appendKelEvent, readKelEvents, ulid, CURRENT_SCHEMA_VERSION } from "../server/coordination/lib/kel.mjs";
-import { proposalDeclinedEvent, proposalSignedEvent, unauthorisedRuns } from "../server/coordination/lib/governance.mjs";
+import {
+  appendKelEvent,
+  readKelEvents,
+  ulid,
+  CURRENT_SCHEMA_VERSION
+} from "../server/coordination/lib/kel.mjs";
+import {
+  proposalDeclinedEvent,
+  proposalSignedEvent,
+  unauthorisedRuns
+} from "../server/coordination/lib/governance.mjs";
 import { collectRuns } from "../server/coordination/lib/runs.mjs";
 import { hashFile } from "../server/coordination/lib/nas_catalog.mjs";
 
 const made = [];
 test.after(() => {
-  for (const d of made) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  for (const d of made)
+    fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 const tmp = () => made[made.push(fs.mkdtempSync(path.join(os.tmpdir(), "u8-"))) - 1];
 const OLD = new Date(Date.now() - 3_600_000);
@@ -47,17 +62,19 @@ const snapshot = (root) => {
   return out.sort((a, b) => a[0].localeCompare(b[0]));
 };
 // robocopy's effect, for the in-process tests: the named files copied with their dates
-const fakeCopy = (calls = []) => async (from, to, names) => {
-  calls.push({ from, to, names: [...names] });
-  fs.mkdirSync(to, { recursive: true });
-  for (const n of names) {
-    const s = path.join(from, n);
-    if (!fs.existsSync(s)) continue;
-    fs.copyFileSync(s, path.join(to, n));
-    const st = fs.statSync(s);
-    fs.utimesSync(path.join(to, n), st.atime, st.mtime);
-  }
-};
+const fakeCopy =
+  (calls = []) =>
+  async (from, to, names) => {
+    calls.push({ from, to, names: [...names] });
+    fs.mkdirSync(to, { recursive: true });
+    for (const n of names) {
+      const s = path.join(from, n);
+      if (!fs.existsSync(s)) continue;
+      fs.copyFileSync(s, path.join(to, n));
+      const st = fs.statSync(s);
+      fs.utimesSync(path.join(to, n), st.atime, st.mtime);
+    }
+  };
 const noCloud = async () => new Set();
 
 const estate = async (extra = {}) => {
@@ -74,11 +91,30 @@ const estate = async (extra = {}) => {
   const sDb = path.join(tmp(), "s.db");
   await catalogue({ root: f, dbPath: fDb });
   await catalogue({ root: src, dbPath: sDb });
-  const p = planCopy({ sourceDb: sDb, sourceRoot: src, sourceName: "Downloads", targetDb: fDb, policy: DEFAULT_POLICY });
-  return { f, src, items: p.items.map((l) => JSON.parse(l)), staging: path.join(f, "consolidated", ".staging", "copy-test") };
+  const p = planCopy({
+    sourceDb: sDb,
+    sourceRoot: src,
+    sourceName: "Downloads",
+    targetDb: fDb,
+    policy: DEFAULT_POLICY
+  });
+  return {
+    f,
+    src,
+    items: p.items.map((l) => JSON.parse(l)),
+    staging: path.join(f, "consolidated", ".staging", "copy-test")
+  };
 };
 const run = (e, extra = {}) =>
-  runCopy({ items: e.items, sourceRoot: e.src, targetRoot: e.f, staging: e.staging, cloudOnly: noCloud, copy: fakeCopy(), ...extra });
+  runCopy({
+    items: e.items,
+    sourceRoot: e.src,
+    targetRoot: e.f,
+    staging: e.staging,
+    cloudOnly: noCloud,
+    copy: fakeCopy(),
+    ...extra
+  });
 
 test("U8: every placed file has the planned fingerprint and the source's date; repeats are pointers; staging ends empty; the source is unchanged", async () => {
   const e = await estate();
@@ -89,7 +125,11 @@ test("U8: every placed file has the planned fingerprint and the source's date; r
   for (const it of e.items.filter((i) => i.to)) {
     const placed = path.join(e.f, ...it.to.split("/"));
     assert.equal(await hashFile(placed), it.sha256, it.to);
-    assert.equal(Math.floor(fs.statSync(placed).mtimeMs), Math.floor(fs.statSync(path.join(e.src, it.from)).mtimeMs), "the source's modified date");
+    assert.equal(
+      Math.floor(fs.statSync(placed).mtimeMs),
+      Math.floor(fs.statSync(path.join(e.src, it.from)).mtimeMs),
+      "the source's modified date"
+    );
   }
   assert.equal(r.counts.copied, e.items.filter((i) => i.to).length);
   assert.equal(r.counts.pointers, 1, "y.bin is recorded as a pointer to x.bin's copy");
@@ -102,42 +142,94 @@ test("U8: robocopy is asked to copy - never to move, mirror or purge", () => {
   const a = robocopyArgs("C:\\src", "F:\\stage", ["a.txt"]);
   for (const f of ["/COPY:DAT", "/DCOPY:T", "/Z"]) assert.ok(a.includes(f), f);
   assert.ok(!a.some((x) => /^\/(MOV|MOVE|MIR|PURGE)$/iu.test(x)));
-  assert.throws(() => robocopyArgs("C:\\src", "F:\\stage", ["/MIR"]), /never/u, "a file name cannot smuggle a flag in");
-  for (const n of ["-MOV", "-move", "-L", "-MIR.txt"]) assert.throws(() => robocopyArgs("C:\\src", "F:\\stage", [n]), /never/u, `round 2 (B1): ${n}`);
+  assert.throws(
+    () => robocopyArgs("C:\\src", "F:\\stage", ["/MIR"]),
+    /never/u,
+    "a file name cannot smuggle a flag in"
+  );
+  for (const n of ["-MOV", "-move", "-L", "-MIR.txt"])
+    assert.throws(() => robocopyArgs("C:\\src", "F:\\stage", [n]), /never/u, `round 2 (B1): ${n}`);
 });
 
-test("U8 round 2 (B1): files named like robocopy switches are skipped, and the source is untouched - with real robocopy", { skip: !WIN }, async () => {
-  const e = await estate({ "d/-MOV": "m", "d/-L": "l", "d/-MIR.txt": "x", "d/report.docx": "report" });
-  write(e.src, "d/report.docx", "report, edited after the plan");
-  const before = snapshot(e.src);
-  const r = await runCopy({ items: e.items, sourceRoot: e.src, targetRoot: e.f, staging: e.staging, cloudOnly: noCloud });
-  assert.equal(r.outcome, "ok");
-  assert.deepEqual(snapshot(e.src), before, "nothing moved out of the source");
-  assert.equal(r.counts.unsafe_name, 3);
-  assert.equal(r.counts.changed, 1, "the edited file is skipped, and still at the source");
-  assert.equal(fs.readFileSync(path.join(e.src, "d", "report.docx"), "utf8"), "report, edited after the plan");
-});
-
-test("U8 round 2 (B2): a locked file is skipped and counted; the rest of the run goes on; a re-run places it", { skip: !WIN }, async () => {
-  const e = await estate({ "L/a.txt": "a", "L/locked.txt": "locked", "L/c.txt": "c", "M/after.txt": "after" });
-  const lockFile = path.join(e.src, "L", "locked.txt");
-  const { spawn } = await import("node:child_process");
-  const ps = spawn("powershell.exe", ["-NoProfile", "-Command", `$h=[IO.File]::Open('${lockFile}','Open','Read','None'); 'LOCKED'; [Console]::In.ReadLine() | Out-Null; $h.Close()`]);
-  await new Promise((res) => ps.stdout.on("data", (d) => String(d).includes("LOCKED") && res()));
-  let r;
-  try {
-    r = await runCopy({ items: e.items, sourceRoot: e.src, targetRoot: e.f, staging: e.staging, cloudOnly: noCloud });
-  } finally {
-    ps.stdin.end("\n");
-    await new Promise((res) => ps.on("close", res));
+test(
+  "U8 round 2 (B1): files named like robocopy switches are skipped, and the source is untouched - with real robocopy",
+  { skip: !WIN },
+  async () => {
+    const e = await estate({
+      "d/-MOV": "m",
+      "d/-L": "l",
+      "d/-MIR.txt": "x",
+      "d/report.docx": "report"
+    });
+    write(e.src, "d/report.docx", "report, edited after the plan");
+    const before = snapshot(e.src);
+    const r = await runCopy({
+      items: e.items,
+      sourceRoot: e.src,
+      targetRoot: e.f,
+      staging: e.staging,
+      cloudOnly: noCloud
+    });
+    assert.equal(r.outcome, "ok");
+    assert.deepEqual(snapshot(e.src), before, "nothing moved out of the source");
+    assert.equal(r.counts.unsafe_name, 3);
+    assert.equal(r.counts.changed, 1, "the edited file is skipped, and still at the source");
+    assert.equal(
+      fs.readFileSync(path.join(e.src, "d", "report.docx"), "utf8"),
+      "report, edited after the plan"
+    );
   }
-  assert.equal(r.outcome, "ok");
-  assert.equal(r.counts.unreadable, 1);
-  assert.equal(r.counts.copied, e.items.filter((i) => i.to).length - 1, "everything else is placed");
-  assert.ok(!fs.existsSync(e.staging));
-  const again = await runCopy({ items: e.items, sourceRoot: e.src, targetRoot: e.f, staging: e.staging, cloudOnly: noCloud });
-  assert.equal(again.counts.copied, 1, "the re-run gets past it");
-});
+);
+
+test(
+  "U8 round 2 (B2): a locked file is skipped and counted; the rest of the run goes on; a re-run places it",
+  { skip: !WIN },
+  async () => {
+    const e = await estate({
+      "L/a.txt": "a",
+      "L/locked.txt": "locked",
+      "L/c.txt": "c",
+      "M/after.txt": "after"
+    });
+    const lockFile = path.join(e.src, "L", "locked.txt");
+    const { spawn } = await import("node:child_process");
+    const ps = spawn("powershell.exe", [
+      "-NoProfile",
+      "-Command",
+      `$h=[IO.File]::Open('${lockFile}','Open','Read','None'); 'LOCKED'; [Console]::In.ReadLine() | Out-Null; $h.Close()`
+    ]);
+    await new Promise((res) => ps.stdout.on("data", (d) => String(d).includes("LOCKED") && res()));
+    let r;
+    try {
+      r = await runCopy({
+        items: e.items,
+        sourceRoot: e.src,
+        targetRoot: e.f,
+        staging: e.staging,
+        cloudOnly: noCloud
+      });
+    } finally {
+      ps.stdin.end("\n");
+      await new Promise((res) => ps.on("close", res));
+    }
+    assert.equal(r.outcome, "ok");
+    assert.equal(r.counts.unreadable, 1);
+    assert.equal(
+      r.counts.copied,
+      e.items.filter((i) => i.to).length - 1,
+      "everything else is placed"
+    );
+    assert.ok(!fs.existsSync(e.staging));
+    const again = await runCopy({
+      items: e.items,
+      sourceRoot: e.src,
+      targetRoot: e.f,
+      staging: e.staging,
+      cloudOnly: noCloud
+    });
+    assert.equal(again.counts.copied, 1, "the re-run gets past it");
+  }
+);
 
 test("U8 round 2: batches of at most `size` files; the cloud-only match ignores case; a repeat of a skipped file is not a pointer", async () => {
   const e = await estate({ "c/Big.PDF": "big" });
@@ -147,7 +239,10 @@ test("U8 round 2: batches of at most `size` files; the cloud-only match ignores 
     copy: fakeCopy(calls),
     cloudOnly: async (dir) => new Set({ c: ["big.pdf"], a: ["x.bin"] }[path.basename(dir)] ?? [])
   });
-  assert.ok(calls.every((c) => c.names.length === 1), "one file a batch");
+  assert.ok(
+    calls.every((c) => c.names.length === 1),
+    "one file a batch"
+  );
   assert.ok(!calls.some((c) => c.names.includes("Big.PDF")), "Big.PDF is the listing's big.pdf");
   assert.equal(r.counts.cloud_only, 2);
   assert.equal(r.counts.pointers, 0);
@@ -165,12 +260,17 @@ test("U8 round 2: when robocopy says a batch failed, a half-copied file is 'coul
   const r = await run(e, { copy: half, record: (x) => lines.push(x) });
   assert.equal(r.counts.unreadable, 1);
   assert.equal(r.counts.changed, 0);
-  assert.equal(lines.find((l) => l.from === "c/one.txt").result, "skipped: could not be copied whole");
+  assert.equal(
+    lines.find((l) => l.from === "c/one.txt").result,
+    "skipped: could not be copied whole"
+  );
 });
 
 test("U8 round 2: a folder at a planned name is refused, not a failed run; the drive check compares identities", async () => {
   const e = await estate();
-  fs.mkdirSync(path.join(e.f, ...e.items.find((i) => i.from === "notes.txt").to.split("/")), { recursive: true });
+  fs.mkdirSync(path.join(e.f, ...e.items.find((i) => i.from === "notes.txt").to.split("/")), {
+    recursive: true
+  });
   const r = await run(e);
   assert.equal(r.outcome, "ok");
   assert.equal(r.counts.refused, 1);
@@ -186,7 +286,11 @@ test("U8: a name on F: that appeared after the plan keeps its bytes and is refus
   write(e.f, first.to, "someone else's notes");
   write(e.f, second.to, "one");
   const r = await run(e);
-  assert.equal(fs.readFileSync(path.join(e.f, first.to), "utf8"), "someone else's notes", "never overwritten");
+  assert.equal(
+    fs.readFileSync(path.join(e.f, first.to), "utf8"),
+    "someone else's notes",
+    "never overwritten"
+  );
   assert.equal(r.counts.refused, 1);
   assert.equal(r.counts.already, 1);
 });
@@ -213,9 +317,15 @@ test("U8: a source file changed after the plan is skipped; a cloud-only file is 
     cloudOnly: async (dir) => (path.basename(dir) === "c" ? new Set(["two.txt"]) : new Set())
   });
   assert.equal(r.counts.changed, 1);
-  assert.ok(!fs.existsSync(path.join(e.f, e.items.find((i) => i.from === "notes.txt").to)), "the changed file is not placed");
+  assert.ok(
+    !fs.existsSync(path.join(e.f, e.items.find((i) => i.from === "notes.txt").to)),
+    "the changed file is not placed"
+  );
   assert.equal(r.counts.cloud_only, 1);
-  assert.ok(!calls.some((c) => c.names.includes("two.txt")), "robocopy is never asked for a cloud-only file");
+  assert.ok(
+    !calls.some((c) => c.names.includes("two.txt")),
+    "robocopy is never asked for a cloud-only file"
+  );
   assert.ok(!fs.existsSync(e.staging));
 });
 
@@ -250,15 +360,25 @@ test("U8: Stop ends the run between batches with staging cleared; a changed driv
   assert.match(s.why, /drive/u);
 });
 
-test("U8: real robocopy stages, and the copy is read back and linked into place", { skip: !WIN }, async () => {
-  const e = await estate();
-  const r = await runCopy({ items: e.items, sourceRoot: e.src, targetRoot: e.f, staging: e.staging, cloudOnly: noCloud });
-  assert.equal(r.outcome, "ok");
-  assert.equal(r.counts.copied, e.items.filter((i) => i.to).length);
-  const it = e.items.find((i) => i.from === "c/two.txt");
-  assert.equal(await hashFile(path.join(e.f, ...it.to.split("/"))), it.sha256);
-  assert.ok(!fs.existsSync(e.staging));
-});
+test(
+  "U8: real robocopy stages, and the copy is read back and linked into place",
+  { skip: !WIN },
+  async () => {
+    const e = await estate();
+    const r = await runCopy({
+      items: e.items,
+      sourceRoot: e.src,
+      targetRoot: e.f,
+      staging: e.staging,
+      cloudOnly: noCloud
+    });
+    assert.equal(r.outcome, "ok");
+    assert.equal(r.counts.copied, e.items.filter((i) => i.to).length);
+    const it = e.items.find((i) => i.from === "c/two.txt");
+    assert.equal(await hashFile(path.join(e.f, ...it.to.split("/"))), it.sha256);
+    assert.ok(!fs.existsSync(e.staging));
+  }
+);
 
 // --- every refusal names its reason ---------------------------------------------------------------------
 
@@ -267,7 +387,11 @@ const OK = {
   writer: "t480",
   copying: false,
   targetPass: false,
-  plan: { digest: "d", proposal: { id: "p", state: "signed", authorised: true }, copy: { files: 3, bytes: 100 } },
+  plan: {
+    digest: "d",
+    proposal: { id: "p", state: "signed", authorised: true },
+    copy: { files: 3, bytes: 100 }
+  },
   asked: "p",
   rehashed: "d",
   claimed: "d",
@@ -285,26 +409,49 @@ test("U8: every condition of a run is checked, and each refusal says which", () 
     [{ plan: { ...OK.plan, attached: false } }, /away/u],
     [{ asked: "older" }, /changed since/u],
     [{ chainOk: false }, /governance/u],
-    [{ plan: { ...OK.plan, proposal: { id: "p", state: "open", authorised: false } } }, /waiting for your signature/u],
-    [{ plan: { ...OK.plan, proposal: { id: "p", state: "signed", authorised: false } } }, /not by a human/u],
-    [{ plan: { ...OK.plan, proposal: { id: "p", state: "not raised", authorised: false } } }, /not raised/u],
+    [
+      { plan: { ...OK.plan, proposal: { id: "p", state: "open", authorised: false } } },
+      /waiting for your signature/u
+    ],
+    [
+      { plan: { ...OK.plan, proposal: { id: "p", state: "signed", authorised: false } } },
+      /not by a human/u
+    ],
+    [
+      { plan: { ...OK.plan, proposal: { id: "p", state: "not raised", authorised: false } } },
+      /not raised/u
+    ],
     [{ rehashed: "x" }, /does not match/u],
     [{ claimed: "x" }, /does not match/u],
     [{ free: null }, /cannot be read/u],
     [{ free: 100 + 10e9 - 1 }, /10 GB/u]
   ];
-  for (const [change, why] of cases) assert.match(String(copyRefusal({ ...OK, ...change })), why, JSON.stringify(change));
+  for (const [change, why] of cases)
+    assert.match(String(copyRefusal({ ...OK, ...change })), why, JSON.stringify(change));
 });
 
 // --- the hub --------------------------------------------------------------------------------------------
 
-async function hubU8({ freeBytes = 10 ** 12, machine = "T480", inline = true, copy = fakeCopy(), extra = {} } = {}) {
+async function hubU8({
+  freeBytes = 10 ** 12,
+  machine = "T480",
+  inline = true,
+  copy = fakeCopy(),
+  extra = {}
+} = {}) {
   const e = await estate(extra);
   const home = tmp();
   const store = tmp();
   const gov = path.join(tmp(), "governance.jsonl");
   const offered = [
-    { root: e.src, kind: "user", role: "downloads", in_onedrive: false, removable: false, sections: [] },
+    {
+      root: e.src,
+      kind: "user",
+      role: "downloads",
+      in_onedrive: false,
+      removable: false,
+      sections: []
+    },
     { root: e.f, kind: "drive", role: null, removable: true, sections: [] }
   ];
   const api = createEstateApi({
@@ -332,7 +479,17 @@ async function hubU8({ freeBytes = 10 ** 12, machine = "T480", inline = true, co
   const call = async (p, body) => {
     const res = await fetch(base + p, body ? { method: "POST", body: JSON.stringify(body) } : {});
     const text = await res.text();
-    return { status: res.status, text, json: (() => { try { return JSON.parse(text); } catch { return null; } })() };
+    return {
+      status: res.status,
+      text,
+      json: (() => {
+        try {
+          return JSON.parse(text);
+        } catch {
+          return null;
+        }
+      })()
+    };
   };
   for (const root of [e.f, e.src]) {
     await call("/library", { root });
@@ -349,7 +506,11 @@ async function hubU8({ freeBytes = 10 ** 12, machine = "T480", inline = true, co
   return { e, gov, home, store, call, plan, close: () => new Promise((r) => server.close(r)) };
 }
 // the owner's act, made only in the temp log
-const sign = (h, id) => appendKelEvent(h.gov, proposalSignedEvent({ proposalId: id, machine: "T480", signer: "owner (test)" }));
+const sign = (h, id) =>
+  appendKelEvent(
+    h.gov,
+    proposalSignedEvent({ proposalId: id, machine: "T480", signer: "owner (test)" })
+  );
 const finished = async (h) => {
   for (let i = 0; i < 600; i++) {
     const c = (await h.call("/library/plan")).json.copy;
@@ -369,8 +530,17 @@ test("U8: an unsigned proposal writes nothing and says why; an agent's signature
     assert.match(r.json.error, /not raised/u);
     await h.call("/library/plan/raise", { source: p.id });
     r = await h.call("/library/copy", { source: p.id });
-    assert.match(r.json.error, /waiting for your signature/u, "nor does one made before it was raised");
-    const agent = { ...proposalSignedEvent({ proposalId: p.proposal.id, machine: "T480", signer: "an agent" }), authorship: "frontier", id: ulid(), schema_version: CURRENT_SCHEMA_VERSION };
+    assert.match(
+      r.json.error,
+      /waiting for your signature/u,
+      "nor does one made before it was raised"
+    );
+    const agent = {
+      ...proposalSignedEvent({ proposalId: p.proposal.id, machine: "T480", signer: "an agent" }),
+      authorship: "frontier",
+      id: ulid(),
+      schema_version: CURRENT_SCHEMA_VERSION
+    };
     appendKelEvent(h.gov, agent);
     r = await h.call("/library/copy", { source: p.id });
     assert.equal(r.status, 409);
@@ -390,7 +560,11 @@ test("U8: a signed proposal is copied; one run record carries counts and never a
     assert.equal((await h.plan()).sources[0].proposal.authorised, true);
     const stale = await h.call("/library/copy", { source: p.id, proposal: "copy-an-earlier-plan" });
     assert.equal(stale.status, 409);
-    assert.match(stale.json.error, /changed since/u, "the proposal on the owner's screen must be the current one");
+    assert.match(
+      stale.json.error,
+      /changed since/u,
+      "the proposal on the owner's screen must be the current one"
+    );
     const r = await h.call("/library/copy", { source: p.id, proposal: p.proposal.id });
     assert.equal(r.status, 202, r.text);
     const last = await finished(h);
@@ -401,53 +575,88 @@ test("U8: a signed proposal is copied; one run record carries counts and never a
     const runs = events.filter((x) => x.type === "execution_recorded");
     assert.equal(runs.length, 1, "one run record");
     assert.equal(runs[0].payload.proposal_id, p.proposal.id);
-    for (const word of ["notes", "x.bin", "one.txt", h.e.src, h.e.f]) assert.ok(!JSON.stringify(runs[0]).includes(word), `no path in the ledger: ${word}`);
+    for (const word of ["notes", "x.bin", "one.txt", h.e.src, h.e.f])
+      assert.ok(!JSON.stringify(runs[0]).includes(word), `no path in the ledger: ${word}`);
     const all = collectRuns({ events });
     assert.deepEqual(unauthorisedRuns(events, all), [], "the signed run is authorised");
-    assert.equal(unauthorisedRuns(events, [...all, { run_id: "rogue", proposal_id: null }]).length, 1, "a run with no signature is flagged");
-    const record = fs.readFileSync(path.join(h.store, "library", "copies", `${last.run_id}.jsonl`), "utf8");
+    assert.equal(
+      unauthorisedRuns(events, [...all, { run_id: "rogue", proposal_id: null }]).length,
+      1,
+      "a run with no signature is flagged"
+    );
+    const record = fs.readFileSync(
+      path.join(h.store, "library", "copies", `${last.run_id}.jsonl`),
+      "utf8"
+    );
     assert.ok(record.includes("notes.txt"), "the per-file record is kept beside the catalogues");
   } finally {
     await h.close();
   }
 });
 
-test("U8: the hub runs the copy in a worker, with robocopy and the folder probe; a second copy waits; Stop stops it; the record is kept", { skip: !WIN }, async () => {
-  const extra = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`many/f${i}/file.txt`, `content ${i}`]));
-  const h = await hubU8({ inline: false, extra });
-  try {
-    const p = (await h.plan()).sources[0];
-    await h.call("/library/plan/raise", { source: p.id });
-    sign(h, p.proposal.id);
-    assert.equal((await h.call("/library/copy", { source: p.id })).status, 202);
-    const again = await h.call("/library/copy", { source: p.id });
-    assert.ok(again.status === 409 && /already running/u.test(again.json.error), "one copy at a time");
-    assert.equal((await h.call("/library/copy/stop", {})).status, 202);
-    const stopped = await finished(h);
-    assert.equal(stopped.outcome, "stopped", JSON.stringify(stopped));
-    assert.ok(fs.existsSync(path.join(h.store, "library", "copies", `${stopped.run_id}.jsonl`)), "the worker keeps the per-file record");
-    assert.equal((await h.call("/library/copy", { source: p.id })).status, 202, "a re-run resumes");
-    let last;
-    for (let i = 0; i < 600; i++) {
-      last = (await h.call("/library/plan")).json.copy.last;
-      if (last.run_id !== stopped.run_id) break;
-      await wait(50);
+test(
+  "U8: the hub runs the copy in a worker, with robocopy and the folder probe; a second copy waits; Stop stops it; the record is kept",
+  { skip: !WIN },
+  async () => {
+    const extra = Object.fromEntries(
+      Array.from({ length: 8 }, (_, i) => [`many/f${i}/file.txt`, `content ${i}`])
+    );
+    const h = await hubU8({ inline: false, extra });
+    try {
+      const p = (await h.plan()).sources[0];
+      await h.call("/library/plan/raise", { source: p.id });
+      sign(h, p.proposal.id);
+      assert.equal((await h.call("/library/copy", { source: p.id })).status, 202);
+      const again = await h.call("/library/copy", { source: p.id });
+      assert.ok(
+        again.status === 409 && /already running/u.test(again.json.error),
+        "one copy at a time"
+      );
+      assert.equal((await h.call("/library/copy/stop", {})).status, 202);
+      const stopped = await finished(h);
+      assert.equal(stopped.outcome, "stopped", JSON.stringify(stopped));
+      assert.ok(
+        fs.existsSync(path.join(h.store, "library", "copies", `${stopped.run_id}.jsonl`)),
+        "the worker keeps the per-file record"
+      );
+      assert.equal(
+        (await h.call("/library/copy", { source: p.id })).status,
+        202,
+        "a re-run resumes"
+      );
+      let last;
+      for (let i = 0; i < 600; i++) {
+        last = (await h.call("/library/plan")).json.copy.last;
+        if (last.run_id !== stopped.run_id) break;
+        await wait(50);
+      }
+      assert.equal(last.outcome, "ok", JSON.stringify(last));
+      assert.equal(last.counts.copied + last.counts.already, p.copy.files);
+      assert.equal(
+        fs.readFileSync(path.join(h.e.f, "consolidated", "Downloads", "c", "one.txt"), "utf8"),
+        "one"
+      );
+      assert.equal((await h.call("/library/copy/stop", {})).status, 409, "nothing left to stop");
+    } finally {
+      await h.close();
     }
-    assert.equal(last.outcome, "ok", JSON.stringify(last));
-    assert.equal(last.counts.copied + last.counts.already, p.copy.files);
-    assert.equal(fs.readFileSync(path.join(h.e.f, "consolidated", "Downloads", "c", "one.txt"), "utf8"), "one");
-    assert.equal((await h.call("/library/copy/stop", {})).status, 409, "nothing left to stop");
-  } finally {
-    await h.close();
   }
-});
+);
 
 test("U8 round 2: a declined proposal stays declined, whatever is appended after it", async () => {
   const h = await hubU8();
   try {
     const p = (await h.plan()).sources[0];
     await h.call("/library/plan/raise", { source: p.id });
-    appendKelEvent(h.gov, proposalDeclinedEvent({ proposalId: p.proposal.id, machine: "T480", signer: "owner (test)", reason: "no" }));
+    appendKelEvent(
+      h.gov,
+      proposalDeclinedEvent({
+        proposalId: p.proposal.id,
+        machine: "T480",
+        signer: "owner (test)",
+        reason: "no"
+      })
+    );
     sign(h, p.proposal.id);
     const q = (await h.plan()).sources[0];
     assert.equal(q.proposal.authorised, false);
@@ -499,7 +708,10 @@ test("U8: a file list that no longer re-hashes to the signed digest is refused",
     const plans = path.join(h.home, "estate", "plans");
     const lists = fs.readdirSync(plans).filter((x) => x.endsWith(".items.jsonl"));
     assert.equal(lists.length, 1);
-    fs.appendFileSync(path.join(plans, lists[0]), `${JSON.stringify({ from: "extra.txt", to: "consolidated/Downloads/extra.txt", sha256: "0".repeat(64), size: 1 })}\n`);
+    fs.appendFileSync(
+      path.join(plans, lists[0]),
+      `${JSON.stringify({ from: "extra.txt", to: "consolidated/Downloads/extra.txt", sha256: "0".repeat(64), size: 1 })}\n`
+    );
     const r = await h.call("/library/copy", { source: p.id });
     assert.equal(r.status, 409);
     assert.match(r.json.error, /does not match/u);

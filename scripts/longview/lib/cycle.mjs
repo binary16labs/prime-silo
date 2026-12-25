@@ -24,34 +24,111 @@ export const WORKFLOW = "V8";
 // artifact in the cycles dir that another EP-Y task writes; `external` = built
 // outside the pipeline, judged only from evidence handed in.
 export const OUTPUTS = [
-  { id: "O1", name: "Session register", phases: ["inventory", "privacy"], source: "inventory + provenance",
-    acceptance: "0 unexplained unknown hosts; quarantine count only (R31)" },
-  { id: "O2", name: "Cards (delta)", phases: ["map"], source: "map, prompts@hash",
-    acceptance: "debt = 0 (need = inventory - quarantined), never tuned to pass" },
-  { id: "O3", name: "Knowledge graph + correlation", phases: ["graph", "enrich"], source: "graph + enrich",
-    acceptance: "node/edge counts vs previous cycle, no silent drop" },
-  { id: "O4", name: "Code graph", phases: ["code"], source: "code",
-    acceptance: "phase status honest (no pass on a failed phase)" },
-  { id: "O5", name: "TOGAF SAD", phases: ["sad"], deliverable: "sad", source: "sad (champion V7, challenger V8 on the fixed slice)",
-    acceptance: "rubric score + citation validity" },
-  { id: "O6", name: "The AI Vampire", phases: ["reduce", "opus", "pdf"], deliverable: "book", source: "reduce -> opus -> pdf (V2 method)",
-    acceptance: "coverage %, 5/5 eras, 2/2 machines present" },
-  { id: "O7", name: "Reports (portfolio, themes, timeline, PRD)", phases: ["reduce"], source: "reduce",
-    acceptance: "each regenerated or explicitly carried" },
-  { id: "O8", name: "home_code indexes + CH-01..08 chapters", phases: [], external: "home.mjs build-chapters --verify",
-    source: "home_code", acceptance: "runs only after runner.lock is released" },
-  { id: "O9", name: "Scorecard (frozen rubric)", phases: [], file: "{cycle}.score.json", builtBy: "Y2",
-    source: "scorecard", acceptance: "scored vs previous cycle on the same inputs block" },
-  { id: "O10", name: "Retrospective + carry-forward ledger", phases: [], file: "CARRY.jsonl", builtBy: "Y3/Y4",
-    source: "carry ledger + retrospective miner", acceptance: "every open item accounted for" },
-  { id: "O11", name: "NEXT.json (the queued next cycle)", phases: [], file: "NEXT.json", builtBy: "Y6",
-    source: "queue", acceptance: "trigger, expected delta, candidates, preflight list" },
-  { id: "O12", name: "Cycle manifest + LATEST.json", phases: [], self: true, builtBy: "Y0",
-    source: "lib/cycle.mjs + lib/edition.mjs", acceptance: "all file hashes; previous cycle re-verified (Y1)" },
+  {
+    id: "O1",
+    name: "Session register",
+    phases: ["inventory", "privacy"],
+    source: "inventory + provenance",
+    acceptance: "0 unexplained unknown hosts; quarantine count only (R31)"
+  },
+  {
+    id: "O2",
+    name: "Cards (delta)",
+    phases: ["map"],
+    source: "map, prompts@hash",
+    acceptance: "debt = 0 (need = inventory - quarantined), never tuned to pass"
+  },
+  {
+    id: "O3",
+    name: "Knowledge graph + correlation",
+    phases: ["graph", "enrich"],
+    source: "graph + enrich",
+    acceptance: "node/edge counts vs previous cycle, no silent drop"
+  },
+  {
+    id: "O4",
+    name: "Code graph",
+    phases: ["code"],
+    source: "code",
+    acceptance: "phase status honest (no pass on a failed phase)"
+  },
+  {
+    id: "O5",
+    name: "TOGAF SAD",
+    phases: ["sad"],
+    deliverable: "sad",
+    source: "sad (champion V7, challenger V8 on the fixed slice)",
+    acceptance: "rubric score + citation validity"
+  },
+  {
+    id: "O6",
+    name: "The AI Vampire",
+    phases: ["reduce", "opus", "pdf"],
+    deliverable: "book",
+    source: "reduce -> opus -> pdf (V2 method)",
+    acceptance: "coverage %, 5/5 eras, 2/2 machines present"
+  },
+  {
+    id: "O7",
+    name: "Reports (portfolio, themes, timeline, PRD)",
+    phases: ["reduce"],
+    source: "reduce",
+    acceptance: "each regenerated or explicitly carried"
+  },
+  {
+    id: "O8",
+    name: "home_code indexes + CH-01..08 chapters",
+    phases: [],
+    external: "home.mjs build-chapters --verify",
+    source: "home_code",
+    acceptance: "runs only after runner.lock is released"
+  },
+  {
+    id: "O9",
+    name: "Scorecard (frozen rubric)",
+    phases: [],
+    file: "{cycle}.score.json",
+    builtBy: "Y2",
+    source: "scorecard",
+    acceptance: "scored vs previous cycle on the same inputs block"
+  },
+  {
+    id: "O10",
+    name: "Retrospective + carry-forward ledger",
+    phases: [],
+    file: "CARRY.jsonl",
+    builtBy: "Y3/Y4",
+    source: "carry ledger + retrospective miner",
+    acceptance: "every open item accounted for"
+  },
+  {
+    id: "O11",
+    name: "NEXT.json (the queued next cycle)",
+    phases: [],
+    file: "NEXT.json",
+    builtBy: "Y6",
+    source: "queue",
+    acceptance: "trigger, expected delta, candidates, preflight list"
+  },
+  {
+    id: "O12",
+    name: "Cycle manifest + LATEST.json",
+    phases: [],
+    self: true,
+    builtBy: "Y0",
+    source: "lib/cycle.mjs + lib/edition.mjs",
+    acceptance: "all file hashes; previous cycle re-verified (Y1)"
+  },
   // T-034 (owner 2026-11-29): the music vault joins the weekly loop. Built on t480 by its own
   // governed runner; the cycle judges it from the runner's verdict (pass | partial | fail).
-  { id: "O13", name: "Music vault (weekly delta)", phases: [], external: "home_code/scripts/yt-music-weekly.mjs",
-    source: "yt_md on t480 -> F:\\media\\Music\\YT_Music", acceptance: "preflight green; ledger chain valid; 0 errored (partial is never pass)" }
+  {
+    id: "O13",
+    name: "Music vault (weekly delta)",
+    phases: [],
+    external: "home_code/scripts/yt-music-weekly.mjs",
+    source: "yt_md on t480 -> F:\\media\\Music\\YT_Music",
+    acceptance: "preflight green; ledger chain valid; 0 errored (partial is never pass)"
+  }
 ];
 
 export const sha256Bytes = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
@@ -82,15 +159,20 @@ export function runRole(rec, readManifestRole = () => null) {
 /** Pure: drop the deliverable phases of runs that belong to another role. */
 export function runsForRole(runs, role) {
   return runs.map((r) =>
-    (r.role ?? "champion") === role ? r : { ...r, phases: (r.phases || []).filter((p) => !DELIVERABLE_PHASES.includes(p.id)) }
+    (r.role ?? "champion") === role
+      ? r
+      : { ...r, phases: (r.phases || []).filter((p) => !DELIVERABLE_PHASES.includes(p.id)) }
   );
 }
 
 /** Last attempt of every phase id across the runs, in run order (runs sorted by start). */
 export function lastAttempts(runs) {
-  const sorted = [...runs].sort((a, b) => String(a.startedAt || "").localeCompare(String(b.startedAt || "")));
+  const sorted = [...runs].sort((a, b) =>
+    String(a.startedAt || "").localeCompare(String(b.startedAt || ""))
+  );
   const last = new Map();
-  for (const r of sorted) for (const p of r.phases || []) last.set(p.id, { ...p, run_started: r.startedAt });
+  for (const r of sorted)
+    for (const p of r.phases || []) last.set(p.id, { ...p, run_started: r.startedAt });
   return last;
 }
 
@@ -112,7 +194,11 @@ export function judgeOutputs({ outputs = OUTPUTS, last, files = {}, evidence = {
     if (o.phases.length) {
       const phases = o.phases.map((id) => {
         const p = last.get(id);
-        return { id, verdict: phaseVerdict(p), ...(p?.gate?.problem ? { problem: p.gate.problem } : {}) };
+        return {
+          id,
+          verdict: phaseVerdict(p),
+          ...(p?.gate?.problem ? { problem: p.gate.problem } : {})
+        };
       });
       return { ...base, status: worst(phases.map((p) => p.verdict)), phases };
     }
@@ -125,7 +211,9 @@ export function judgeOutputs({ outputs = OUTPUTS, last, files = {}, evidence = {
     if (o.file) {
       const name = o.file.replace("{cycle}", cycle);
       const f = files[name];
-      return f ? { ...base, status: "present", file: name, ...f } : { ...base, status: "not_built", file: name, built_by: o.builtBy };
+      return f
+        ? { ...base, status: "present", file: name, ...f }
+        : { ...base, status: "not_built", file: name, built_by: o.builtBy };
     }
     return { ...base, status: "self" };
   });
@@ -152,7 +240,8 @@ export function nextCycleId(cyclesDir) {
 export function writeOutputsCatalogue(cyclesDir, outputs = OUTPUTS) {
   fs.mkdirSync(cyclesDir, { recursive: true });
   const p = path.join(cyclesDir, "OUTPUTS.json");
-  const body = JSON.stringify({ schema: OUTPUTS_SCHEMA, workflow: WORKFLOW, outputs }, null, 2) + "\n";
+  const body =
+    JSON.stringify({ schema: OUTPUTS_SCHEMA, workflow: WORKFLOW, outputs }, null, 2) + "\n";
   const prev = fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null;
   if (prev !== body) fs.writeFileSync(p, body);
   return { path: p, sha256: sha256Bytes(body), wrote: prev !== body };
@@ -191,14 +280,26 @@ function rubricRecord(file) {
   let signed = false;
   try {
     const sig = JSON.parse(fs.readFileSync(file.replace(/.json$/, ".signature.json"), "utf8"));
-    signed = sig.signed_by === "owner" && !!String(sig.signed_quote || "").trim() && sig.rubric_sha256 === sha;
+    signed =
+      sig.signed_by === "owner" &&
+      !!String(sig.signed_quote || "").trim() &&
+      sig.rubric_sha256 === sha;
   } catch {
     signed = false;
   }
   return { file: path.basename(file), sha256: sha, signed };
 }
 
-export function buildCycle({ workspace, runFiles = [], editionDir = null, cycle = null, evidence = {}, rubricFile = null, now = new Date(), write = true }) {
+export function buildCycle({
+  workspace,
+  runFiles = [],
+  editionDir = null,
+  cycle = null,
+  evidence = {},
+  rubricFile = null,
+  now = new Date(),
+  write = true
+}) {
   const cyclesDir = path.join(workspace, "longview", "cycles");
   const existing = listCycles(cyclesDir);
   const id = cycle || nextCycleId(cyclesDir);
@@ -206,9 +307,12 @@ export function buildCycle({ workspace, runFiles = [], editionDir = null, cycle 
   if (!m) throw new Error(`cycle id must look like C<n>, got ${id}`);
   const n = Number(m[1]);
   const cyclePath = path.join(cyclesDir, `${id}.json`);
-  if (fs.existsSync(cyclePath)) throw new Error(`append-only: ${id}.json already exists — cycles are never rewritten`);
+  if (fs.existsSync(cyclePath))
+    throw new Error(`append-only: ${id}.json already exists — cycles are never rewritten`);
   if (existing.length && n <= existing[existing.length - 1])
-    throw new Error(`cycle numbers only go up: ${id} is not above C${existing[existing.length - 1]}`);
+    throw new Error(
+      `cycle numbers only go up: ${id} is not above C${existing[existing.length - 1]}`
+    );
   if (!runFiles.length) throw new Error("a cycle needs at least one pipeline run record");
 
   const runs = runFiles.map((f) => {
@@ -217,19 +321,32 @@ export function buildCycle({ workspace, runFiles = [], editionDir = null, cycle 
   });
 
   // Files the next preflight re-hashes: run records + the edition (MANIFEST + deliverables).
-  const hashed = runs.map((r) => ({ path: rel(workspace, r.file), sha256: r.sha256, bytes: fs.statSync(r.file).size }));
+  const hashed = runs.map((r) => ({
+    path: rel(workspace, r.file),
+    sha256: r.sha256,
+    bytes: fs.statSync(r.file).size
+  }));
   let edition = null;
   if (editionDir) {
     const mf = path.join(editionDir, "MANIFEST.json");
-    if (!fs.existsSync(mf)) throw new Error(`edition has no MANIFEST.json: ${rel(workspace, editionDir)}`);
-    const names = fs.readdirSync(editionDir).filter((f) => fs.statSync(path.join(editionDir, f)).isFile()).sort();
+    if (!fs.existsSync(mf))
+      throw new Error(`edition has no MANIFEST.json: ${rel(workspace, editionDir)}`);
+    const names = fs
+      .readdirSync(editionDir)
+      .filter((f) => fs.statSync(path.join(editionDir, f)).isFile())
+      .sort();
     for (const f of names) {
       const p = path.join(editionDir, f);
       hashed.push({ path: rel(workspace, p), sha256: sha256File(p), bytes: fs.statSync(p).size });
     }
     const em = JSON.parse(fs.readFileSync(mf, "utf8"));
-    edition = { dir: rel(workspace, editionDir), name: em.edition ?? path.basename(editionDir), role: em.role ?? "champion",
-      manifest_sha256: sha256File(mf), methods: em.methods ?? {} };
+    edition = {
+      dir: rel(workspace, editionDir),
+      name: em.edition ?? path.basename(editionDir),
+      role: em.role ?? "champion",
+      manifest_sha256: sha256File(mf),
+      methods: em.methods ?? {}
+    };
   }
 
   const files = {};
@@ -238,10 +355,21 @@ export function buildCycle({ workspace, runFiles = [], editionDir = null, cycle 
       const name = o.file.replace("{cycle}", id);
       const p = path.join(cyclesDir, name);
       if (name === "CARRY.jsonl") files[name] = carrySnapshot(p);
-      else if (fs.existsSync(p)) files[name] = { sha256: sha256File(p), bytes: fs.statSync(p).size };
+      else if (fs.existsSync(p))
+        files[name] = { sha256: sha256File(p), bytes: fs.statSync(p).size };
     }
 
-  const catalogue = write ? writeOutputsCatalogue(cyclesDir) : { sha256: sha256Bytes(JSON.stringify({ schema: OUTPUTS_SCHEMA, workflow: WORKFLOW, outputs: OUTPUTS }, null, 2) + "\n") };
+  const catalogue = write
+    ? writeOutputsCatalogue(cyclesDir)
+    : {
+        sha256: sha256Bytes(
+          JSON.stringify(
+            { schema: OUTPUTS_SCHEMA, workflow: WORKFLOW, outputs: OUTPUTS },
+            null,
+            2
+          ) + "\n"
+        )
+      };
   // T-032: judge deliverables from the edition's own role only (see runsForRole).
   const manifestRole = (dir) => {
     try {
@@ -253,12 +381,21 @@ export function buildCycle({ workspace, runFiles = [], editionDir = null, cycle 
   };
   for (const r of runs) r.role = runRole(r.rec, manifestRole);
   const judgedRole = edition?.role ?? "champion";
-  const judged = runsForRole(runs.map((r) => ({ ...r.rec, role: r.role })), judgedRole);
+  const judged = runsForRole(
+    runs.map((r) => ({ ...r.rec, role: r.role })),
+    judgedRole
+  );
   const outputs = judgeOutputs({ last: lastAttempts(judged), files, evidence, cycle: id });
 
   const prevN = [...existing].reverse().find((k) => k < n);
   const previous =
-    prevN === undefined ? null : { cycle: `C${prevN}`, file: `longview/cycles/C${prevN}.json`, sha256: sha256File(path.join(cyclesDir, `C${prevN}.json`)) };
+    prevN === undefined
+      ? null
+      : {
+          cycle: `C${prevN}`,
+          file: `longview/cycles/C${prevN}.json`,
+          sha256: sha256File(path.join(cyclesDir, `C${prevN}.json`))
+        };
 
   const tally = {};
   for (const o of outputs) tally[o.status] = (tally[o.status] || 0) + 1;
@@ -269,13 +406,24 @@ export function buildCycle({ workspace, runFiles = [], editionDir = null, cycle 
     cycle: id,
     created: now.toISOString(),
     runs: runs.map((r) => ({
-      record: rel(workspace, r.file), sha256: r.sha256, tag: r.rec.tag ?? null, commit: r.rec.commit ?? null,
-      head: r.rec.head ?? null, dirty: r.rec.dirty ?? null, started: r.rec.startedAt ?? null, finished: r.rec.finishedAt ?? null,
-      outcome: r.rec.outcome ?? null, role: r.role
+      record: rel(workspace, r.file),
+      sha256: r.sha256,
+      tag: r.rec.tag ?? null,
+      commit: r.rec.commit ?? null,
+      head: r.rec.head ?? null,
+      dirty: r.rec.dirty ?? null,
+      started: r.rec.startedAt ?? null,
+      finished: r.rec.finishedAt ?? null,
+      outcome: r.rec.outcome ?? null,
+      role: r.role
     })),
     judged_role: judgedRole,
     edition,
-    outputs_catalogue: { file: "longview/cycles/OUTPUTS.json", schema: OUTPUTS_SCHEMA, sha256: catalogue.sha256 },
+    outputs_catalogue: {
+      file: "longview/cycles/OUTPUTS.json",
+      schema: OUTPUTS_SCHEMA,
+      sha256: catalogue.sha256
+    },
     outputs,
     summary: tally,
     hashed,

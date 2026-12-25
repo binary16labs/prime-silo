@@ -53,7 +53,10 @@ export async function realPreflight({ target, only, save = false } = {}) {
 }
 
 export function printPreflight(r, log = console.log) {
-  log(`preflight for ${r.target}: ${r.ok ? "\x1b[32mREADY\x1b[0m" : "\x1b[31mNOT READY\x1b[0m"} — ${r.passed} pass · ${r.failed} fail${r.partial ? " · PARTIAL (subset — never ready)" : ""}`);
-  for (const c of r.checks) log(`  ${c.verdict === "pass" ? "✓" : "✗"} ${c.id.padEnd(15)} ${c.detail}`);
+  log(
+    `preflight for ${r.target}: ${r.ok ? "\x1b[32mREADY\x1b[0m" : "\x1b[31mNOT READY\x1b[0m"} — ${r.passed} pass · ${r.failed} fail${r.partial ? " · PARTIAL (subset — never ready)" : ""}`
+  );
+  for (const c of r.checks)
+    log(`  ${c.verdict === "pass" ? "✓" : "✗"} ${c.id.padEnd(15)} ${c.detail}`);
   if (r.saved) log(`  record: ${r.saved}`);
 }

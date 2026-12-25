@@ -165,11 +165,11 @@ drive. In the app, load the `librarian` skill
 (`/mod/_prime_silo/estate_map/ext/skills/librarian/librarian.js`); from outside, the
 `prime-silo-nexus` MCP server offers three tools:
 
-| Tool | Answers |
-| --- | --- |
-| `library_find` | files whose path contains some text, with size, date and kind |
-| `library_duplicates` | duplicate sets, most space wasted first |
-| `library_check` | is this file or folder already on a catalogued drive |
+| Tool                 | Answers                                                       |
+| -------------------- | ------------------------------------------------------------- |
+| `library_find`       | files whose path contains some text, with size, date and kind |
+| `library_duplicates` | duplicate sets, most space wasted first                       |
+| `library_check`      | is this file or folder already on a catalogued drive          |
 
 **What they refuse.** They are reads, as this document requires of agents. They cannot start, stop
 or schedule a catalogue pass, change the catalogue, or move, copy or delete anything — when a pass

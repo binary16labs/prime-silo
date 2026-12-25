@@ -20,7 +20,8 @@ export function checkModelPins(planIds, source) {
   const want = [];
   if (uses(AGENT_PHASES)) want.push(["LONGVIEW_MODEL", "the proven agent (map/reduce/opus)"]);
   if (planIds.includes("model")) want.push(["LONGVIEW_INGEST_MODEL", "the ingest model (model)"]);
-  if (uses(BENNY_PHASES)) want.push(["BENNY_DEFAULT_MODEL", "benny's chat model (model/code/enrich/sad)"]);
+  if (uses(BENNY_PHASES))
+    want.push(["BENNY_DEFAULT_MODEL", "benny's chat model (model/code/enrich/sad)"]);
   const pins = want.map(([key, role]) => ({ key, role, from: source(key) }));
   const problems = pins
     .filter((p) => !p.from)
@@ -29,4 +30,5 @@ export function checkModelPins(planIds, source) {
 }
 
 // "pinned: LONGVIEW_MODEL via .env" | "⚠ NOT PINNED — code default"
-export const pinLabel = (key, from) => (from ? `pinned: ${key} via ${from}` : "⚠ NOT PINNED — code default");
+export const pinLabel = (key, from) =>
+  from ? `pinned: ${key} via ${from}` : "⚠ NOT PINNED — code default";

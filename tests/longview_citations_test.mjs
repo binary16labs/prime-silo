@@ -12,7 +12,12 @@ import {
 } from "../scripts/longview/lib/citations.mjs";
 import { sectionGate } from "../scripts/longview/lib/opus.mjs";
 
-const REAL = ["059b4293793384e56047a7c3f77f68e6", "132d221837181e23489f6278e8f9be66", "7a1c0e55aa", "c0ffee12"];
+const REAL = [
+  "059b4293793384e56047a7c3f77f68e6",
+  "132d221837181e23489f6278e8f9be66",
+  "7a1c0e55aa",
+  "c0ffee12"
+];
 const known = knownSids({
   inventory: REAL.map((id) => ({ id })),
   quarantined: ["c0ffee12deadbeef"],
@@ -24,19 +29,38 @@ assert.deepEqual([...known].sort(), ["059b4293", "132d2218", "7a1c0e55", "99aa77
 assert.ok(!known.has("c0ffee12"), "a quarantined session is never citable");
 
 // ── shown: only known ids that appear in what the section was given ──
-const evidence = "\n[longview_card_059b4293793384e5.json] [machine: t480]\nNotes about deadbeef and c0ffee12.\n";
+const evidence =
+  "\n[longview_card_059b4293793384e5.json] [machine: t480]\nNotes about deadbeef and c0ffee12.\n";
 const allowed = shownSids(evidence, known, ["7a1c0e55aa", "ffffffff"]);
-assert.deepEqual([...allowed].sort(), ["059b4293", "7a1c0e55"], "evidence + known arc sids; unknown hex and quarantined ignored");
-assert.ok(!shownSids("a132d22183", known).has("132d2218"), "ids are matched from the start of a hex run, never mid-run");
+assert.deepEqual(
+  [...allowed].sort(),
+  ["059b4293", "7a1c0e55"],
+  "evidence + known arc sids; unknown hex and quarantined ignored"
+);
+assert.ok(
+  !shownSids("a132d22183", known).has("132d2218"),
+  "ids are matched from the start of a hex run, never mid-run"
+);
 
 // ── the C1 shapes ──
 const draft =
   "The gate held (sid: 059b4293). It fed on context (sid: abc123), drained a night (sid: 5e2f9a10), " +
   "and the quarantined one (sid: c0ffee12). A real but un-shown session (sid: 132d2218). Arc (sid: 7A1C0E55).";
-assert.deepEqual(citedSids(draft), ["059b4293", "abc123", "5e2f9a10", "c0ffee12", "132d2218", "7a1c0e55"]);
+assert.deepEqual(citedSids(draft), [
+  "059b4293",
+  "abc123",
+  "5e2f9a10",
+  "c0ffee12",
+  "132d2218",
+  "7a1c0e55"
+]);
 const c = checkCitations(draft, allowed);
 assert.deepEqual(c.valid.sort(), ["059b4293", "7a1c0e55"]);
-assert.deepEqual(c.invalid.sort(), ["132d2218", "5e2f9a10", "abc123", "c0ffee12"], "malformed, invented, quarantined and un-shown all fail");
+assert.deepEqual(
+  c.invalid.sort(),
+  ["132d2218", "5e2f9a10", "abc123", "c0ffee12"],
+  "malformed, invented, quarantined and un-shown all fail"
+);
 
 // ── strip: only citation tokens go, prose is untouched, nothing silent ──
 const s = stripInvalidCitations(draft, allowed);
@@ -45,19 +69,32 @@ assert.equal(
   s.text,
   "The gate held (sid: 059b4293). It fed on context, drained a night, and the quarantined one. A real but un-shown session. Arc (sid: 7A1C0E55)."
 );
-assert.equal(checkCitations(s.text, allowed).invalid.length, 0, "after strip, nothing invalid remains");
+assert.equal(
+  checkCitations(s.text, allowed).invalid.length,
+  0,
+  "after strip, nothing invalid remains"
+);
 assert.deepEqual(stripInvalidCitations(s.text, allowed).removed, [], "idempotent");
 
 // ── the section gate rejects invented ids and never demands an unknown arc sid ──
 const words = (n) => Array.from({ length: n }, () => "vampire hunger drained").join(" ");
 const body = `### S\n${words(260)} (concept: gate) (doc: ledger) (sid: 059b4293) (sid: 7a1c0e55)`;
 let g = sectionGate(body + " (sid: 5e2f9a10)", ["7a1c0e55"], allowed);
-assert.ok(g.errs.some((e) => /NOT in your evidence.*5e2f9a10/.test(e)), "an invented id is a gate error the retry sees");
+assert.ok(
+  g.errs.some((e) => /NOT in your evidence.*5e2f9a10/.test(e)),
+  "an invented id is a gate error the retry sees"
+);
 assert.deepEqual(g.invalid_sids, ["5e2f9a10"]);
 g = sectionGate(body, ["ffffffff"], allowed);
-assert.ok(!g.errs.some((e) => /arc sids/.test(e)), "an arc sid the section may not cite is never demanded");
+assert.ok(
+  !g.errs.some((e) => /arc sids/.test(e)),
+  "an arc sid the section may not cite is never demanded"
+);
 g = sectionGate(body, ["7a1c0e55"], allowed);
-assert.ok(!g.errs.some((e) => /NOT in your evidence|arc sids/.test(e)), "clean draft: no citation errors");
+assert.ok(
+  !g.errs.some((e) => /NOT in your evidence|arc sids/.test(e)),
+  "clean draft: no citation errors"
+);
 assert.ok(!g.errs.some((e) => /abc123/.test(e)), "the gate no longer shows the 6-char example id");
 
 // ── the prompt block writes the ids out, and says what to do when there are none ──

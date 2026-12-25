@@ -22,7 +22,9 @@ export function finishedPass(dbPath) {
   const db = open(dbPath);
   try {
     const p = db
-      .prepare("SELECT id, finished_at FROM passes WHERE finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1")
+      .prepare(
+        "SELECT id, finished_at FROM passes WHERE finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1"
+      )
       .get();
     return p ? { id: p.id, finished_at: p.finished_at } : null;
   } finally {
@@ -35,7 +37,9 @@ export function finishedPass(dbPath) {
 export function unfinished(dbPath) {
   const db = open(dbPath);
   try {
-    const last = db.prepare("SELECT finished_at FROM passes ORDER BY started_at DESC LIMIT 1").get();
+    const last = db
+      .prepare("SELECT finished_at FROM passes ORDER BY started_at DESC LIMIT 1")
+      .get();
     return Boolean(last && !last.finished_at);
   } finally {
     db.close();
@@ -63,7 +67,9 @@ export function soleContent({ sourceDb, sourceRoot, targetDb, rules = [] }) {
     };
     const seen = new Set();
     const lines = ["path,bytes,sha256,kind"];
-    for (const r of src.prepare("SELECT path, size, sha256, kind FROM files WHERE size > 0").iterate()) {
+    for (const r of src
+      .prepare("SELECT path, size, sha256, kind FROM files WHERE size > 0")
+      .iterate()) {
       out.files++;
       if (onTarget.get(r.sha256)) {
         out.on_f.files++;
@@ -85,7 +91,11 @@ export function soleContent({ sourceDb, sourceRoot, targetDb, rules = [] }) {
       else lines.push(`"${full.replaceAll('"', '""')}",${r.size},${r.sha256},${r.kind}`);
     }
     if (hasTable(src, "online_only")) {
-      const c = src.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS b FROM online_only WHERE size > 0").get();
+      const c = src
+        .prepare(
+          "SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS b FROM online_only WHERE size > 0"
+        )
+        .get();
       out.cannot_tell = { files: c.n, bytes: c.b };
       out.files += c.n;
     }
@@ -98,9 +108,13 @@ export function soleContent({ sourceDb, sourceRoot, targetDb, rules = [] }) {
 
 // round 2: the codebase's one currency rule (rollupKeyFor): each side's LAST pass in any state, its
 // finish date and the policy - so a stopped or new pass, or new rules, is never served a stale answer
-const keyFor = (sourceDb, targetDb, rules) => JSON.stringify([rollupKeyFor(sourceDb, rules), rollupKeyFor(targetDb, rules)]);
+const keyFor = (sourceDb, targetDb, rules) =>
+  JSON.stringify([rollupKeyFor(sourceDb, rules), rollupKeyFor(targetDb, rules)]);
 const fileFor = (dir, sourceDb) =>
-  path.join(dir, `sole-${crypto.createHash("sha256").update(path.resolve(sourceDb).toLowerCase()).digest("hex").slice(0, 16)}`);
+  path.join(
+    dir,
+    `sole-${crypto.createHash("sha256").update(path.resolve(sourceDb).toLowerCase()).digest("hex").slice(0, 16)}`
+  );
 
 // The hub's side: answers from the saved result when it is current for both catalogues' last
 // passes and the policy, otherwise starts one worker for that source and says it is working.
@@ -121,23 +135,37 @@ export function createSoleReporter({ dir, rules = [], retryMs = 60_000 }) {
       const id = sourceId(sourceDb);
       if (!src) return { id, root: sourceRoot, why: "not catalogued yet" };
       if (!tgt) return { id, root: sourceRoot, why: "F: has no finished catalogue" };
-      if (unfinished(sourceDb)) return { id, root: sourceRoot, why: "its last pass did not finish: catalogue it again to finish it" };
-      if (unfinished(targetDb)) return { id, root: sourceRoot, why: "F:'s last pass did not finish: catalogue F: again to finish it" };
+      if (unfinished(sourceDb))
+        return {
+          id,
+          root: sourceRoot,
+          why: "its last pass did not finish: catalogue it again to finish it"
+        };
+      if (unfinished(targetDb))
+        return {
+          id,
+          root: sourceRoot,
+          why: "F:'s last pass did not finish: catalogue F: again to finish it"
+        };
       const base = fileFor(dir, sourceDb);
       const key = keyFor(sourceDb, targetDb, rules);
       const had = saved(base);
       const dates = { source_at: src.finished_at, f_at: tgt.finished_at };
-      if (had?.key === key) return { id, root: sourceRoot, ...dates, ...had.counts, csv: `${base}.csv` };
+      if (had?.key === key)
+        return { id, root: sourceRoot, ...dates, ...had.counts, csv: `${base}.csv` };
       const f = failed.get(base);
       // a failure rests for its own key only, and is tried again after retryMs (the S30 rule)
-      if (f?.key === key && Date.now() - f.at < retryMs) return { id, root: sourceRoot, ...dates, why: `could not be worked out: ${f.why}` };
+      if (f?.key === key && Date.now() - f.at < retryMs)
+        return { id, root: sourceRoot, ...dates, why: `could not be worked out: ${f.why}` };
       if (!working.has(base)) {
         working.add(base);
         const w = new Worker(new URL(import.meta.url), {
           workerData: { soleContent: { sourceDb, sourceRoot, targetDb, rules, base, key } }
         });
         failed.delete(base);
-        w.on("error", (e) => failed.set(base, { key, at: Date.now(), why: String(e?.message || e) }));
+        w.on("error", (e) =>
+          failed.set(base, { key, at: Date.now(), why: String(e?.message || e) })
+        );
         w.on("exit", () => working.delete(base));
       }
       return { id, root: sourceRoot, ...dates, computing: true, last: had?.counts ?? null };

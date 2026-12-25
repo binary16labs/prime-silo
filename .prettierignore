@@ -41,3 +41,12 @@ manual/USE-CASES.md
 manual/usecases.coverage.json
 manual/PROCESS-FLOWS.md
 manual/ROBUSTNESS.md
+
+# Byte-exact records (T-062): formatting must never change these bytes.
+# Signed judge closure (delivery/rubrics/longview-rubric-v1.judge.signature.json pins their sha256):
+scripts/longview/lib/carry.mjs
+scripts/longview/lib/eras.mjs
+scripts/longview/lib/judge_bundle.mjs
+scripts/longview/lib/scorecard.mjs
+# Governance records: board transcripts, signed plans, rubrics, epics, tasks.
+delivery/

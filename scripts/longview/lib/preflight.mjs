@@ -42,7 +42,8 @@ export function realIo() {
     readText: (p) => fs.readFileSync(p, "utf8"),
     readBytes: (p) => fs.readFileSync(p),
     readdir: (p) => fs.readdirSync(p),
-    spawn: (cmd, args, opts) => spawnSync(cmd, args, { encoding: "utf8", timeout: 120000, ...opts }),
+    spawn: (cmd, args, opts) =>
+      spawnSync(cmd, args, { encoding: "utf8", timeout: 120000, ...opts }),
     pidAlive: (pid) => {
       try {
         process.kill(pid, 0);
@@ -65,7 +66,11 @@ export function realIo() {
         }
         return { ok: true, status: r.status, body };
       } catch (e) {
-        return { ok: false, status: 0, error: e?.name === "AbortError" ? `timeout ${ms}ms` : String(e?.message || e) };
+        return {
+          ok: false,
+          status: 0,
+          error: e?.name === "AbortError" ? `timeout ${ms}ms` : String(e?.message || e)
+        };
       } finally {
         clearTimeout(t);
       }
@@ -82,13 +87,19 @@ const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
 /** This node's close-out receipts: at least one, none failed. */
 export function checkCloseout({ io, closeoutScript }) {
   const id = "closeout";
-  if (!io.exists(closeoutScript)) return fail(id, `close-out tool not found (${path.basename(closeoutScript)})`);
+  if (!io.exists(closeoutScript))
+    return fail(id, `close-out tool not found (${path.basename(closeoutScript)})`);
   const r = io.spawn(process.execPath, [closeoutScript, "--status"], {});
   const m = /(\d+) transcripts have receipts; (\d+) not fully captured/.exec(r.stdout || "");
   if (r.status !== 0 || !m) return fail(id, `close-out --status unreadable (exit ${r.status})`);
   const [have, bad] = [Number(m[1]), Number(m[2])];
-  if (have === 0) return fail(id, "0 receipts — no session has been captured on this node (0 of 0 is not clean)");
-  if (bad > 0) return fail(id, `${bad} of ${have} sessions not fully captured — run the close-out sweep`, { have, bad });
+  if (have === 0)
+    return fail(id, "0 receipts — no session has been captured on this node (0 of 0 is not clean)");
+  if (bad > 0)
+    return fail(id, `${bad} of ${have} sessions not fully captured — run the close-out sweep`, {
+      have,
+      bad
+    });
   return pass(id, `${have} sessions captured, 0 failed`, { have, bad });
 }
 
@@ -96,7 +107,11 @@ export function checkCloseout({ io, closeoutScript }) {
 export function checkProvenance({ io, backupRoot, maxAgeHours = 72, minMachines = 2 }) {
   const id = "provenance";
   const p = path.join(backupRoot, "provenance.json");
-  if (!io.exists(p)) return fail(id, "provenance map missing (backup drive not attached, or the satellite merge never ran)");
+  if (!io.exists(p))
+    return fail(
+      id,
+      "provenance map missing (backup drive not attached, or the satellite merge never ran)"
+    );
   let m;
   try {
     m = JSON.parse(io.readText(p));
@@ -110,10 +125,21 @@ export function checkProvenance({ io, backupRoot, maxAgeHours = 72, minMachines 
   if (Number.isNaN(gen)) return fail(id, "provenance map has no generated time");
   const ageH = (io.now().getTime() - gen) / 3600000;
   if (ageH > maxAgeHours)
-    return fail(id, `provenance map is ${ageH.toFixed(1)} h old (limit ${maxAgeHours} h) — run estate_satellite_merge on the hub`, { ageH });
+    return fail(
+      id,
+      `provenance map is ${ageH.toFixed(1)} h old (limit ${maxAgeHours} h) — run estate_satellite_merge on the hub`,
+      { ageH }
+    );
   if (machines.length < minMachines)
-    return fail(id, `provenance names ${machines.length} machine(s), need ${minMachines} (${machines.map(([k]) => k).join(", ") || "none"})`);
-  return pass(id, `${keys} sessions across ${machines.map(([k, n]) => `${k} ${n}`).join(", ")} · ${ageH.toFixed(1)} h old`, { keys, ageH });
+    return fail(
+      id,
+      `provenance names ${machines.length} machine(s), need ${minMachines} (${machines.map(([k]) => k).join(", ") || "none"})`
+    );
+  return pass(
+    id,
+    `${keys} sessions across ${machines.map(([k, n]) => `${k} ${n}`).join(", ")} · ${ageH.toFixed(1)} h old`,
+    { keys, ageH }
+  );
 }
 
 /** Every service URL the run uses must point at this machine. */
@@ -133,7 +159,11 @@ export function checkEndpoints({ endpoints }) {
     if (!LOCAL_HOSTS.has(host)) bad.push(`${name}→${host}`);
   }
   if (bad.length)
-    return fail(id, `not on this machine: ${bad.join(", ")} — set LONGVIEW_LLM_BASE_URL / BENNY_EMBED_BASE_URL to http://localhost:1234/v1`, { bad });
+    return fail(
+      id,
+      `not on this machine: ${bad.join(", ")} — set LONGVIEW_LLM_BASE_URL / BENNY_EMBED_BASE_URL to http://localhost:1234/v1`,
+      { bad }
+    );
   return pass(id, `${list.length} endpoints on localhost (${list.map(([n]) => n).join(", ")})`);
 }
 
@@ -159,18 +189,24 @@ export async function checkModels({ io, models, endpointsOk }) {
     const r = await io.fetchJson(`${origin}/api/v0/models`);
     const data = Array.isArray(r.body?.data) ? r.body.data : null;
     if (!r.ok || !data) {
-      missing.push(...ms.map((m) => `${m.role}:${m.id} (host ${origin} did not answer /api/v0/models)`));
+      missing.push(
+        ...ms.map((m) => `${m.role}:${m.id} (host ${origin} did not answer /api/v0/models)`)
+      );
       continue;
     }
     for (const m of ms) {
       const row = data.find((d) => d.id === stripProvider(m.id));
       if (!row) missing.push(`${m.role}:${m.id} not on the host`);
-      else if (row.state !== "loaded") missing.push(`${m.role}:${m.id} is ${row.state || "not loaded"}`);
+      else if (row.state !== "loaded")
+        missing.push(`${m.role}:${m.id} is ${row.state || "not loaded"}`);
       else loaded++;
     }
   }
   if (missing.length) return fail(id, missing.join("; "), { loaded, want: want.length });
-  return pass(id, `${loaded} of ${want.length} loaded (${want.map((m) => `${m.role}=${stripProvider(m.id)}`).join(", ")})`);
+  return pass(
+    id,
+    `${loaded} of ${want.length} loaded (${want.map((m) => `${m.role}=${stripProvider(m.id)}`).join(", ")})`
+  );
 }
 
 /** Benny answers its health route (code, enrich and sad need it). */
@@ -178,9 +214,14 @@ export async function checkBenny({ io, bennyApi, endpointsOk }) {
   const id = "benny";
   if (!bennyApi) return fail(id, "no benny API configured");
   // Same rule as `models`: never contact a host that is not this machine (T-020 verify, optimus).
-  if (!endpointsOk || !isLocalUrl(bennyApi)) return fail(id, "not probed: an endpoint is not on this machine (see endpoints)");
+  if (!endpointsOk || !isLocalUrl(bennyApi))
+    return fail(id, "not probed: an endpoint is not on this machine (see endpoints)");
   const r = await io.fetchJson(`${String(bennyApi).replace(/\/+$/, "")}/api/health`);
-  if (!r.ok) return fail(id, `benny not answering at ${bennyApi} (${r.error || `HTTP ${r.status}`}) — start Prime-Silo / Benny`);
+  if (!r.ok)
+    return fail(
+      id,
+      `benny not answering at ${bennyApi} (${r.error || `HTTP ${r.status}`}) — start Prime-Silo / Benny`
+    );
   return pass(id, `benny healthy at ${bennyApi}`);
 }
 
@@ -203,14 +244,21 @@ export function checkLock({ io, lockFile }) {
     return fail(id, "runner.lock is unreadable — inspect it before starting");
   }
   if (held?.pid && io.pidAlive(held.pid))
-    return fail(id, `runner.lock held by live pid ${held.pid} (${held.command || "?"} since ${held.started_at || "?"})`);
+    return fail(
+      id,
+      `runner.lock held by live pid ${held.pid} (${held.command || "?"} since ${held.started_at || "?"})`
+    );
   return pass(id, `stale runner.lock (pid ${held?.pid ?? "?"} is dead) — the runner reclaims it`);
 }
 
 /** The workspace quarantine list exists and holds sids (R31 relies on it at every read). */
 export function checkQuarantine({ io, quarantineFile }) {
   const id = "quarantine";
-  if (!io.exists(quarantineFile)) return fail(id, "longview/quarantine.json missing — quarantined sessions would flow into outputs");
+  if (!io.exists(quarantineFile))
+    return fail(
+      id,
+      "longview/quarantine.json missing — quarantined sessions would flow into outputs"
+    );
   let q;
   try {
     q = JSON.parse(io.readText(quarantineFile));
@@ -225,10 +273,19 @@ export function checkQuarantine({ io, quarantineFile }) {
 /** The code the run will stamp is what is committed (C0-15: dirty main). */
 export function checkCleanTree({ io, projectRoot }) {
   const id = "clean-tree";
-  const r = io.spawn("git", ["status", "--porcelain", "--untracked-files=no"], { cwd: projectRoot });
+  const r = io.spawn("git", ["status", "--porcelain", "--untracked-files=no"], {
+    cwd: projectRoot
+  });
   if (r.status !== 0) return fail(id, `git status failed (exit ${r.status}) — not a checkout?`);
-  const lines = String(r.stdout || "").split(/\r?\n/).filter(Boolean);
-  if (lines.length) return fail(id, `${lines.length} tracked file(s) modified — run from a clean worktree at the tag`, { modified: lines.length });
+  const lines = String(r.stdout || "")
+    .split(/\r?\n/)
+    .filter(Boolean);
+  if (lines.length)
+    return fail(
+      id,
+      `${lines.length} tracked file(s) modified — run from a clean worktree at the tag`,
+      { modified: lines.length }
+    );
   return pass(id, "no tracked changes");
 }
 
@@ -247,7 +304,11 @@ export function checkPreviousCycle({ io, workspace, target }) {
   const mPath = path.join(dir, `${prev}.json`);
   if (!io.exists(mPath)) return fail(id, `${prev}.json missing — cycles only go up by one`);
   const closedPath = path.join(dir, `${prev}.closed.json`);
-  if (!io.exists(closedPath)) return fail(id, `${prev} is not closed — run 'cycle.mjs carry check ${prev}' then 'cycle.mjs close ${prev}'`);
+  if (!io.exists(closedPath))
+    return fail(
+      id,
+      `${prev} is not closed — run 'cycle.mjs carry check ${prev}' then 'cycle.mjs close ${prev}'`
+    );
   let manifest, closed;
   try {
     manifest = JSON.parse(io.readText(mPath));
@@ -256,16 +317,25 @@ export function checkPreviousCycle({ io, workspace, target }) {
     return fail(id, `${prev} manifest or close record unreadable`);
   }
   const mSha = sha256(io.readBytes(mPath));
-  if (closed.cycle_manifest_sha256 !== mSha) return fail(id, `${prev}.json changed after it was closed (sha ${mSha.slice(0, 12)} ≠ ${String(closed.cycle_manifest_sha256).slice(0, 12)})`);
+  if (closed.cycle_manifest_sha256 !== mSha)
+    return fail(
+      id,
+      `${prev}.json changed after it was closed (sha ${mSha.slice(0, 12)} ≠ ${String(closed.cycle_manifest_sha256).slice(0, 12)})`
+    );
 
   let files = [];
   const extraProblems = [];
   if (manifest.schema === "longview.cycle/1") {
-    files = (manifest.hashed || []).map((h) => ({ abs: path.join(workspace, h.path), rel: h.path, sha256: h.sha256 }));
+    files = (manifest.hashed || []).map((h) => ({
+      abs: path.join(workspace, h.path),
+      rel: h.path,
+      sha256: h.sha256
+    }));
   } else if (manifest.schema === "longview.cycle/0-seed") {
     const edDir = manifest.edition?.dir ? path.join(workspace, manifest.edition.dir) : null;
     const edManifest = edDir ? path.join(edDir, "MANIFEST.json") : null;
-    if (!edManifest || !io.exists(edManifest)) return fail(id, `${prev} seed names no readable edition MANIFEST`);
+    if (!edManifest || !io.exists(edManifest))
+      return fail(id, `${prev} seed names no readable edition MANIFEST`);
     const edBytes = io.readBytes(edManifest);
     if (manifest.edition.manifest_sha256 && sha256(edBytes) !== manifest.edition.manifest_sha256)
       extraProblems.push("edition MANIFEST.json changed");
@@ -275,23 +345,50 @@ export function checkPreviousCycle({ io, workspace, target }) {
     } catch {
       return fail(id, `${prev} edition MANIFEST unreadable`);
     }
-    files = (ed.files || []).map((f) => ({ abs: path.join(edDir, f.name), rel: path.join(manifest.edition.dir, f.name), sha256: f.sha256 }));
+    files = (ed.files || []).map((f) => ({
+      abs: path.join(edDir, f.name),
+      rel: path.join(manifest.edition.dir, f.name),
+      sha256: f.sha256
+    }));
   } else {
     return fail(id, `${prev} has unknown schema ${manifest.schema}`);
   }
-  if (!files.length) return fail(id, `${prev} hashed 0 files — nothing to re-hash (0 of 0 is not proof)`);
+  if (!files.length)
+    return fail(id, `${prev} hashed 0 files — nothing to re-hash (0 of 0 is not proof)`);
   const missing = [];
   const changed = [];
   for (const f of files) {
     if (!io.exists(f.abs)) missing.push(f.rel);
     else if (sha256(io.readBytes(f.abs)) !== f.sha256) changed.push(f.rel);
   }
-  const problems = [...extraProblems, ...missing.map((r) => `missing ${r}`), ...changed.map((r) => `changed ${r}`)];
-  if (problems.length) return fail(id, `${prev}: ${problems.length} problem(s) — ${problems.slice(0, 5).join("; ")}${problems.length > 5 ? " …" : ""}`, { files: files.length });
-  return pass(id, `${prev} closed; ${files.length} of ${files.length} files re-hash equal`, { files: files.length });
+  const problems = [
+    ...extraProblems,
+    ...missing.map((r) => `missing ${r}`),
+    ...changed.map((r) => `changed ${r}`)
+  ];
+  if (problems.length)
+    return fail(
+      id,
+      `${prev}: ${problems.length} problem(s) — ${problems.slice(0, 5).join("; ")}${problems.length > 5 ? " …" : ""}`,
+      { files: files.length }
+    );
+  return pass(id, `${prev} closed; ${files.length} of ${files.length} files re-hash equal`, {
+    files: files.length
+  });
 }
 
-export const CHECK_IDS = ["clean-tree", "endpoints", "models", "benny", "runtime-python", "lock", "quarantine", "closeout", "provenance", "previous-cycle"];
+export const CHECK_IDS = [
+  "clean-tree",
+  "endpoints",
+  "models",
+  "benny",
+  "runtime-python",
+  "lock",
+  "quarantine",
+  "closeout",
+  "provenance",
+  "previous-cycle"
+];
 
 /**
  * Run every check. ok = every check ran and passed. `only` limits to a subset (for re-checks);

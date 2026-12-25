@@ -23,7 +23,9 @@ run("U1 tests", [
   "tests/estate_compare_test.mjs"
 ]);
 run("u0 — the registry U1 offers from", ["scripts/gates/u0.mjs"]);
-run("s23 — the librarian U1 queues, with s22, s21 and the panel inside it", ["scripts/gates/s23.mjs"]);
+run("s23 — the librarian U1 queues, with s22, s21 and the panel inside it", [
+  "scripts/gates/s23.mjs"
+]);
 
 console.log(
   "[u1] the owner's data in their order, never Windows' own; one pass at a time; online-only never opened"

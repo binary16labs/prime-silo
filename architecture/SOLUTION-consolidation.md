@@ -87,6 +87,7 @@ point), **satellite** (its own log only, kept until a replica has it).
 ## 4. Drive registry (U0)
 
 Every drive any node has catalogued is one registry row:
+
 - identity, a label (the volume label, editable by the owner) and the machine last seen on;
 - medium: internal, USB, network, cloud;
 - capacity and free space; first and last seen;
@@ -101,6 +102,7 @@ same row. This is the estate's answer to "which drives do I have, and when did I
 machine only look for where the user data is; do not carry the overhead of the operating system;
 the downloads folder is a very good place to start". On a Windows **system drive** only the user's
 data roots are catalogued:
+
 - the known folders, resolved where they really are (U0): **Downloads first**, then Documents,
   Desktop, Pictures, Videos and Music;
 - the OneDrive root;
@@ -120,6 +122,7 @@ UUID.
 ## 6. What crosses the wire (U4)
 
 Per drive, a digest built from its catalogue:
+
 - **Sizes:** the distinct sizes of owner-scope files, with counts. This is enough for the hub to
   see cross-drive duplicate candidates without a single fingerprint.
 - **Fingerprints:** for files that have them, (size, partial, full) with counts.
@@ -149,6 +152,7 @@ size.
 
 Per content, the index counts copies on **distinct physical drives with fresh catalogues**,
 distinct machines, and cloud (counted separately, never as one of the physical copies). Reports:
+
 - **Sole copies**: content on exactly one fresh drive, the files at risk, by drive, kind and bytes.
   It is as important as the duplicates report.
 - **Coverage by folder**: e.g. "G:/Photos/2019: 100% has 2 or more copies elsewhere", from opaque
@@ -160,6 +164,7 @@ distinct machines, and cloud (counted separately, never as one of the physical c
 
 `coordination/estate/storage-policy.yaml` is owner-edited in the UI, and each edit is a signed config
 change. It holds:
+
 - **Target:** where consolidated content goes, e.g. F:, laid out as
   `F:/consolidated/<drive label>/<original path>` (owner question 2).
 - **Minimum copies:** e.g. 2 on distinct physical drives, at least 1 not attached to the T480
@@ -169,6 +174,7 @@ change. It holds:
 
 The pure planner diffs the index against the policy and raises **proposals only**, through the
 N5 ledger:
+
 - "copy 41,203 files (612 GB) from G: to F: — content not on F:";
 - "make a second copy of 9,876 sole-copy files (140 GB) on the mirror drive";
 - "drive G: is now fully covered: eligible for retirement".
@@ -181,6 +187,7 @@ and after.
 On a signed proposal, the node that has the source and target attached executes it. That is the
 T480 for backup drive to F:. For the ASUS to the T480, the ASUS reads locally and writes to the
 `\\T480\nas` share, and the T480 verifies on arrival.
+
 - The copy is streamed and fingerprinted as it is read; the target is written, then **read back and
   fingerprinted**. The copy counts only if the two match. The extra read is the price of trusting a
   USB disk.
@@ -205,14 +212,14 @@ the planner will propose a second copy before it lets a drive go (owner question
 
 ## 12. What EP-U replaces (owner decides at signature)
 
-| EP-S task | Status | Becomes |
-| --- | --- | --- |
-| S5 integrity (coverage, sole copies, bit rot) | PARKED 10-03 | U6. Bit rot stays out (S23 owner answer: later) |
-| S6 storage policy + planner | AUTHORED | U7, over the content index rather than the map fold |
-| S7 governed executor | AUTHORED | U8: copy and verify only, no source eviction, content IDs resolved on the node |
-| S18 owner names listable folders | PARKED 10-03 | not needed: no names cross (invariant 2) |
-| S19 cross-machine duplicates and sole copies | PARKED 10-03 | U4–U6 |
-| S8 elevation broker | AUTHORED | unchanged, stays in EP-S |
+| EP-S task                                     | Status       | Becomes                                                                        |
+| --------------------------------------------- | ------------ | ------------------------------------------------------------------------------ |
+| S5 integrity (coverage, sole copies, bit rot) | PARKED 10-03 | U6. Bit rot stays out (S23 owner answer: later)                                |
+| S6 storage policy + planner                   | AUTHORED     | U7, over the content index rather than the map fold                            |
+| S7 governed executor                          | AUTHORED     | U8: copy and verify only, no source eviction, content IDs resolved on the node |
+| S18 owner names listable folders              | PARKED 10-03 | not needed: no names cross (invariant 2)                                       |
+| S19 cross-machine duplicates and sole copies  | PARKED 10-03 | U4–U6                                                                          |
+| S8 elevation broker                           | AUTHORED     | unchanged, stays in EP-S                                                       |
 
 ## 13. Pre-registered criteria (recorded before any build)
 
@@ -333,6 +340,7 @@ estate.
 ### Roles (U3)
 
 `ESTATE_NODE_ROLE` is a runtime parameter, set with `node space set`.
+
 - **main** (the T480 today): where the owner works, with the UI, the planner, the owner's
   signatures, and copies onto F:. Holds every log. Main is a role, not a data model, so it can
   move to another node by setting the parameter there and enrolling it.
@@ -352,6 +360,7 @@ add-on).
 
 "I want to be able to move from main to replica." There is exactly one main at a time, and the move
 is a signed, recorded handover, never a silent switch.
+
 - **Planned handover** (both nodes reachable):
   1. The owner chooses the new main in the UI.
   2. The current main writes a signed `role_handover` event naming the new main and the head of
@@ -371,6 +380,7 @@ is a signed, recorded handover, never a silent switch.
 
 "We need to be able to toggle things like the main data store that should have another replica."
 Data stores get roles of their own, independent of node roles:
+
 - **primary store**: where consolidated content lives. Today that is F: on the T480.
 - **replica store**: a drive, by identity, that holds a full copy of the primary's owner content.
   The offline mirror of §14 question 1 is the first one.
@@ -391,6 +401,7 @@ wherever it is, once Tailscale runs unattended on it (the owner's setting; S8's 
 The Pi runs a Prime-Silo **replica** as a Home Assistant add-on beside Home Assistant (question 7).
 It is never maintained by hand: its software follows the main node's version, and its ledger comes
 from a main node or replica (question 8).
+
 - It holds no file name, so a compromised Pi exposes counts and fingerprints, never the owner's
   files' names.
 - It may later hold a third copy of critical small categories (§14 question 1).
@@ -400,6 +411,7 @@ from a main node or replica (question 8).
 ### Phase changes
 
 The old U2 is split into three tasks, and the later phases are renumbered:
+
 - **U2:** the replicated ledger.
 - **U3:** roles and the Pi replica.
 - **U4:** catalogue summaries into the ledger.

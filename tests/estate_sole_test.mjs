@@ -7,7 +7,11 @@ import path from "node:path";
 import test from "node:test";
 
 import { catalogue, libraryPathFor } from "../server/coordination/lib/library.mjs";
-import { createSoleReporter, soleContent, sourceId } from "../server/coordination/lib/estate_sole.mjs";
+import {
+  createSoleReporter,
+  soleContent,
+  sourceId
+} from "../server/coordination/lib/estate_sole.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { createEstateApi } from "../server/coordination/lib/estate_api.mjs";
 import { driveIdentity } from "../server/coordination/lib/estate_compare.mjs";
@@ -15,7 +19,8 @@ import { openRegistry, registryPath } from "../server/coordination/lib/drive_reg
 
 const made = [];
 test.after(() => {
-  for (const d of made) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  for (const d of made)
+    fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 const tmp = () => made[made.push(fs.mkdtempSync(path.join(os.tmpdir(), "u6-"))) - 1];
 const OLD = new Date(Date.now() - 3_600_000);
@@ -46,14 +51,27 @@ const estate = async () => {
   const fDb = path.join(tmp(), "f.db");
   const sDb = path.join(tmp(), "s.db");
   await catalogue({ root: f, dbPath: fDb });
-  await catalogue({ root: src, dbPath: sDb, cloudOnly: async () => ({ cloud: new Set([fold(cloud), fold(emptyCloud)]), unknown: [] }) });
+  await catalogue({
+    root: src,
+    dbPath: sDb,
+    cloudOnly: async () => ({ cloud: new Set([fold(cloud), fold(emptyCloud)]), unknown: [] })
+  });
   return { f, src, fDb, sDb };
 };
 
 test("U6: content F: holds under another name is on F:; the rest is to copy, its repeats once", async () => {
   const e = await estate();
-  const { counts, csv } = soleContent({ sourceDb: e.sDb, sourceRoot: e.src, targetDb: e.fDb, rules: [/secret/iu] });
-  assert.deepEqual(counts.on_f, { files: 1, bytes: "beach photo bytes".length }, "renamed.jpg is on F:");
+  const { counts, csv } = soleContent({
+    sourceDb: e.sDb,
+    sourceRoot: e.src,
+    targetDb: e.fDb,
+    rules: [/secret/iu]
+  });
+  assert.deepEqual(
+    counts.on_f,
+    { files: 1, bytes: "beach photo bytes".length },
+    "renamed.jpg is on F:"
+  );
   assert.equal(counts.to_copy.files, 4, "new.pdf, x.bin, y.bin and the private file");
   const rep = "repeated content".length;
   assert.equal(counts.to_copy.repeat_bytes, rep, "y.bin repeats x.bin");
@@ -67,10 +85,22 @@ test("U6: content F: holds under another name is on F:; the rest is to copy, its
 test("U6: cloud-only files are never claimed to be on F: - they are 'cannot tell'", async () => {
   const e = await estate();
   const { counts, csv } = soleContent({ sourceDb: e.sDb, sourceRoot: e.src, targetDb: e.fDb });
-  assert.deepEqual(counts.cannot_tell, { files: 1, bytes: "in the cloud only".length }, "the empty cloud file is not counted");
-  assert.deepEqual(counts.on_f, { files: 1, bytes: "beach photo bytes".length }, "only renamed.jpg is on F:");
+  assert.deepEqual(
+    counts.cannot_tell,
+    { files: 1, bytes: "in the cloud only".length },
+    "the empty cloud file is not counted"
+  );
+  assert.deepEqual(
+    counts.on_f,
+    { files: 1, bytes: "beach photo bytes".length },
+    "only renamed.jpg is on F:"
+  );
   assert.doesNotMatch(csv, /cloud\.jpg/u, "and a cloud-only file is not on the copy list either");
-  assert.deepEqual(counts.kinds.documents, { files: 2, bytes: "a new pdf".length + "private bytes".length }, "kinds are counted");
+  assert.deepEqual(
+    counts.kinds.documents,
+    { files: 2, bytes: "a new pdf".length + "private bytes".length },
+    "kinds are counted"
+  );
 });
 
 test("U6: the result is worked out off the hub's thread and redone when a catalogue changes", async () => {
@@ -102,16 +132,36 @@ test("U6: the hub answers per source in order, a drive that is away included and
   const reg = openRegistry(registryPath(home));
   const awayId = driveIdentity(away);
   const at = new Date().toISOString();
-  reg.prepare("INSERT INTO drives (identity, root, first_seen, last_seen, attached) VALUES (?, ?, ?, ?, 0)").run(awayId, "G:", at, at);
+  reg
+    .prepare(
+      "INSERT INTO drives (identity, root, first_seen, last_seen, attached) VALUES (?, ?, ?, ?, 0)"
+    )
+    .run(awayId, "G:", at, at);
   reg.close();
   await catalogue({ root: away, dbPath: libraryPathFor(path.join(store, "library"), awayId) });
   const offered = [
-    { root: dl, kind: "user", role: "downloads", in_onedrive: false, removable: false, sections: [] },
+    {
+      root: dl,
+      kind: "user",
+      role: "downloads",
+      in_onedrive: false,
+      removable: false,
+      sections: []
+    },
     { root: f, kind: "drive", role: null, removable: true, sections: [] }
   ];
   const api = createEstateApi({
     quarantine: [],
-    producer: { machine: "T480", dbPath: path.join(home, "estate", "estate-map-T480.db"), roots: () => offered.map((e) => e.root), offered: () => offered, estateStore: store, lister: null, cloudOnly: async () => ({ cloud: new Set(), unknown: [] }), target: f }
+    producer: {
+      machine: "T480",
+      dbPath: path.join(home, "estate", "estate-map-T480.db"),
+      roots: () => offered.map((e) => e.root),
+      offered: () => offered,
+      estateStore: store,
+      lister: null,
+      cloudOnly: async () => ({ cloud: new Set(), unknown: [] }),
+      target: f
+    }
   });
   const server = http.createServer((req, res) => {
     if (!api.tryHandle(req, res)) res.writeHead(404).end();
@@ -125,7 +175,8 @@ test("U6: the hub answers per source in order, a drive that is away included and
   try {
     for (const root of [f, dl]) {
       await call("/library", { root });
-      for (let i = 0; i < 500 && JSON.parse((await call("/library")).text).running; i++) await wait(10);
+      for (let i = 0; i < 500 && JSON.parse((await call("/library")).text).running; i++)
+        await wait(10);
     }
     let s;
     for (let i = 0; i < 500; i++) {
@@ -133,7 +184,14 @@ test("U6: the hub answers per source in order, a drive that is away included and
       if (s.sources.length && s.sources.every((x) => !x.computing)) break;
       await wait(20);
     }
-    assert.deepEqual(s.sources.map((x) => [x.role, x.attached]), [["downloads", true], [null, false]], JSON.stringify(s));
+    assert.deepEqual(
+      s.sources.map((x) => [x.role, x.attached]),
+      [
+        ["downloads", true],
+        [null, false]
+      ],
+      JSON.stringify(s)
+    );
     assert.equal(s.sources[0].to_copy.files, 1);
     assert.equal(s.sources[1].root, "G:");
     assert.ok(s.sources[1].source_at, "the away drive's catalogue answers, with its date");
@@ -175,7 +233,9 @@ test("U6 round 2: new privacy rules make the saved answer stale", async () => {
   const e = await estate();
   const dir = tmp();
   const plain = createSoleReporter({ dir });
-  const before = await settled(() => plain.report({ sourceRoot: e.src, sourceDb: e.sDb, targetDb: e.fDb }));
+  const before = await settled(() =>
+    plain.report({ sourceRoot: e.src, sourceDb: e.sDb, targetDb: e.fDb })
+  );
   assert.equal(before.private, 0);
   const strict = createSoleReporter({ dir, rules: [/new\.pdf/iu] });
   const ask = () => strict.report({ sourceRoot: e.src, sourceDb: e.sDb, targetDb: e.fDb });
@@ -192,7 +252,11 @@ test("U6 round 2: privacy is judged on the full path, the source's own folder in
     targetDb: e.fDb,
     rules: [new RegExp(name, "iu")]
   });
-  assert.equal(counts.private, counts.to_copy.files, "every file under a private folder is private");
+  assert.equal(
+    counts.private,
+    counts.to_copy.files,
+    "every file under a private folder is private"
+  );
   assert.equal(csv.trim().split(/\r?\n/u).length, 1, "and the list holds only its header");
 });
 
@@ -225,7 +289,9 @@ test("U6 round 2: two drives that share a root are two sources with their own li
   const at = new Date().toISOString();
   // the away drive was last seen at the very root the attached one is offered at
   reg
-    .prepare("INSERT INTO drives (identity, root, first_seen, last_seen, attached) VALUES (?, ?, ?, ?, 0)")
+    .prepare(
+      "INSERT INTO drives (identity, root, first_seen, last_seen, attached) VALUES (?, ?, ?, ?, 0)"
+    )
     .run(awayId, here, at, at);
   reg.close();
   await catalogue({ root: away, dbPath: libraryPathFor(path.join(store, "library"), awayId) });
@@ -270,7 +336,8 @@ test("U6 round 2: two drives that share a root are two sources with their own li
   try {
     for (const root of [f, here]) {
       await h.call("/library", { root });
-      for (let i = 0; i < 500 && JSON.parse((await h.call("/library")).text).running; i++) await wait(10);
+      for (let i = 0; i < 500 && JSON.parse((await h.call("/library")).text).running; i++)
+        await wait(10);
     }
     let s;
     for (let i = 0; i < 500; i++) {
@@ -279,8 +346,13 @@ test("U6 round 2: two drives that share a root are two sources with their own li
       await wait(20);
     }
     assert.equal(s.sources.length, 2, JSON.stringify(s));
-    assert.notEqual(s.sources[0].id, s.sources[1].id, "two catalogues, two ids, though they share a root");
-    const byId = async (x) => (await h.call(`/library/sole.csv?source=${encodeURIComponent(x.id)}`)).text;
+    assert.notEqual(
+      s.sources[0].id,
+      s.sources[1].id,
+      "two catalogues, two ids, though they share a root"
+    );
+    const byId = async (x) =>
+      (await h.call(`/library/sole.csv?source=${encodeURIComponent(x.id)}`)).text;
     const hereList = await byId(s.sources.find((x) => x.attached));
     const awayList = await byId(s.sources.find((x) => !x.attached));
     assert.match(hereList, /here-only\.zip/u);
@@ -326,7 +398,9 @@ test("U6 round 2: a stale registry row never lists an attached drive a second ti
   const at = new Date().toISOString();
   // the registry has not caught up: it still says this attached drive is away
   reg
-    .prepare("INSERT INTO drives (identity, root, first_seen, last_seen, attached) VALUES (?, ?, ?, ?, 0)")
+    .prepare(
+      "INSERT INTO drives (identity, root, first_seen, last_seen, attached) VALUES (?, ?, ?, ?, 0)"
+    )
     .run(driveIdentity(here), here, at, at);
   reg.close();
   const api = createEstateApi({
@@ -354,7 +428,8 @@ test("U6 round 2: a stale registry row never lists an attached drive a second ti
   try {
     for (const root of [f, here]) {
       await call("/library", { root });
-      for (let i = 0; i < 500 && JSON.parse((await call("/library")).text).running; i++) await wait(10);
+      for (let i = 0; i < 500 && JSON.parse((await call("/library")).text).running; i++)
+        await wait(10);
     }
     const s = JSON.parse((await call("/library/sole")).text);
     assert.equal(s.sources.length, 1, JSON.stringify(s.sources.map((x) => [x.root, x.attached])));

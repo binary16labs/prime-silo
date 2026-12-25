@@ -189,7 +189,12 @@ window.estateMapPage = function estateMapPage() {
       }
       clearTimeout(cataloguing);
       // U1: and while Catalogue my data has roots still waiting, between one pass and the next
-      if (this.lib.running || (this.lib.queue && !this.lib.all) || this.sole.computing || this.plan.computing)
+      if (
+        this.lib.running ||
+        (this.lib.queue && !this.lib.all) ||
+        this.sole.computing ||
+        this.plan.computing
+      )
         cataloguing = setTimeout(() => this.refreshLibrary(), SWEEP_WATCH_MS);
     },
 
@@ -215,14 +220,20 @@ window.estateMapPage = function estateMapPage() {
     },
     // U7: put a source's plan forward for the owner's signature (signing is in Governance)
     raisePlan(source) {
-      return this.ask("/api/estate/library/plan/raise", { source }, "libraryError", () => this.refreshLibrary());
+      return this.ask("/api/estate/library/plan/raise", { source }, "libraryError", () =>
+        this.refreshLibrary()
+      );
     },
     // U8: carry out the plan the owner signed - the hub refuses anything else, and says why
     copyPlan(source, proposal) {
-      return this.ask("/api/estate/library/copy", { source, proposal }, "libraryError", () => this.refreshLibrary());
+      return this.ask("/api/estate/library/copy", { source, proposal }, "libraryError", () =>
+        this.refreshLibrary()
+      );
     },
     stopCopy() {
-      return this.ask("/api/estate/library/copy/stop", {}, "libraryError", () => this.refreshLibrary());
+      return this.ask("/api/estate/library/copy/stop", {}, "libraryError", () =>
+        this.refreshLibrary()
+      );
     },
     // U1: every offered root in the owner's order, one pass at a time; Stop clears the queue
     catalogueAll() {

@@ -195,7 +195,8 @@ function copyTree(src, dest, dry) {
 }
 
 const defaultMemorayData = () =>
-  process.env.MEMORAY_DATA_DIR || path.join(process.env.USERPROFILE || process.env.HOME || "", ".mem0ray", "data");
+  process.env.MEMORAY_DATA_DIR ||
+  path.join(process.env.USERPROFILE || process.env.HOME || "", ".mem0ray", "data");
 
 /** Session keys memo-ray already holds (Claude session/subagent ids, Antigravity uuids). */
 export function knownToMemoray(dataDir) {
@@ -252,7 +253,12 @@ function main() {
     process.exit(2);
   }
   const sources = discoverSources(root, hubHost);
-  const report = { at: new Date().toISOString(), root, dry_run: dry, sources: sources.map((s) => ({ label: s.label, host: s.host })) };
+  const report = {
+    at: new Date().toISOString(),
+    root,
+    dry_run: dry,
+    sources: sources.map((s) => ({ label: s.label, host: s.host }))
+  };
 
   if (host && !argv.includes("--provenance-only")) {
     if (host === hubHost) {
@@ -338,5 +344,7 @@ function main() {
   console.log(JSON.stringify(report, null, 1));
 }
 
-const self = fileURLToPath(import.meta.url).replace(/\\/g, "/").toLowerCase();
+const self = fileURLToPath(import.meta.url)
+  .replace(/\\/g, "/")
+  .toLowerCase();
 if ((process.argv[1] || "").replace(/\\/g, "/").toLowerCase() === self) main();

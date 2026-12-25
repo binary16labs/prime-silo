@@ -7,7 +7,11 @@
 // reported once two clean cycles exist AND a standing-trigger signature file exists.
 
 export const NEXT_SCHEMA = "longview.next/1";
-export const SIGNED_TRIGGER = { weekly_days: 7, new_sessions_ge: 25, rule: "whichever comes first" };
+export const SIGNED_TRIGGER = {
+  weekly_days: 7,
+  new_sessions_ge: 25,
+  rule: "whichever comes first"
+};
 export const CLEAN_CYCLES_BEFORE_AUTO = 2;
 
 const DAY = 86400000;
@@ -27,7 +31,11 @@ export function cleanCycles(cycles) {
     .filter((c) => {
       const outs = c.closed && Array.isArray(c.manifest?.outputs) ? c.manifest.outputs : [];
       const phased = outs.filter((o) => Array.isArray(o.phases) && o.phases.length);
-      return phased.length > 0 && phased.every((o) => CLEAN_PHASE_VERDICTS.has(o.status)) && !outs.some((o) => DIRTY.has(o.status));
+      return (
+        phased.length > 0 &&
+        phased.every((o) => CLEAN_PHASE_VERDICTS.has(o.status)) &&
+        !outs.some((o) => DIRTY.has(o.status))
+      );
     })
     .map((c) => c.id);
 }
@@ -56,12 +64,17 @@ export function buildNext({
   if (!Number.isFinite(n)) throw new Error(`--after must look like C<n>, got ${after}`);
   const since = Date.parse(lastRunAt || "");
   const dueBy = Number.isFinite(since) ? new Date(since + SIGNED_TRIGGER.weekly_days * DAY) : null;
-  const newSessions = Number.isFinite(sessionsNow) && Number.isFinite(sessionsAtCycle) ? sessionsNow - sessionsAtCycle : null;
+  const newSessions =
+    Number.isFinite(sessionsNow) && Number.isFinite(sessionsAtCycle)
+      ? sessionsNow - sessionsAtCycle
+      : null;
   const byCount = newSessions !== null && newSessions >= SIGNED_TRIGGER.new_sessions_ge;
   const byWeek = dueBy !== null && now >= dueBy;
   const clean = cleanCycles(cycles);
   const autoEligible = clean.length >= CLEAN_CYCLES_BEFORE_AUTO;
-  const signed = Boolean(standingSignature?.signed_by === "owner" && String(standingSignature?.signed_quote || "").trim());
+  const signed = Boolean(
+    standingSignature?.signed_by === "owner" && String(standingSignature?.signed_quote || "").trim()
+  );
 
   // One change class per promotion (plan §6): the challenger for C<n+1> tries ONE class — the
   // class of the strongest candidate. The rest stay queued.
@@ -79,7 +92,13 @@ export function buildNext({
       due_by: dueBy?.toISOString() ?? null,
       new_sessions: newSessions,
       fired: byCount || byWeek,
-      why: byCount ? `${newSessions} new sessions (>= ${SIGNED_TRIGGER.new_sessions_ge})` : byWeek ? "a week since the last run" : newSessions === null ? "session count unknown" : `${newSessions} new sessions; weekly due ${dueBy?.toISOString().slice(0, 10) ?? "?"}`
+      why: byCount
+        ? `${newSessions} new sessions (>= ${SIGNED_TRIGGER.new_sessions_ge})`
+        : byWeek
+          ? "a week since the last run"
+          : newSessions === null
+            ? "session count unknown"
+            : `${newSessions} new sessions; weekly due ${dueBy?.toISOString().slice(0, 10) ?? "?"}`
     },
     start_mode: autoEligible && signed ? "auto" : "manual",
     start_mode_why: !autoEligible
@@ -88,16 +107,32 @@ export function buildNext({
         ? "eligible for auto, but the standing trigger has no owner signature (G3)"
         : "auto: 2 clean cycles + signed standing trigger",
     clean_cycles: clean,
-    champion: Object.fromEntries(Object.entries(latest).filter(([, v]) => v && typeof v === "object" && v.method).map(([k, v]) => [k, { method: v.method, edition: v.edition }])),
+    champion: Object.fromEntries(
+      Object.entries(latest)
+        .filter(([, v]) => v && typeof v === "object" && v.method)
+        .map(([k, v]) => [k, { method: v.method, edition: v.edition }])
+    ),
     challenger: {
       change_class: challengerClass,
-      lead_candidate: lead ? { id: lead.id, class: lead.class, target: lead.target, severity: lead.severity } : null,
+      lead_candidate: lead
+        ? { id: lead.id, class: lead.class, target: lead.target, severity: lead.severity }
+        : null,
       rule: "one change class per promotion; promotion is owner-signed"
     },
     promotion: recommendation
-      ? { recommend: Boolean(recommendation.recommend), why: String(recommendation.why || ""), needs: "owner signature (G3)" }
+      ? {
+          recommend: Boolean(recommendation.recommend),
+          why: String(recommendation.why || ""),
+          needs: "owner signature (G3)"
+        }
       : null,
-    candidates: cands.map((c) => ({ id: c.id, class: c.class, target: c.target, severity: c.severity, findings: c.from.length })),
+    candidates: cands.map((c) => ({
+      id: c.id,
+      class: c.class,
+      target: c.target,
+      severity: c.severity,
+      findings: c.from.length
+    })),
     carry_open: carryOpen,
     preflight: preflightChecks
   };

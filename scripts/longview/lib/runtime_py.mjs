@@ -21,7 +21,11 @@ export function runtimePython({ env = process.env, exists = fs.existsSync } = {}
     );
   if (env.PRIME_SILO_RUNTIME_PY)
     return { py: env.PRIME_SILO_RUNTIME_PY, bundle, source: "PRIME_SILO_RUNTIME_PY" };
-  const bundled = path.join(bundle, "python", process.platform === "win32" ? "python.exe" : "bin/python3");
+  const bundled = path.join(
+    bundle,
+    "python",
+    process.platform === "win32" ? "python.exe" : "bin/python3"
+  );
   if (exists(bundled)) return { py: bundled, bundle, source: "runtime-bundle" };
   return { py: "python", bundle: null, source: "PATH (no runtime bundle found)" };
 }

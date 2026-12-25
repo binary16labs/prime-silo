@@ -17,5 +17,7 @@ const run = (label, args) => {
 run("U7 tests", ["--test", "tests/estate_plan_copy_test.mjs", "tests/estate_map_panel_test.mjs"]);
 run("u6 — the sole content U7 plans from", ["scripts/gates/u6.mjs"]);
 
-console.log("[u7] each source gets a plan from the catalogues: F:-held content never proposed, repeats once, exclusions and cloud-only said, names never overwritten, raised for the owner and never signed here");
+console.log(
+  "[u7] each source gets a plan from the catalogues: F:-held content never proposed, repeats once, exclusions and cloud-only said, names never overwritten, raised for the owner and never signed here"
+);
 console.log("[u7] GATE GREEN");
