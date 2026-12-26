@@ -45,16 +45,39 @@ def get_knowledge_collection(
         return client.get_or_create_collection(collection_name, embedding_function=ef)
     except Exception as e:
         msg = str(e).lower()
-        # A collection created by the OLD code with Chroma's default embedder is
-        # rejected at open time by Chroma >=1.x ("embedding function conflict:
-        # ... persisted: default"). Those vectors are unsearchable with the local
-        # embedder anyway, so drop + recreate once. One-time migration; the zero-
-        # install exe self-heals with no manual chromadb cleanup.
+        # T-511 / H5 (owner rule 2026-12-21): old vectors are kept, never deleted.
+        # On an embedding-function conflict, archive/rename the existing collection
+        # the same way heal_collection_dimension does; if archiving fails, refuse with 409.
         if "embedding function" in msg or "conflict" in msg:
+            archived = archived_collection_name(collection_name)
             try:
-                client.delete_collection(collection_name)
-            except Exception:
-                pass
+                try:
+                    existing = client.get_collection(collection_name, embedding_function=None)
+                except TypeError:
+                    existing = client.get_collection(collection_name)
+                existing.modify(name=archived)
+            except Exception as archive_exc:
+                from fastapi import HTTPException
+
+                logger.error(
+                    "Embedding function conflict on %s; could not archive to %s: %s",
+                    collection_name,
+                    archived,
+                    archive_exc,
+                )
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"Index '{collection_name}' has an embedding function conflict "
+                        f"and could not be archived safely (old vectors preserved): {archive_exc}"
+                    ),
+                ) from archive_exc
+            logger.warning(
+                "Embedding function conflict on %s: index kept as %s; creating a new %s",
+                collection_name,
+                archived,
+                collection_name,
+            )
             return client.get_or_create_collection(collection_name, embedding_function=ef)
         raise
 

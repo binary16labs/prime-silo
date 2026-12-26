@@ -57,6 +57,14 @@ class IngestRegistry:
             run.cancel_event.set()
             return True, True
 
+    def cancel_all(self) -> List[str]:
+        """Set the cancel flag on every active ingest run. Returns their run_ids."""
+        with self._lock:
+            ids = list(self._runs.keys())
+            for run in self._runs.values():
+                run.cancel_event.set()
+            return ids
+
     def is_cancelled(self, run_id: str) -> bool:
         with self._lock:
             run = self._runs.get(run_id)

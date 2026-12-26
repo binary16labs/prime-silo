@@ -111,7 +111,107 @@ def test_without_background_the_old_contract_holds():
 
 def test_background_failure_stays_on_the_task_and_never_kills_the_server():
     req = rag_routes.IngestRequest(workspace="default", run_id="run-bad", background=True)
-    with patch(
+    with patch("benny.api.rag_routes.task_manager") as tm, patch(
         "benny.api.rag_routes._ingest_run", new=AsyncMock(side_effect=RuntimeError("boom"))
     ):
         asyncio.run(rag_routes._ingest_run_background(req, "run-bad"))  # must not raise
+    failed = [k for _a, k in tm.update_task.call_args_list if k.get("status") == "failed"]
+    assert failed and "boom" in (failed[-1].get("message") or "")
+
+
+def test_background_http_exception_records_failed_status(tmp_path):
+    from fastapi import HTTPException
+
+    req = rag_routes.IngestRequest(workspace="default", run_id="run-http", background=True)
+    with patch("benny.api.rag_routes.task_manager") as tm, patch(
+        "benny.api.rag_routes._ingest_run",
+        new=AsyncMock(side_effect=HTTPException(409, "index conflict")),
+    ):
+        asyncio.run(rag_routes._ingest_run_background(req, "run-http"))
+    failed = [k for _a, k in tm.update_task.call_args_list if k.get("status") == "failed"]
+    assert failed and "index conflict" in (failed[-1].get("message") or "")
+
+    data_in = tmp_path / "data_in"
+    data_in.mkdir()
+    (data_in / "a.md").write_text("hello", encoding="utf-8")
+    req2 = rag_routes.IngestRequest(workspace="default", files=["a.md"], run_id="run-http2")
+    with patch("benny.api.rag_routes.task_manager") as tm2, patch(
+        "benny.api.rag_routes.get_workspace_path", return_value=data_in
+    ), patch("benny.core.embeddings.get_embedding_sync", return_value=[0.1] * 768), patch(
+        "benny.api.rag_routes.get_chromadb_client", return_value=MagicMock()
+    ), patch(
+        "benny.api.rag_routes.get_knowledge_collection",
+        side_effect=HTTPException(409, "archive failed"),
+    ):
+        with pytest.raises(HTTPException) as exc_info:
+            asyncio.run(rag_routes._ingest_run(req2, "run-http2"))
+    assert exc_info.value.status_code == 409
+    failed2 = [k for _a, k in tm2.update_task.call_args_list if k.get("status") == "failed"]
+    assert failed2 and "archive failed" in (failed2[-1].get("message") or "")
+
+
+def test_background_cancelled_error_records_cancelled_and_reraises(tmp_path):
+    req = rag_routes.IngestRequest(workspace="default", run_id="run-cancel", background=True)
+    with patch("benny.api.rag_routes.task_manager") as tm, patch(
+        "benny.api.rag_routes._ingest_run", new=AsyncMock(side_effect=asyncio.CancelledError())
+    ):
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(rag_routes._ingest_run_background(req, "run-cancel"))
+    cancelled = [k for _a, k in tm.update_task.call_args_list if k.get("status") == "cancelled"]
+    assert cancelled
+
+    data_in = tmp_path / "data_in"
+    data_in.mkdir()
+    (data_in / "a.md").write_text("hello", encoding="utf-8")
+    col = MagicMock()
+    col.count.return_value = 0
+    col.get.return_value = {"metadatas": [], "ids": []}
+    client = MagicMock()
+    client.get_or_create_collection.return_value = col
+    req2 = rag_routes.IngestRequest(workspace="default", files=["a.md"], run_id="run-cancel2")
+    with patch("benny.api.rag_routes.task_manager") as tm2, patch(
+        "benny.api.rag_routes.get_workspace_path", return_value=data_in
+    ), patch("benny.core.embeddings.get_embedding_sync", return_value=[0.1] * 768), patch(
+        "benny.api.rag_routes.get_chromadb_client", return_value=client
+    ), patch(
+        "benny.api.rag_routes.extract_structured_text", side_effect=asyncio.CancelledError()
+    ):
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(rag_routes._ingest_run(req2, "run-cancel2"))
+    cancelled2 = [k for _a, k in tm2.update_task.call_args_list if k.get("status") == "cancelled"]
+    assert cancelled2
+    assert all(r["run_id"] != "run-cancel2" for r in rag_routes.ingest_registry.active())
+
+
+def test_server_shutdown_cancels_active_ingest_runs():
+    from fastapi.testclient import TestClient
+
+    from benny.core.ingest_registry import ingest_registry
+
+    ingest_registry.register("run-shut", docs_total=3)
+    try:
+        with TestClient(app):
+            pass
+        assert ingest_registry.is_cancelled("run-shut") is True
+    finally:
+        ingest_registry.finish("run-shut")
+
+    async def go():
+        entered = asyncio.Event()
+
+        async def hang(_req, _rid):
+            entered.set()
+            await asyncio.Event().wait()
+
+        req = rag_routes.IngestRequest(workspace="default", run_id="run-bg-shut", background=True)
+        with patch("benny.api.rag_routes.task_manager") as tm, patch(
+            "benny.api.rag_routes._ingest_run", side_effect=hang
+        ):
+            task = asyncio.create_task(rag_routes._ingest_run_background(req, "run-bg-shut"))
+            await entered.wait()
+            rag_routes.cancel_active_ingests()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            return [k for _a, k in tm.update_task.call_args_list if k.get("status") == "cancelled"]
+
+    assert asyncio.run(go())
