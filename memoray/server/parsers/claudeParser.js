@@ -350,7 +350,6 @@ async function parseAuditFile(
             },
             lastNodeId
           );
-          lastNodeId = aId;
           nodesProcessed++;
         }
 
