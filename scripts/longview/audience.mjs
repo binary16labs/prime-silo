@@ -5,11 +5,17 @@
 //     inventory, the public media view; the public pipeline then builds graph → SAD → book there.
 //   node scripts/longview/audience.mjs check [--workspace longview_public]
 //     fail-closed scan of the public deliverables (exit 2 on any hit; kinds + line numbers only).
+//   node scripts/longview/audience.mjs scrub [--workspace longview_public] [--withheld-to longview_v5] [--dry-run]
+//     T-067: scrub every public deliverable, move originals to the private workspace, reprint PDFs.
 import fs from "fs";
 import path from "path";
 import { config } from "./lib/config.mjs";
 import { hostRole, publicSlice, redact, redactDeep, scanPublic } from "./lib/audience.mjs";
 import { publicMediaView } from "./lib/media.mjs";
+import { scrubWorkspace } from "./lib/audience_scrub.mjs";
+import { mdToHtml, htmlToPdf } from "./lib/book_pdf.mjs";
+import { spawnSync } from "child_process";
+import { fileURLToPath } from "url";
 
 const args = process.argv.slice(2);
 const opt = (k, d) => (args.includes(k) ? args[args.indexOf(k) + 1] : d);
@@ -120,7 +126,52 @@ if (args[0] === "public") {
     )
   );
   process.exit(hits.length ? 2 : 0);
+} else if (args[0] === "scrub") {
+  // T-067: the public output choke point (lib/audience_scrub.mjs). Originals move to the PRIVATE
+  // workspace; book + SAD PDFs are printed again from the scrubbed markdown. Run `check` after it:
+  // the scrub never decides "clean" itself.
+  const ws = opt("--workspace", "longview_public");
+  const to = opt(
+    "--withheld-to",
+    read(wsDir(ws, "longview", "audience.json"), {})?.from || "longview_v5"
+  );
+  if (to === ws) throw new Error("--withheld-to must be the private workspace, not the public one");
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const print = ({ kind, md, html, pdf }) => {
+    if (kind === "book") {
+      fs.writeFileSync(html, mdToHtml(fs.readFileSync(md, "utf8"), { title: "The AI Vampire" }));
+      return htmlToPdf(html, pdf);
+    }
+    const r = spawnSync(
+      process.execPath,
+      [path.join(repo, "runtime", "scripts", "togaf_epic_pdf.mjs"), md, pdf, "--html", html],
+      {
+        cwd: repo,
+        encoding: "utf8",
+        timeout: 900000
+      }
+    );
+    const ok = fs.existsSync(pdf) && fs.statSync(pdf).size > 10000;
+    return { ok, status: r.status };
+  };
+  const res = scrubWorkspace({
+    root: wsDir(ws, "data_out"),
+    withheldRoot: wsDir(to, "data_out", "withheld-public", stamp),
+    print,
+    dryRun: args.includes("--dry-run")
+  });
+  console.log(
+    JSON.stringify(
+      { workspace: ws, withheld_to: `${to}/data_out/withheld-public/${stamp}`, ...res },
+      null,
+      1
+    )
+  );
+  process.exit(res.print_failed ? 3 : 0);
 } else {
-  console.error("usage: audience.mjs public [--from ws] [--to ws] | check [--workspace ws]");
+  console.error(
+    "usage: audience.mjs public [--from ws] [--to ws] | check [--workspace ws] | scrub [--workspace ws] [--withheld-to ws] [--dry-run]"
+  );
   process.exit(2);
 }

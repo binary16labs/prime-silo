@@ -52,6 +52,9 @@ export function isPublicCard(card) {
   if (!card) return false;
   const t = text(card);
   if (PRIVATE_MARK.test(t)) return false;
+  // T-067: the deliverable-forbidden topics are checked over the WHOLE card (C4: 5 public cards carried
+  // them in fields the mark above never reads — failures, open threads, skills).
+  if (PUBLIC_FORBIDDEN.test(JSON.stringify(card))) return false;
   const p = String(card.project || "")
     .toLowerCase()
     .trim();
