@@ -155,6 +155,7 @@ def test_persistent_transport_failure_returns_the_failure_vector(monkeypatch):
 def test_no_inline_neo4j_write_in_embed_one():
     import inspect
 
-    src = inspect.getsource(engine.batch_embed_concepts)
+    # T-050 F6b moved the embed loop into _embed_missing; the rule covers both functions
+    src = inspect.getsource(engine.batch_embed_concepts) + inspect.getsource(engine._embed_missing)
     assert "asyncio.to_thread(_save_embedding_sync" in src
     assert "with write_session()" not in src

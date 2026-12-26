@@ -60,13 +60,21 @@ REPO = RUNTIME.parent
 def load_register(workspace: str) -> dict:
     """Read the Execution Contract Register, rebuilding it if stale/absent."""
     p = Path(os.environ.get("BENNY_HOME", "")) / "workspaces" / workspace / "longview" / "lineage" / "execution_register.json"
-    if not p.exists():
-        base._emit("Executing task: register_rebuild (execution register absent)")
+    # T-053 (2026-12-24): this said "if stale/absent" but only checked absent, so the
+    # register froze on 2026-08-15 and every later SAD reported June-August runs as
+    # the estate's contract coverage. Stale = older than a day; rebuild is a
+    # deterministic read-only fold, so rebuilding is always safe.
+    age_h = (time.time() - p.stat().st_mtime) / 3600 if p.exists() else None
+    if age_h is None or age_h > 24:
+        base._emit("Executing task: register_rebuild (execution register "
+                   + ("absent" if age_h is None else f"stale, {age_h / 24:.1f}d old") + ")")
         try:
-            subprocess.run(["node", str(REPO / "scripts" / "longview" / "lib" / "exec_register.mjs"),
-                            "--workspace", workspace], cwd=str(REPO), capture_output=True,
-                           text=True, timeout=600,
-                           env={**os.environ, "BENNY_HOME": os.environ.get("BENNY_HOME", "")})
+            r = subprocess.run(["node", str(REPO / "scripts" / "longview" / "lib" / "exec_register.mjs"),
+                                "--workspace", workspace], cwd=str(REPO), capture_output=True,
+                               text=True, timeout=600,
+                               env={**os.environ, "BENNY_HOME": os.environ.get("BENNY_HOME", "")})
+            if r.returncode != 0:
+                base._emit(f"register rebuild failed (exit {r.returncode}): {(r.stderr or r.stdout)[-160:]}")
         except Exception as e:
             base._emit(f"register rebuild failed: {str(e)[:100]}")
     try:
@@ -74,8 +82,12 @@ def load_register(workspace: str) -> dict:
     except Exception:
         reg = {"totals": {}, "executions": [], "contracts": {}, "datasets": {}, "sources": {}}
     t = reg.get("totals", {})
+    # Say which register the numbers came from: a failed rebuild must not pass the
+    # old file off as current.
+    reg["_register_age_days"] = round((time.time() - p.stat().st_mtime) / 86400, 1) if p.exists() else None
     base._emit(f"register: {t.get('executions', 0)} executions, {t.get('processes', 0)} processes, "
-               f"{t.get('bound_to_contract', 0)} contract-bound, {t.get('datasets', 0)} datasets")
+               f"{t.get('bound_to_contract', 0)} contract-bound, {t.get('datasets', 0)} datasets "
+               f"(generated {reg.get('generated_at', '?')}, {reg['_register_age_days']}d old)")
     return reg
 
 

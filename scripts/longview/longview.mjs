@@ -55,9 +55,19 @@ import { validateCard } from "./lib/gate.mjs";
 import { buildCardTriples } from "./lib/card_triples.mjs";
 import { Progress } from "./lib/eta.mjs";
 import { runtimePython, runtimeEnv } from "./lib/runtime_py.mjs";
+import {
+  CODE_PHASE_SKIP_TASKS,
+  codeEnrichArgs,
+  codePhaseBackstopMs,
+  hitBackstop,
+  innerTaskCapS
+} from "./lib/code_phase.mjs";
+import { desiredCodeSrc, ensureJunction } from "./lib/code_src.mjs";
+import { cardModelCounts, modelMixVerdict, modelMixMessage } from "./lib/model_lineage.mjs";
 import { repairMarkdown, fallbackDiagrams } from "./lib/md_fences.mjs";
 import { appendLedger, readLedger, mapVerdicts, writeStatus, readStatus } from "./lib/ledger.mjs";
 import { sadGenerator } from "./lib/edition.mjs";
+import { mergeInventory } from "./lib/spine.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const prompt = (name) => fs.readFileSync(path.join(__dirname, "prompts", `${name}.md`), "utf8");
@@ -142,7 +152,8 @@ async function runInventory() {
       console.log(`FAILED (${e.message}) — proceeding with the store as-is`);
     }
   }
-  const agents = (opt("agents", "antigravity,claude") || "")
+  // T-055: OpenCode is an agent too — its four Dec-2025 sessions are ERA-1's only sessions.
+  const agents = (opt("agents", "antigravity,claude,opencode") || "")
     .toLowerCase()
     .split(",")
     .filter(Boolean);
@@ -209,6 +220,17 @@ async function runInventory() {
       });
     }
   }
+  // T-059c: Takeout spine rows (written by `spine.mjs weave`) ride along on every rebuild —
+  // they have cards already (derived, no model) and are never extracted or mapped.
+  const takeoutRows = (() => {
+    try {
+      return JSON.parse(fs.readFileSync(stateDir("takeout", "rows.json"), "utf8")).rows || [];
+    } catch {
+      return [];
+    }
+  })();
+  if (takeoutRows.length)
+    inventory.splice(0, inventory.length, ...mergeInventory(inventory, takeoutRows));
   fs.writeFileSync(inventoryPath(), JSON.stringify(inventory, null, 2));
   const moved = supersedeCards(inventory, new Map(dropped.map((d) => [d.id, d.reason])));
   const byAgent = {};
@@ -313,6 +335,7 @@ function runExtract() {
   const parentTl = new Map(); // parent sid → full timeline (episodes share it)
   for (const item of inventory) {
     if (done >= limit || interrupted) break;
+    if (item.agent === "takeout") continue; // T-059c: a Takeout card is not a session transcript
     if (fs.existsSync(evidencePath(item.id)) && !flag("force")) {
       // An episode whose content moved on (its sig changed) gets a fresh pack.
       let stale = false;
@@ -558,7 +581,26 @@ async function runMap({ deltaMode = false, limitOverride = null } = {}) {
   const verdicts = mapVerdicts();
   const fragmentSystem = prompt("window_fragment");
 
+  // T-050 F1b: one card set = one model's conclusions (owner rule 2026-12-21).
+  const byModel = cardModelCounts(stateDir("cards"));
+  const mix = modelMixVerdict(byModel, config.LONGVIEW_MODEL, flag("allow-model-mix"));
+  if (!mix.ok) {
+    console.error(modelMixMessage(byModel, config.LONGVIEW_MODEL, config.WORKSPACE));
+    appendLedger({ phase: "map", event: "error", error: "model_mix_refused", by_model: byModel });
+    process.exitCode = 2;
+    return;
+  }
+  if (mix.other > 0) {
+    appendLedger({
+      phase: "map",
+      event: "model_mix_allowed",
+      by_model: byModel,
+      model: config.LONGVIEW_MODEL
+    });
+  }
+
   const queue = inventory.filter((item) => {
+    if (item.agent === "takeout") return false; // T-059c: derived card, never re-mapped by the model
     if (!fs.existsSync(evidencePath(item.id))) return false;
     const v = verdicts.get(item.id);
     if (flag("force")) return true;
@@ -884,7 +926,8 @@ async function ingestBatch(batch, { deepSynthesis = config.DEEP_SYNTHESIS } = {}
       files: batch,
       run_id: runId,
       deep_synthesis: deepSynthesis,
-      model: config.INGEST_MODEL
+      model: config.INGEST_MODEL,
+      background: true // T-050 F3: 202 at once; the task record below is the only truth
     })
   }).catch(() => null); // connection death ≠ ingest death — the task record decides
 
@@ -1166,9 +1209,13 @@ async function runGraph() {
   const pending = cards.filter((c) => !doneSet.has(sid8(c.session_id)));
   console.log(`[graph] ${pending.length}/${cards.length} cards pending graph upsert`);
 
-  const prog = new Progress(stateDir("progress.json"), { phase: "graph", total: cards.length });
-  // Pre-count already-done cards so the dashboard total/ETA stay honest on resume.
-  for (let i = 0; i < doneSet.size; i++) prog.state.done = doneSet.size;
+  // Cards already in the graph are CARRIED: they count toward done/total, never toward this
+  // run's good/blank/errored (T-050 F5).
+  const prog = new Progress(stateDir("progress.json"), {
+    phase: "graph",
+    total: cards.length,
+    carried: doneSet.size
+  });
 
   for (const c of pending) {
     if (interrupted) break;
@@ -1525,16 +1572,72 @@ async function runCode() {
   const srcRoot = workspaceDir("src");
   const target = path.join(srcRoot, "prime-silo");
   fs.mkdirSync(srcRoot, { recursive: true });
-  if (!fs.existsSync(target)) {
-    // Junction (no admin needed on Windows), so the scan sees the live repo.
-    const r = spawnSync("cmd", ["/c", "mklink", "/J", target, projectRoot], { encoding: "utf8" });
-    if (!fs.existsSync(target)) {
-      console.log(`[code] junction failed (${(r.stderr || "").trim()}) — skipping code graph`);
-      appendLedger({ phase: "code", ok: false, error: "junction failed" });
-      process.exitCode = 1; // the pipeline's stage gate must see this as a failure
+  // T-050 F6g: scan the code this run is about (LONGVIEW_CODE_SRC, else this repo), and
+  // re-point a link left by an earlier run — it pointed at the OneDrive tree since 11-17.
+  const codeSrc = desiredCodeSrc(process.env, projectRoot);
+  const link = ensureJunction(target, codeSrc);
+  if (!link.ok) {
+    console.log(
+      `[code] code source link failed (${link.reason || link.action}) — ${target} → ${codeSrc}`
+    );
+    appendLedger({
+      phase: "code",
+      ok: false,
+      error: `code source link: ${link.reason || link.action}`
+    });
+    process.exitCode = 1; // the pipeline's stage gate must see this as a failure
+    return;
+  }
+  console.log(
+    `[code] code source: ${target} → ${codeSrc} (${link.action}${link.previous ? `, was ${link.previous}` : ""})`
+  );
+  appendLedger({
+    phase: "code",
+    event: "code_source",
+    target: codeSrc,
+    action: link.action,
+    previous: link.previous || null
+  });
+  // T-059b: the Takeout spine tree joins the SAME scan (one snapshot) through <ws>/src/takeout.
+  // Opt-in: LONGVIEW_TAKEOUT_SPINE = an audience root (spine\<export>\private|public). A private
+  // tree never links into a public workspace.
+  const spineRoot = process.env.LONGVIEW_TAKEOUT_SPINE;
+  if (spineRoot) {
+    let l0 = null;
+    try {
+      l0 = JSON.parse(fs.readFileSync(path.join(spineRoot, "MANIFEST.json"), "utf8"));
+    } catch {
+      /* checked below */
+    }
+    const bad =
+      !l0 || l0.schema !== "takeout.spine/1"
+        ? "not a takeout.spine/1 root"
+        : l0.audience === "private" && /public/i.test(config.WORKSPACE)
+          ? "a private tree cannot join a public workspace"
+          : null;
+    const tl = bad
+      ? { ok: false, reason: bad }
+      : ensureJunction(path.join(srcRoot, "takeout"), path.resolve(spineRoot));
+    if (!tl.ok) {
+      console.log(`[code] takeout spine link failed (${tl.reason || tl.action})`);
+      appendLedger({
+        phase: "code",
+        ok: false,
+        error: `takeout spine link: ${tl.reason || tl.action}`
+      });
+      process.exitCode = 1;
       return;
     }
-    console.log(`[code] junction: ${target} → ${projectRoot}`);
+    console.log(
+      `[code] takeout spine: src/takeout → ${l0.audience} tree ${l0.export_id} (${tl.action})`
+    );
+    appendLedger({
+      phase: "code",
+      event: "takeout_spine",
+      audience: l0.audience,
+      export_id: l0.export_id,
+      action: tl.action
+    });
   }
   writeStatus({ phase: "code" });
   const started = Date.now();
@@ -1545,16 +1648,27 @@ async function runCode() {
   // bundle's site-packages on PYTHONPATH; subprocessEnv adds the repo .env.
   const runtimeDir = path.join(projectRoot, "runtime");
   const rp = runtimePython();
-  const r = spawnSync(
-    rp.py,
-    ["benny_cli.py", "enrich", "--workspace", config.WORKSPACE, "--src", "src/prime-silo", "--run"],
-    {
-      cwd: runtimeDir,
-      encoding: "utf8",
-      timeout: 3600000,
-      env: runtimeEnv(runtimeDir, rp, subprocessEnv())
-    }
+  // T-050: code tasks only (F1), and one time owner (F2): benny_cli's progress-aware waits
+  // decide "stuck"; the backstop below is always later than their cap (C2 was killed at a
+  // fixed 60 min while the CLI was correctly following a server task with a 6 h cap).
+  const childEnv = runtimeEnv(runtimeDir, rp, subprocessEnv());
+  const backstopMs = codePhaseBackstopMs(childEnv);
+  console.log(
+    `[code] skipping ${CODE_PHASE_SKIP_TASKS.join(", ")} (graph phase indexed the cards); backstop ${(backstopMs / 3600000).toFixed(1)} h, after the inner cap of ${(innerTaskCapS(childEnv) / 3600).toFixed(1)} h`
   );
+  const r = spawnSync(rp.py, codeEnrichArgs(config.WORKSPACE), {
+    cwd: runtimeDir,
+    encoding: "utf8",
+    timeout: backstopMs,
+    maxBuffer: 64 * 1024 * 1024, // hours of CLI output must not hit the 1 MB default (ENOBUFS)
+    env: childEnv
+  });
+  if (hitBackstop(r)) {
+    console.log(
+      `[code] BACKSTOP hit after ${((Date.now() - started) / 3600000).toFixed(2)} h: the inner time owner (BENNY_TASK_CAP_S) should have ended this first. This is a bug, not a slow run (T-050).`
+    );
+    appendLedger({ phase: "code", ok: false, error: "backstop", backstop_ms: backstopMs });
+  }
   const ok = r.status === 0;
   const tail = ((r.stdout || "") + (r.stderr || ""))
     .split("\n")

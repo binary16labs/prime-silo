@@ -26,13 +26,31 @@ function fmtDur(sec) {
       : `${r}s`;
 }
 
+const STATUSES = ["good", "blank", "errored"];
+
+/**
+ * T-050 F5: the invariants the gauge must hold, as reasons (empty = consistent).
+ * 12-20's progress.json showed good 439 + blank 76 + errored 231 = 746 against done 447 > total
+ * 430: counters from every earlier run were folded into this one, so "231 err" was not real.
+ */
+export function progressProblems(s) {
+  const out = [];
+  const sum = STATUSES.reduce((n, k) => n + (s[k] || 0), 0) + (s.carried || 0);
+  if (sum !== s.done) out.push(`good+blank+errored+carried = ${sum} but done = ${s.done}`);
+  if (s.total > 0 && s.done > s.total) out.push(`done ${s.done} > total ${s.total}`);
+  return out;
+}
+
 export class Progress {
-  constructor(file, { phase = "graph", total = 0 } = {}) {
+  // carried = items finished by an EARLIER run (e.g. cards already in the graph). They count
+  // toward done/total but never toward this run's good/blank/errored.
+  constructor(file, { phase = "graph", total = 0, carried = 0 } = {}) {
     this.file = file;
     this.state = {
       phase,
       total,
-      done: 0,
+      carried,
+      done: carried,
       good: 0,
       blank: 0,
       errored: 0,
@@ -47,18 +65,11 @@ export class Progress {
       per_item_human: "—",
       recent: [] // last few { sid, seconds, edges, status }
     };
-    // Resume: fold in any prior run's counters so ETA stays sane across restarts.
+    // Resume: keep only the TIMING from a prior run (the ETA's per-item estimate). Counters are
+    // per run (F5): folding them in is what made 12-20's gauge report errors that never happened.
     try {
       const prior = JSON.parse(fs.readFileSync(file, "utf8"));
-      if (prior && prior.phase === phase) {
-        this.state.ema_seconds = prior.ema_seconds || 0;
-        this.state.done = prior.done || 0;
-        this.state.good = prior.good || 0;
-        this.state.blank = prior.blank || 0;
-        this.state.errored = prior.errored || 0;
-        this.state.nodes = prior.nodes || 0;
-        this.state.edges = prior.edges || 0;
-      }
+      if (prior && prior.phase === phase) this.state.ema_seconds = prior.ema_seconds || 0;
     } catch {
       /* first run */
     }
@@ -68,6 +79,7 @@ export class Progress {
   // Record one processed item. status ∈ "good" | "blank" | "errored".
   record({ sid, seconds, status = "good", nodes = 0, edges = 0 } = {}) {
     const s = this.state;
+    if (!STATUSES.includes(status)) status = "errored"; // an unknown status must not leak out of the sum
     s.done += 1;
     s[status] = (s[status] || 0) + 1;
     s.nodes += nodes;
@@ -93,6 +105,8 @@ export class Progress {
   // One-line human status for the runner log.
   line() {
     const s = this.state;
+    const bad = progressProblems(s);
+    if (bad.length) return `[${s.phase}] ⚠ progress counters inconsistent: ${bad.join("; ")}`;
     return (
       `[${s.phase}] ${s.done}/${s.total} · ~${s.per_item_human}/card · ETA ${s.eta_human}` +
       ` · ${s.good} good/${s.blank} blank/${s.errored} err · graph +${s.nodes}n/${s.edges}e`
@@ -102,12 +116,14 @@ export class Progress {
   _flush() {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(this.file, JSON.stringify(this.state, null, 2));
+      // An inconsistent gauge is published AS inconsistent (readers check .problems), never as numbers.
+      const problems = progressProblems(this.state);
+      fs.writeFileSync(this.file, JSON.stringify({ ...this.state, problems }, null, 2));
     } catch {
       /* progress is advisory — never let a write failure kill the run */
     }
   }
 }
 
-export { fmtDur };
+export { fmtDur, STATUSES };
 export default Progress;

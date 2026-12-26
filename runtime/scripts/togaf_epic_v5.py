@@ -306,6 +306,9 @@ def component_dependencies(comp: str, limit: int = 20) -> list[dict]:
     return [{"from_file": a, "imports": b, "n": n} for (a, b), n in ranked]
 
 
+_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+
+
 def inventory_components(limit: int = 18) -> list[dict]:
     """One leaf per real module, resolved from the code graph's own paths."""
     rows = base._cypher(
@@ -320,6 +323,10 @@ def inventory_components(limit: int = 18) -> list[dict]:
         if not area or area in NOISE_AREAS or not m1:
             continue
         if str(m1).startswith("tests") or area == "tests":
+            continue
+        # T-060: a folder named by a session uuid (e.g. an agent brain dump committed under
+        # runtime/brain/) is not a component, and its name is a session id (R31) — skip it.
+        if any(_UUID_RE.match(str(x or "")) for x in (area, m1, m2)):
             continue
         # roll a file leaf up to its parent module
         parts = [area, str(m1)]
@@ -456,8 +463,46 @@ def _strip_echoed_heading(txt: str, title: str) -> str:
     return txt.strip()
 
 
-def write_leaf_v5(ch: dict, leaf: dict, ev: dict, rob: dict, word_floor: int) -> tuple[str, dict, str]:
-    """Returns (markdown, gate, diagram_md)."""
+_WRAP_OPEN = re.compile(r"^\s*```\s*(markdown|md)\s*$", re.I)
+
+
+def unwrap_prose(txt: str) -> str:
+    """T-061 (carry C0-12): drop a ```markdown / ```md wrapper the model put around its prose.
+
+    Only the outer wrapper goes (opener on the first non-blank line, closer on the last); fences
+    inside it stay. Same rule as scripts/longview/lib/md_fences.mjs pass 1, applied at the
+    source so the stored section is clean, not only the printed one.
+    """
+    lines = (txt or "").split("\n")
+    i = next((k for k, l in enumerate(lines) if l.strip()), None)
+    j = next((k for k in range(len(lines) - 1, -1, -1) if lines[k].strip()), None)
+    if i is None or i == j or not _WRAP_OPEN.match(lines[i]) or lines[j].strip() != "```":
+        return txt
+    return "\n".join(lines[i + 1:j]).strip("\n")
+
+
+def revise_tail(draft: str, words: int, word_floor: int) -> str:
+    """T-060: the failed draft, shown, so a retry revises it instead of starting over."""
+    if not draft or not draft.strip():
+        return ""
+    grow = (f" It has {words} words and the floor is {word_floor}: keep this text and its citations, and ADD "
+            f"substantive paragraphs grounded in the EVIDENCE above (no padding, no repetition)."
+            if words < word_floor else " Keep what works and its citations.")
+    return ("\n\nYOUR PREVIOUS ATTEMPT (revise THIS text; return the whole revised sub-section):\n"
+            + draft.strip()[:6000] + "\n\nREVISION RULES:" + grow)
+
+
+def write_leaf_v5(ch: dict, leaf: dict, ev: dict, rob: dict, word_floor: int,
+                  query_runner=None, strict_labels: bool = False) -> tuple[str, dict, str]:
+    """Returns (markdown, gate, diagram_md).
+
+    T-053: two opt-in hooks, OFF by default so the champion (V7) is byte-for-byte
+    unchanged. ``query_runner(q) -> (rows, err, note)`` replaces the planner-query
+    runner (V8.1 validates and repairs LLM Cypher). ``strict_labels`` names the
+    exact [EV-*] labels this section was given: the fixed rule text mentioned
+    [EV-SEC] to every section, so sections WITHOUT a query cited it anyway and
+    failed the gate on an invalid citation (31 of 77 V8 gate failures).
+    """
     ev_texts, all_refs = [], []
     for kind in ch["evidence"]:
         t, refs = v3.evidence_bundle(kind, ev, rob)
@@ -465,7 +510,7 @@ def write_leaf_v5(ch: dict, leaf: dict, ev: dict, rob: dict, word_floor: int) ->
         all_refs += refs
 
     # --- the section's own slice ---
-    rows, qerr, diagram = [], None, ""
+    rows, qerr, diagram, qnote_run = [], None, "", None
     if leaf.get("deps_for"):
         rows = component_dependencies(leaf["deps_for"])
         if rows:
@@ -476,7 +521,11 @@ def write_leaf_v5(ch: dict, leaf: dict, ev: dict, rob: dict, word_floor: int) ->
         else:
             qerr = "no import edges resolved for this component"
     elif leaf.get("cypher"):
-        rows, qerr = run_section_query(leaf["cypher"])
+        if query_runner is not None:
+            rows, qerr, qnote_run = query_runner(leaf["cypher"])
+        else:
+            rows, qerr = run_section_query(leaf["cypher"])
+            qnote_run = None
         if rows:
             ev_texts.append("[EV-SEC] section query `" + str(leaf["cypher"])[:220] + "` returned: "
                             + json.dumps(rows[:30], default=str)[:2600])
@@ -493,6 +542,13 @@ def write_leaf_v5(ch: dict, leaf: dict, ev: dict, rob: dict, word_floor: int) ->
             diagram = diagram or render_distribution(
                 [{"k": k, "n": v} for k, v in counts.items() if v], f"{leaf['title']} composition")
 
+    labels = sorted({str(r).split(":")[0].strip() for r in all_refs})
+    lead = ("- Lead with the SPECIFIC evidence in [EV-SEC]/[EV-ITEM] where present — that slice is what "
+            "makes this sub-section different from its siblings; do not restate general estate facts.\n")
+    if strict_labels:
+        lead = ("- The ONLY citation labels you may use are: " + ", ".join(f"[{l}]" for l in labels)
+                + ". Any other label is invalid. Lead with the most specific of these; do not restate "
+                "general estate facts.\n")
     fw_req = "".join(f"\n- Include {v3.FRAMEWORK_SPECS[f]}." for f in leaf.get("frameworks", [])
                      if f in v3.FRAMEWORK_SPECS)
     qnote = ("\n- The section query returned no rows (%s) — say so honestly and reason from the "
@@ -501,10 +557,9 @@ def write_leaf_v5(ch: dict, leaf: dict, ev: dict, rob: dict, word_floor: int) ->
         f"Write the sub-section '{leaf['title']}' of the TOGAF SAD chapter '{ch['title']}' "
         f"for the binary16/prime-silo application estate.\n"
         f"Goal: {leaf['goal']}\n"
-        f"EVIDENCE (cite labels inline like [EV-SEC]):\n" + "\n".join(ev_texts)[:7000] + "\n\n"
+        f"EVIDENCE (cite labels inline like [{(labels[0] if strict_labels and labels else 'EV-SEC')}]):\n" + "\n".join(ev_texts)[:7000] + "\n\n"
         f"Rules:\n- {word_floor}-650 words of substantive prose (tables count).\n"
-        "- Lead with the SPECIFIC evidence in [EV-SEC]/[EV-ITEM] where present — that slice is what "
-        "makes this sub-section different from its siblings; do not restate general estate facts.\n"
+        + lead +
         f"- Ground every claim in the evidence; cite [EV-*] labels inline; if evidence is missing say "
         f"'unverified'.{fw_req}{qnote}\n"
         "- End with a 'References:' line listing the [EV-*] labels used.\n"
@@ -512,7 +567,7 @@ def write_leaf_v5(ch: dict, leaf: dict, ev: dict, rob: dict, word_floor: int) ->
         "Do NOT write mermaid or code fences — diagrams are added separately."
     )
     txt = v3.llm(prompt, max_tokens=1800)
-    txt = _strip_echoed_heading(txt, leaf["title"])
+    txt = _strip_echoed_heading(unwrap_prose(txt), leaf["title"])
 
     # Evidence labels are registered as "EV-GRAPH: Neo4j label counts" but cited
     # as "[EV-GRAPH]" — compare on the prefix, or every valid citation reads as
@@ -527,13 +582,18 @@ def write_leaf_v5(ch: dict, leaf: dict, ev: dict, rob: dict, word_floor: int) ->
     words, cites, has_refs, bad = _score(txt)
     gate = {"section": f"{ch['id']}/{leaf['title'][:40]}", "words": words, "cites": cites,
             "refs_block": has_refs, "rows": len(rows), "diagram": bool(diagram),
-            "bad_cites": bad, "query": "ok" if rows else (qerr or "none"),
+            "bad_cites": bad, "query": ("ok" + (f" ({qnote_run})" if qnote_run else "")) if rows else (qerr or "none"),
             "ok": words >= word_floor and cites >= 1 and has_refs and not bad}
     if not gate["ok"]:
-        txt2 = v3.llm(prompt + f"\n\nPREVIOUS ATTEMPT FAILED THE GATE (words={words}, citations={cites}, "
+        # T-060 (C3 RCA): the retry named the failed attempt without SHOWING it, so the model wrote a
+        # fresh, equally short draft (34 of 210 C3 SAD sections stayed below gate). Show it; revise it.
+        txt2 = v3.llm(prompt + revise_tail(txt, words, word_floor)
+                      + f"\n\nPREVIOUS ATTEMPT FAILED THE GATE (words={words}, citations={cites}, "
                       f"references_block={has_refs}, invalid_citations={bad}). Fix exactly those problems; "
-                      "only cite labels that actually appear in the EVIDENCE above.", max_tokens=1800)
-        txt2 = _strip_echoed_heading(txt2, leaf["title"])
+                      "only cite labels that actually appear in the EVIDENCE above"
+                      + (" — that is: " + ", ".join(f"[{l}]" for l in labels) if strict_labels else "")
+                      + ".", max_tokens=1800)
+        txt2 = _strip_echoed_heading(unwrap_prose(txt2), leaf["title"])
         w2, c2, r2, b2 = _score(txt2)
         ok2 = w2 >= word_floor and c2 >= 1 and r2 and not b2
         if ok2 or w2 > words:

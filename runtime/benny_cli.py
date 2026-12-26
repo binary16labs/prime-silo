@@ -380,6 +380,105 @@ async def _await_server_task(
         await sleep(poll_s)
 
 
+def _task_getter(client, api_base: str, headers: Dict[str, str], task_id: str):
+    """Build get_task() for _await_server_task against GET /api/tasks/{task_id}."""
+
+    async def _get_task():
+        try:
+            tr = await client.get(f"{api_base}/api/tasks/tasks/{task_id}", headers=headers, timeout=15.0)
+        except httpx.HTTPError:
+            return (0, {"status": "unreachable"})  # transient: counts as no progress
+        if tr.status_code != 200:
+            return (tr.status_code, None)  # 404 = missing; 5xx etc. = no movement
+        try:
+            return (200, tr.json())
+        except ValueError:
+            return (0, {"status": "unreachable"})
+
+    return _get_task
+
+
+def _task_wait_limits() -> Dict[str, float]:
+    return {
+        "stall_s": float(os.environ.get("BENNY_TASK_STALL_S", "1200")),
+        "cap_s": float(os.environ.get("BENNY_TASK_CAP_S", str(6 * 3600))),
+    }
+
+
+async def _wait_code_scan(client, api_base: str, headers: Dict[str, str], workspace: str, scan_run_id: str, **limits):
+    """T-050 F6e: wait for the scan's own server task (scan + clustering + naming + layout).
+
+    "Code nodes exist" was already true from earlier scans, so C2 moved on after 5 s and
+    correlated a half-written graph while the scan kept writing. Returns the task result,
+    or None when the server has no such task (older server: caller falls back to polling).
+    Raises RuntimeError when the scan fails, stalls or passes the cap.
+    """
+    if not scan_run_id:
+        return None
+    get_scan = _task_getter(client, api_base, headers, scan_run_id)
+    code, _first = await get_scan()
+    if code == 404:
+        return None
+    print(f"  code_scan: waiting for server task {scan_run_id} (scan, clustering, naming, layout)…", flush=True)
+    td = await _await_server_task(get_scan, scan_run_id, **{**_task_wait_limits(), **limits})
+    gr = await client.get(f"{api_base}/api/graph/code", headers=headers, params={"workspace": workspace}, timeout=60.0)
+    gr.raise_for_status()
+    return {
+        "code_nodes": len((gr.json() or {}).get("nodes", [])),
+        "run_id": scan_run_id,
+        "status": "complete",
+        "message": td.get("message", ""),
+    }
+
+
+async def _follow_correlate(client, api_base: str, headers: Dict[str, str], body: Dict[str, Any], **limits):
+    """T-050 F6b: follow a background correlation task to its end (or return a sync result)."""
+    corr_task = body.get("task_id") if body.get("status") == "accepted" else None
+    if not corr_task:
+        return body  # older server: ran synchronously
+    print(f"  semantic_correlate: following server task {corr_task}…", flush=True)
+    td = await _await_server_task(
+        _task_getter(client, api_base, headers, corr_task), corr_task, **{**_task_wait_limits(), **limits}
+    )
+    result = (td.get("metadata") or {}).get("result") or {}
+    return {**result, "task_id": corr_task, "status": result.get("status", "completed")}
+
+
+def _parse_skip_tasks(raw: Optional[str], known_ids: List[str]) -> set:
+    """T-050 F1: parse --skip-tasks "a,b" into a set; an unknown id is an error, not a no-op."""
+    wanted = {s.strip() for s in (raw or "").split(",") if s.strip()}
+    unknown = sorted(wanted - set(known_ids))
+    if unknown:
+        raise ValueError(
+            f"--skip-tasks: unknown task id(s) {', '.join(unknown)}; known: {', '.join(known_ids)}"
+        )
+    return wanted
+
+
+def _split_wave(wave_tids, prior_results, skip_tasks, skip_statuses, always_rerun):
+    """Split one wave into (to_execute, reused_map, caller_skipped).
+
+    T-050 F1 (C2, 2026-12-20): LONGVIEW's code phase reused this whole enrichment plan and so
+    re-ran rag_ingest over all 447 cards (about 2.5 h) inside a 60 min caller. A task named in
+    --skip-tasks is never executed; it counts as satisfied for its dependents and is recorded
+    as skipped_by_caller (never as done). --resume reuse is unchanged.
+    """
+    to_execute: List[str] = []
+    reused_map: Dict[str, Dict[str, Any]] = {}
+    caller_skipped: set = set()
+    for tid in wave_tids:
+        if tid in skip_tasks:
+            reused_map[tid] = {"status": "skipped_by_caller", "reason": "--skip-tasks (T-050)"}
+            caller_skipped.add(tid)
+            continue
+        pr = prior_results.get(tid)
+        if pr and pr["status"] in skip_statuses and tid not in always_rerun:
+            reused_map[tid] = pr["result"] or {}
+        else:
+            to_execute.append(tid)
+    return to_execute, reused_map, caller_skipped
+
+
 async def cmd_enrich(args: argparse.Namespace) -> int:  # noqa: C901 — intentionally long; each section is a clear phase
     """Knowledge enrichment pipeline with Rich live display, OpenLineage events,
     local run folder, and GDPR-compliant audit trail.
@@ -844,6 +943,14 @@ async def cmd_enrich(args: argparse.Namespace) -> int:  # noqa: C901 — intenti
         {"id": "generate_report",    "wave": 4, "desc": "Write enrichment_report.md"},
     ]
 
+    try:
+        _skip_tasks = _parse_skip_tasks(getattr(args, "skip_tasks", None), [t["id"] for t in TASK_DEFS])
+    except ValueError as _skip_err:
+        console.print(f"[bold red]{_skip_err}[/]")
+        return 2
+    if _skip_tasks:
+        console.print(f"[dim]Skipping by request (T-050): {', '.join(sorted(_skip_tasks))}[/]")
+
     task_status:  Dict[str, str]             = {t["id"]: "pending"  for t in TASK_DEFS}
     task_elapsed: Dict[str, Optional[float]] = {t["id"]: None       for t in TASK_DEFS}
     task_note:    Dict[str, str]             = {t["id"]: ""         for t in TASK_DEFS}
@@ -1000,7 +1107,13 @@ async def cmd_enrich(args: argparse.Namespace) -> int:  # noqa: C901 — intenti
                 raise await _diagnose_dead_server(e)
             r.raise_for_status()
             scan_run_id = r.json().get("run_id", "")
-            # Poll GET /api/graph/code until nodes appear
+            # T-050 F6e: wait for the scan's own task (scan + clustering + naming + layout).
+            # "Code nodes exist" was already true from earlier scans, so C2 moved on after
+            # 5 s and correlated a half-written graph while the scan kept writing.
+            waited = await _wait_code_scan(client, API_BASE, _H, args.workspace, scan_run_id)
+            if waited is not None:
+                return waited
+            # Older server without a scan task: legacy poll until nodes appear.
             for _attempt in range(72):
                 await asyncio.sleep(5)
                 try:
@@ -1023,57 +1136,66 @@ async def cmd_enrich(args: argparse.Namespace) -> int:  # noqa: C901 — intenti
             return {"status": "scan_started", "run_id": scan_run_id}
 
         elif tid == "rag_ingest":
-            # /api/rag/ingest is a SYNCHRONOUS endpoint.
+            # T-050 F3: ask for the background path (202 + task id) and follow the task record.
+            # An older server ignores "background" and answers 200 when done (kept below).
             pdf_files = task_results.get("pdf_files")
             ingest_run_id = str(uuid.uuid4())
             body: Dict[str, Any] = {
                 "workspace":      args.workspace,
                 "deep_synthesis": False,
                 "run_id":         ingest_run_id,
+                "background":     True,
             }
             if pdf_files:
                 body["files"] = pdf_files
 
-            # Dedicated long-timeout for this one call (30 min read).
+            async def _get_task():
+                try:
+                    tr = await client.get(f"{API_BASE}/api/tasks/tasks/{ingest_run_id}", headers=_H, timeout=15.0)
+                except httpx.HTTPError:
+                    return (0, {"status": "unreachable"})  # transient: counts as no progress
+                if tr.status_code != 200:
+                    return (tr.status_code, None)  # 404 = missing; 5xx etc. = no movement
+                try:
+                    return (200, tr.json())
+                except ValueError:
+                    return (0, {"status": "unreachable"})  # half-written body: no movement
+
+            async def _follow(suffix: str) -> Dict[str, Any]:
+                td = await _await_server_task(
+                    _get_task, ingest_run_id,
+                    stall_s=float(os.environ.get("BENNY_TASK_STALL_S", "1200")),
+                    cap_s=float(os.environ.get("BENNY_TASK_CAP_S", str(6 * 3600))),
+                )
+                st = str(td.get("status", "")).lower()
+                return {
+                    "status":     ("completed" if st in _TASK_DONE else st) + suffix,
+                    "rag_chunks": td.get("total_steps", 0),
+                    "task_id":    ingest_run_id,
+                    "message":    td.get("message", ""),
+                }
+
             try:
                 r = await client.post(
                     f"{API_BASE}/api/rag/ingest", headers=_HJ, json=body,
                     timeout=httpx.Timeout(connect=10.0, read=1800.0, write=120.0, pool=10.0)
                 )
+                if r.status_code == 202:
+                    print(f"  rag_ingest: accepted; following server task {ingest_run_id}…", flush=True)
+                    try:
+                        return await _follow("")
+                    except RuntimeError as wait_err:
+                        raise RuntimeError(f"rag_ingest failed: {wait_err}") from wait_err
                 r.raise_for_status()
                 out = r.json()
             except (httpx.ReadTimeout, httpx.RemoteProtocolError, httpx.ConnectError) as net_err:
                 # POST died — the server may still be working. Follow the task to its end
                 # (T-033: the old single look failed C1's code phase while ingest finished).
                 print(f"  rag_ingest: client gave up waiting ({type(net_err).__name__}); following server task {ingest_run_id}…", flush=True)
-
-                async def _get_task():
-                    try:
-                        tr = await client.get(f"{API_BASE}/api/tasks/tasks/{ingest_run_id}", headers=_H, timeout=15.0)
-                    except httpx.HTTPError:
-                        return (0, {"status": "unreachable"})  # transient: counts as no progress
-                    if tr.status_code != 200:
-                        return (tr.status_code, None)  # 404 = missing; 5xx etc. = no movement
-                    try:
-                        return (200, tr.json())
-                    except ValueError:
-                        return (0, {"status": "unreachable"})  # half-written body: no movement
-
                 try:
-                    td = await _await_server_task(
-                        _get_task, ingest_run_id,
-                        stall_s=float(os.environ.get("BENNY_TASK_STALL_S", "1200")),
-                        cap_s=float(os.environ.get("BENNY_TASK_CAP_S", str(6 * 3600))),
-                    )
+                    return await _follow("_after_timeout")
                 except RuntimeError as wait_err:
                     raise RuntimeError(f"rag_ingest failed: {net_err}; then {wait_err}") from net_err
-                st = str(td.get("status", "")).lower()
-                return {
-                    "status":     "completed_after_timeout" if st in _TASK_DONE else f"{st}_after_timeout",
-                    "rag_chunks": td.get("total_steps", 0),
-                    "task_id":    ingest_run_id,
-                    "message":    td.get("message", ""),
-                }
             return out
 
         elif tid == "deep_synthesis":
@@ -1126,11 +1248,13 @@ async def cmd_enrich(args: argparse.Namespace) -> int:  # noqa: C901 — intenti
                         "threshold": args.threshold,
                         "top_k":     getattr(args, "top_k", 32),
                         "use_ann":   str(getattr(args, "use_ann", True)).lower(),
+                        # T-050 F6b: never hold one request open for the whole suite.
+                        "background": "true",
                     },
                     timeout=httpx.Timeout(connect=10.0, read=1800.0, write=60.0, pool=10.0)
                 )
                 r.raise_for_status()
-                return r.json()
+                return await _follow_correlate(client, API_BASE, _H, r.json())
             except (httpx.ReadTimeout, httpx.RemoteProtocolError, httpx.ConnectError) as net_err:
                 # Fallback A: look for a correlation task on the task manager.
                 try:
@@ -1407,13 +1531,15 @@ async def cmd_enrich(args: argparse.Namespace) -> int:  # noqa: C901 — intenti
                 description=f"[cyan]Wave {wave_num}[/]  [dim]{', '.join(wave_tids)}[/]",
             )
 
-            # --- Resume: split this wave into (reused, to_execute) ---
-            to_execute: List[str] = []
-            reused_map: Dict[str, Dict[str, Any]] = {}
+            # --- Resume / --skip-tasks: split this wave into (reused, to_execute) ---
+            to_execute, reused_map, caller_skipped = _split_wave(
+                wave_tids, prior_results, _skip_tasks, _resume_skip_statuses, _always_rerun
+            )
             for tid in wave_tids:
                 pr = prior_results.get(tid)
-                if pr and pr["status"] in _resume_skip_statuses and tid not in _always_rerun:
-                    reused_map[tid] = pr["result"] or {}
+                if tid in caller_skipped:
+                    task_status[tid] = "running"  # cosmetic, set to 'skipped' below
+                elif tid in reused_map:
                     task_status[tid] = "running"  # cosmetic, updated to 'done' below
                     # Rehydrate known cross-task artefacts so dependents can run
                     if isinstance(pr["result"], dict):
@@ -1427,7 +1553,6 @@ async def cmd_enrich(args: argparse.Namespace) -> int:  # noqa: C901 — intenti
                         for _key in ("pdf_files", "staging_files"):
                             if _key in pr["result"] and pr["result"][_key] and _key not in task_results:
                                 task_results[_key] = pr["result"][_key]
-                    to_execute.append(tid)
                     task_status[tid] = "running"
             live.update(Group(progress, _make_table()))
 
@@ -1456,20 +1581,21 @@ async def cmd_enrich(args: argparse.Namespace) -> int:  # noqa: C901 — intenti
                 task_ts = datetime.now(timezone.utc).isoformat()
 
                 if is_reused:
-                    task_status[tid] = "reused"
+                    _by_caller = tid in caller_skipped
+                    task_status[tid] = "skipped" if _by_caller else "reused"
                     completed_tasks.append(tid)
-                    task_note[tid] = "reused from prior run"
+                    task_note[tid] = "skipped by caller (--skip-tasks)" if _by_caller else "reused from prior run"
                     # Persist a pointer so the new run folder records the reuse
                     try:
                         (run_folder / f"task_{tid}.json").write_text(
                             json.dumps({
                                 "task_id":     tid,
                                 "wave":        wave_num,
-                                "status":      "reused",
+                                "status":      "skipped_by_caller" if _by_caller else "reused",
                                 "timestamp":   task_ts,
                                 "elapsed_s":   0.0,
                                 "result":      result,
-                                "reused_from": args.resume_run_id,
+                                "reused_from": None if _by_caller else args.resume_run_id,
                                 "lineage_ref": manifest_id,
                                 "run_id":      run_id,
                             }, indent=2, default=str),
@@ -1855,6 +1981,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_enrich.add_argument("--run", dest="run_after", action="store_true", default=False, help="Execute the manifest immediately after building it")
     p_enrich.add_argument("--json", action="store_true", help="Emit the final RunRecord as JSON (implies --run)")
     p_enrich.add_argument("--manifest", default=None, help="Load a declarative manifest from disk (e.g. manifests/templates/knowledge_enrichment_pipeline.json) instead of building one inline. Variables (workspace, src_path, model, threshold, strategy, api_base, api_key, benny_home, resume_from_run_id) are substituted from CLI flags + env.")
+    p_enrich.add_argument("--skip-tasks", dest="skip_tasks", default=None, help="Comma-separated task ids NOT to run (they count as satisfied for dependents and are recorded as skipped_by_caller). LONGVIEW's code phase passes pdf_extract,rag_ingest,deep_synthesis: the graph phase already indexed the cards (T-050).")
     p_enrich.add_argument("--resume", dest="resume_run_id", default=None, help="Reuse already-completed tasks from a prior run (e.g. --resume 6d0856035fe6). Reads workspace/<ws>/runs/enrich-<run_id>/task_*.json and skips any task whose status is in execution.resume.skip_if_status.")
 
     p_enrich_graph = sub.add_parser(

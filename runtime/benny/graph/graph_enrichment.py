@@ -329,6 +329,56 @@ def _union_find_groups(pairs: List[Tuple[int, int]], n: int) -> Dict[int, List[i
     return {root: members for root, members in groups.items() if len(members) > 1}
 
 
+# Folds one variant concept into its canonical. RELATES_TO links come in two
+# shapes: knowledge triples keyed by `predicate`, and links written by other
+# loaders that carry no predicate (the private YouTube workspace links its
+# concepts to same-named ones with {via: 'name-match'}). A MERGE keyed on a
+# null property is a Neo4j error, so each shape is repointed by its own key
+# and keeps its properties; no link is lost or given a predicate it never had.
+MERGE_VARIANT_QUERY = """
+MATCH (c) WHERE id(c) = $cid
+MATCH (v) WHERE id(v) = $vid
+// repoint SOURCED_FROM
+WITH c, v
+CALL {
+  WITH c, v
+  MATCH (v)-[:SOURCED_FROM]->(s:Source) MERGE (c)-[:SOURCED_FROM]->(s)
+}
+// repoint outgoing RELATES_TO: triples, keyed by predicate
+CALL {
+  WITH c, v
+  MATCH (v)-[r:RELATES_TO]->(o) WHERE id(o) <> id(c) AND r.predicate IS NOT NULL
+  MERGE (c)-[nr:RELATES_TO {predicate: r.predicate}]->(o)
+  ON CREATE SET nr += properties(r)
+}
+// repoint outgoing RELATES_TO: predicate-less links, keyed by via
+CALL {
+  WITH c, v
+  MATCH (v)-[r:RELATES_TO]->(o) WHERE id(o) <> id(c) AND r.predicate IS NULL
+  MERGE (c)-[nr:RELATES_TO {via: coalesce(r.via, 'unkeyed')}]->(o)
+  ON CREATE SET nr += properties(r)
+}
+// repoint incoming RELATES_TO: triples, keyed by predicate
+CALL {
+  WITH c, v
+  MATCH (o)-[r:RELATES_TO]->(v) WHERE id(o) <> id(c) AND r.predicate IS NOT NULL
+  MERGE (o)-[nr:RELATES_TO {predicate: r.predicate}]->(c)
+  ON CREATE SET nr += properties(r)
+}
+// repoint incoming RELATES_TO: predicate-less links, keyed by via
+CALL {
+  WITH c, v
+  MATCH (o)-[r:RELATES_TO]->(v) WHERE id(o) <> id(c) AND r.predicate IS NULL
+  MERGE (o)-[nr:RELATES_TO {via: coalesce(r.via, 'unkeyed')}]->(c)
+  ON CREATE SET nr += properties(r)
+}
+SET c.merge_count = coalesce(c.merge_count, 1) + 1,
+    c.aliases = coalesce(c.aliases, []) + [v.name]
+WITH c, v
+DETACH DELETE v
+"""
+
+
 async def stage_merge(
     workspace: str, concepts: List[Dict[str, Any]], dry_run: bool
 ) -> Dict[str, Any]:
@@ -379,34 +429,7 @@ async def stage_merge(
     if dry_run:
         return {"groups": len(plan), "merged_away": merged_away, "candidates": sample}
 
-    merge_query = """
-    MATCH (c) WHERE id(c) = $cid
-    MATCH (v) WHERE id(v) = $vid
-    // repoint SOURCED_FROM
-    WITH c, v
-    CALL {
-      WITH c, v
-      MATCH (v)-[:SOURCED_FROM]->(s:Source) MERGE (c)-[:SOURCED_FROM]->(s)
-    }
-    // repoint outgoing RELATES_TO
-    CALL {
-      WITH c, v
-      MATCH (v)-[r:RELATES_TO]->(o) WHERE id(o) <> id(c)
-      MERGE (c)-[nr:RELATES_TO {predicate: r.predicate}]->(o)
-      ON CREATE SET nr += properties(r)
-    }
-    // repoint incoming RELATES_TO
-    CALL {
-      WITH c, v
-      MATCH (o)-[r:RELATES_TO]->(v) WHERE id(o) <> id(c)
-      MERGE (o)-[nr:RELATES_TO {predicate: r.predicate}]->(c)
-      ON CREATE SET nr += properties(r)
-    }
-    SET c.merge_count = coalesce(c.merge_count, 1) + 1,
-        c.aliases = coalesce(c.aliases, []) + [v.name]
-    WITH c, v
-    DETACH DELETE v
-    """
+    merge_query = MERGE_VARIANT_QUERY
     with write_session() as session:
         for gi, p in enumerate(plan):
             cid = concepts[p["canonical"]]["id"]

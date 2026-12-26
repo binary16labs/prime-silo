@@ -1,0 +1,126 @@
+#!/usr/bin/env node
+// T-057: build / check the PUBLIC LONGVIEW workspace. Counts only on stdout.
+//   node scripts/longview/audience.mjs public [--from longview_v5] [--to longview_public]
+//     copies the allow-listed cards (redacted; never re-mapped — derived-work rule), a public
+//     inventory, the public media view; the public pipeline then builds graph → SAD → book there.
+//   node scripts/longview/audience.mjs check [--workspace longview_public]
+//     fail-closed scan of the public deliverables (exit 2 on any hit; kinds + line numbers only).
+import fs from "fs";
+import path from "path";
+import { config } from "./lib/config.mjs";
+import { hostRole, publicSlice, redact, redactDeep, scanPublic } from "./lib/audience.mjs";
+import { publicMediaView } from "./lib/media.mjs";
+
+const args = process.argv.slice(2);
+const opt = (k, d) => (args.includes(k) ? args[args.indexOf(k) + 1] : d);
+const wsDir = (name, ...p) => path.join(config.BENNY_HOME, "workspaces", name, ...p);
+const read = (p, d) => {
+  try {
+    return JSON.parse(fs.readFileSync(p, "utf8"));
+  } catch {
+    return d;
+  }
+};
+const write = (p, x) => {
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, typeof x === "string" ? x : JSON.stringify(x, null, 1));
+};
+
+if (args[0] === "public") {
+  const from = opt("--from", "longview_v5");
+  const to = opt("--to", "longview_public");
+  if (from === to) throw new Error("--from and --to must differ");
+  const src = (...p) => wsDir(from, "longview", ...p);
+  const dst = (...p) => wsDir(to, "longview", ...p);
+  const inventory = read(src("inventory.json"), []);
+  const quarantined = new Set((read(src("quarantine.json"), {}) || {}).sids || []);
+  const cardFiles = fs
+    .readdirSync(src("cards"))
+    .filter((f) => f.endsWith(".json") && !f.endsWith(".meta.json"));
+  const cards = cardFiles.map((f) => read(src("cards", f), null)).filter(Boolean);
+  const slice = publicSlice(inventory, cards, quarantined);
+  // A rebuild replaces the public card set (a session can leave it); nothing else in the workspace is touched.
+  fs.rmSync(dst("cards"), { recursive: true, force: true });
+  for (const { sid, card } of slice.cards) {
+    const file = cardFiles.find((f) => f.startsWith(sid)) || `${sid}.json`;
+    write(dst("cards", file), card);
+    const meta = read(src("cards", file.replace(/\.json$/, ".meta.json")), null);
+    if (meta) write(dst("cards", file.replace(/\.json$/, ".meta.json")), redactDeep(meta));
+  }
+  write(dst("inventory.json"), slice.inventory);
+  write(dst("quarantine.json"), {
+    sids: [],
+    note: "public workspace: only allow-listed sessions were copied in"
+  });
+  const media = read(src("media", "record.json"), null);
+  let moments = 0;
+  if (media) {
+    const pub = publicMediaView(media, { isPublicSid: (s) => slice.sids.has(s), redact });
+    moments = pub.moments.length;
+    write(dst("media", "record.json"), pub);
+  }
+  const privateSids = inventory.map((i) => i.id).filter((id) => !slice.sids.has(id));
+  write(dst("audience.json"), {
+    audience: "public",
+    from,
+    built_at: new Date().toISOString(),
+    public_sessions: slice.sids.size,
+    excluded: slice.excluded,
+    media_moments: moments,
+    owner_scope:
+      "Prime-Silo + Benny + how it was built (machine names removed) + public_eligible AI learning; shareable, not published"
+  });
+  // private sids stay in the PRIVATE workspace (the check reads them from there)
+  for (const f of ["manifest.yaml", ".gitignore"])
+    if (fs.existsSync(wsDir(from, f)) && !fs.existsSync(wsDir(to, f)))
+      fs.copyFileSync(wsDir(from, f), wsDir(to, f));
+  fs.mkdirSync(wsDir(to, "data_out"), { recursive: true });
+  console.log(
+    JSON.stringify(
+      {
+        to,
+        public_sessions: slice.sids.size,
+        private_sessions: privateSids.length,
+        excluded: slice.excluded,
+        media_moments: moments,
+        hosts: [...new Set(slice.inventory.map((i) => i.host))]
+      },
+      null,
+      1
+    )
+  );
+} else if (args[0] === "check") {
+  const ws = opt("--workspace", "longview_public");
+  const from = read(wsDir(ws, "longview", "audience.json"), {})?.from || "longview_v5";
+  const pubSids = new Set(read(wsDir(ws, "longview", "inventory.json"), []).map((i) => i.id));
+  const privateSids = read(wsDir(from, "longview", "inventory.json"), [])
+    .map((i) => i.id)
+    .filter((id) => !pubSids.has(id));
+  const root = wsDir(ws, "data_out");
+  const files = [];
+  const walk = (d) => {
+    for (const e of fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }) : []) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (/\.(md|html|json|txt)$/i.test(e.name)) files.push(p);
+    }
+  };
+  walk(root);
+  const hits = [];
+  for (const f of files)
+    for (const h of scanPublic(fs.readFileSync(f, "utf8"), privateSids))
+      hits.push({ file: path.relative(root, f), ...h });
+  const kinds = {};
+  for (const h of hits) kinds[h.kind] = (kinds[h.kind] || 0) + 1;
+  console.log(
+    JSON.stringify(
+      { workspace: ws, files: files.length, hits: hits.length, kinds, first: hits.slice(0, 20) },
+      null,
+      1
+    )
+  );
+  process.exit(hits.length ? 2 : 0);
+} else {
+  console.error("usage: audience.mjs public [--from ws] [--to ws] | check [--workspace ws]");
+  process.exit(2);
+}

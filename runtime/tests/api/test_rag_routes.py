@@ -101,8 +101,9 @@ def test_ingest_files_embedding_provider_down(mock_workspace_path, mock_task_man
 
 def test_heal_collection_dimension_resets_stale_collection():
     # A pre-fix collection (384-dim default embedder) raises a dimensionality
-    # error when a 768-dim vector is added. heal_collection_dimension must drop
-    # and recreate it so the zero-install exe self-heals without manual cleanup.
+    # error when a 768-dim vector is added. heal_collection_dimension must build a
+    # fresh index so the zero-install exe self-heals without manual cleanup.
+    # T-050 F1b (owner rule 2026-12-21): the old index is renamed aside, never deleted.
     from benny.tools import knowledge as kn
 
     client = MagicMock()
@@ -115,7 +116,8 @@ def test_heal_collection_dimension_resets_stale_collection():
     with patch.object(kn, "get_knowledge_collection", return_value=fresh) as recreate:
         result = kn.heal_collection_dimension(client, stale, "knowledge", [0.1] * 768)
 
-    client.delete_collection.assert_called_once_with("knowledge")
+    client.delete_collection.assert_not_called()
+    assert stale.modify.call_args.kwargs["name"].startswith("knowledge__prev_")
     recreate.assert_called_once_with(client, "knowledge")
     assert result is fresh
 

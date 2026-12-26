@@ -429,6 +429,16 @@ async def _get_active_model_raw(
         except Exception:
             pass
 
+    # T-061 (carry C1-02): reaching here means no pin, no manifest model and no reachable local
+    # provider. One wedge produced 574 silent call_model failures on "lemonade/default"; say so loudly.
+    logger.error(
+        "no model resolvable for role=%r ws=%r run=%r: BENNY_DEFAULT_MODEL unset and no local provider "
+        "answered /models — returning a placeholder that WILL fail. Pin BENNY_DEFAULT_MODEL (the "
+        "F:\\ launch wrapper does) or start the local model host.",
+        role,
+        workspace_id,
+        run_id,
+    )
     # 4. Global fallback — stay local-first.
     # Leaking to a cloud model here means an offline/bundled install silently
     # fails with "Missing OPENAI_API_KEY" (the synthesis path carries no key).
@@ -487,6 +497,19 @@ def _thinking_disabled(model: str, actual_model: str, workspace_id: str) -> bool
     screen (manifest model_thinking). Back-compat wrapper around the tri-state
     override; the full profile-aware decision lives in model_profiles."""
     return _operator_thinking_override(model, actual_model, workspace_id) is True
+
+
+def thinking_off_extra(model: Optional[str]) -> Dict[str, Any]:
+    """Request keys that turn hidden reasoning off for this model's server.
+
+    Qwen-style templates read chat_template_kwargs.enable_thinking. LM Studio ignores
+    that and honours reasoning_effort "none" (T-050 F6c: without it gemma-4-e4b-agent
+    returned its whole community-naming reply as reasoning, 0-char content).
+    """
+    extra: Dict[str, Any] = {"chat_template_kwargs": {"enable_thinking": False}}
+    if str(model or "").lower().startswith("lmstudio/"):
+        extra["reasoning_effort"] = "none"
+    return extra
 
 
 def _operator_thinking_override(model: str, actual_model: str, workspace_id: str):
@@ -612,7 +635,7 @@ async def call_model(
                 else:
                     messages[i]["content"] = "/no_think\n" + content
                 break
-        think_extra = {"chat_template_kwargs": {"enable_thinking": False}}
+        think_extra = thinking_off_extra(model)
 
     # 3. RESOLVE TIMEOUT
     actual_timeout = timeout

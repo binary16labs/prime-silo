@@ -10,17 +10,45 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 
+// T-052 (2026-12-23): the owner promoted the book challenger (edition 2026-12-22-vampire-v3.1,
+// method ai_vampire_v3) — record: <ws>/longview/cycles/C2.promotion.json, rollback = ai_vampire_v2.
 export const METHODS = {
   sad: { id: "togaf_epic_v7", label: "TOGAF EPIC V7 SAD" },
-  book: { id: "ai_vampire_v2", label: "The AI Vampire — V2 method" }
+  book: { id: "ai_vampire_v3", label: "The AI Vampire — V3 by era" }
+};
+// Methods a promotion retired: kept so old editions still resolve and a rollback is one line.
+export const RETIRED_METHODS = {
+  book: [
+    {
+      id: "ai_vampire_v2",
+      label: "The AI Vampire — V2 method",
+      retired: "2026-12-23",
+      by: "C2 promotion"
+    }
+  ]
 };
 
 // EP-Y (V8 plan §7): a challenger method runs beside the champion on the same
 // inputs and is listed next to it in LATEST.json — never instead of it. Only a
 // signed promotion (Y5, G3) moves a challenger into METHODS.
+// The book has no challenger after the C2 promotion: the next one is ONE change class picked
+// from the retro (plan §6) and registered here — until then a challenger book run is refused.
+// T-053 (2026-12-24): the C3 SAD challenger is V8.1 = V8 + ONE change class, "section gate
+// repair" (validated/repaired section queries, strict citation labels, rewrite only the
+// sections whose gate failed). New id so lineage never confuses it with the C2 V8 build.
+// T-056 (2026-12-24, owner: "the SAD should be v8.1 I wanted with the AI vampire with all the genesis
+// and lineage of the eras"): the C3 book challenger is V3.2 = V3 + ONE change class, "genesis + era
+// record" (a prologue on what came before the first session + each era's counted record). It seeds
+// from the champion's V3 sections (LONGVIEW_BOOK_SEED_DIR) so only that change differs.
 export const CHALLENGER_METHODS = {
-  sad: { id: "togaf_epic_v8", label: "TOGAF EPIC V8 SAD (challenger)" },
-  book: { id: "ai_vampire_v3", label: "The AI Vampire — V3 by era (challenger)" }
+  sad: { id: "togaf_epic_v8_1", label: "TOGAF EPIC V8.1 SAD (challenger: section gate repair)" },
+  // T-058 (C4): V3.3 = V3.2 + era recaps (built / watched / listened / key moments) + interludes between
+  // eras. V3.2 was the C3 challenger; if it is not promoted, V3.3 differs from the V3 champion in two
+  // change classes (genesis+record, media) — flagged to the owner in T-058.
+  book: {
+    id: "ai_vampire_v3_3",
+    label: "The AI Vampire — V3.3 genesis, era records, recaps + interludes (challenger)"
+  }
 };
 export const ROLES = ["champion", "challenger"];
 
@@ -34,6 +62,12 @@ export const SAD_GENERATORS = {
     script: "togaf_epic_v8.py",
     base: "TOGAF_EPIC_V8_SAD_binary16",
     args: ["--seed-from-v7", "--resume"]
+  },
+  // V8.1 resumes the V8 state and rewrites ONLY its below-gate sections (same output files).
+  togaf_epic_v8_1: {
+    script: "togaf_epic_v8.py",
+    base: "TOGAF_EPIC_V8_SAD_binary16",
+    args: ["--seed-from-v7", "--resume", "--repair-below-gate"]
   }
 };
 export function sadGenerator(role = process.env.LONGVIEW_EDITION_ROLE || "champion") {

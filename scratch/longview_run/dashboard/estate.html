@@ -100,7 +100,7 @@ let FW=null,t0=performance.now();
 
 function vpill(v){
   const m={CLEAR:'ok',MANAGEABLE:'wa',BLOCKING:'no',FRESH:'ok',STALE:'wa',OVERDUE:'no',NONE:'no',
-           CURRENT:'ok',LAGGING:'wa',NEVER_PULLED:'no'};
+           CURRENT:'ok',LAGGING:'wa',NEVER_PULLED:'no',UNKNOWN:'wa'};
   return pill(v,m[v]||'mu');
 }
 

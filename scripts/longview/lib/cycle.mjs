@@ -65,7 +65,7 @@ export const OUTPUTS = [
     name: "The AI Vampire",
     phases: ["reduce", "opus", "pdf"],
     deliverable: "book",
-    source: "reduce -> opus -> pdf (V2 method)",
+    source: "reduce -> opus -> pdf (champion method; V3 by era since the C2 promotion)",
     acceptance: "coverage %, 5/5 eras, 2/2 machines present"
   },
   {

@@ -2,6 +2,7 @@
 Knowledge Tools - ChromaDB-based semantic search capabilities
 """
 
+import logging
 from typing import List, Optional
 
 import chromadb
@@ -10,6 +11,8 @@ from langchain_core.tools import tool
 
 from ..core.embeddings import LocalEmbeddingFunction
 from ..core.workspace import get_workspace_path, smart_output
+
+logger = logging.getLogger(__name__)
 
 
 def get_chromadb_client(workspace_id: str = "default") -> chromadb.PersistentClient:
@@ -56,6 +59,15 @@ def get_knowledge_collection(
         raise
 
 
+def archived_collection_name(collection_name: str, now=None) -> str:
+    """Name for an index set aside by a model change (Chroma: 3-63 chars, [A-Za-z0-9._-])."""
+    from datetime import datetime, timezone
+
+    stamp = (now or datetime.now(timezone.utc)).strftime("%Y%m%dT%H%M%S")
+    suffix = f"__prev_{stamp}"
+    return f"{collection_name[: 63 - len(suffix)]}{suffix}"
+
+
 def heal_collection_dimension(client, collection, collection_name: str, probe_vec: List[float]):
     """Auto-reset a stale vector collection whose stored embedding dimension no
     longer matches the active embedder, and return the collection to use.
@@ -84,10 +96,16 @@ def heal_collection_dimension(client, collection, collection_name: str, probe_ve
     except Exception as e:
         msg = str(e).lower()
         if "dimension" in msg or "dimensionality" in msg:
-            try:
-                client.delete_collection(collection_name)
-            except Exception:
-                pass
+            # T-050 F1b: a new embedding model builds a new index; the old vectors are
+            # kept (renamed aside), never deleted (owner rule 2026-12-21).
+            archived = archived_collection_name(collection_name)
+            collection.modify(name=archived)
+            logger.warning(
+                "Embedding dimension changed: index %s kept as %s; building a new %s",
+                collection_name,
+                archived,
+                collection_name,
+            )
             return get_knowledge_collection(client, collection_name)
         # Unknown failure — best-effort canary cleanup, then re-raise so the
         # caller surfaces a real indexing problem rather than masking it.

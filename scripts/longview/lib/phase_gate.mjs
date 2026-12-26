@@ -119,6 +119,15 @@ const CONTRACTS = {
           check: "coverage",
           why: `${coverage.sections_missing} section(s) missing`
         });
+      // T-050 F7: a chapter with no planned sections is a hole no section count sees
+      // (V3 shipped p1c2 as a bare heading with the phase still "ok"). Records written
+      // before F7 lack the field and are judged as before (old verdicts must not move).
+      if (coverage.chapters_unplanned > 0)
+        checks.push({
+          ok: false,
+          check: "chapters planned",
+          why: `${coverage.chapters_unplanned} chapter(s) have no sections — rerun opus to plan them`
+        });
       if (!coverage.ok)
         checks.push({
           ok: false,

@@ -133,6 +133,46 @@ assert.equal(g.verdict, "warn", "coverage below threshold is recorded");
 g = run("opus", [sec("a"), cov(), aud()], {});
 assert.equal(g.verdict, "fail", "no book markdown fails");
 
+// ── 4a. T-050 F7: a chapter with no planned sections is a hole (V3 p1c2 replay). ──
+// V3: p1c2's plan never parsed, 0 sections, 0 "missing", phase ok, book printed a bare heading.
+g = run("opus", [sec("a"), cov({ chapters_unplanned: 1 }), aud()], { "B.md": fresh });
+assert.equal(g.verdict, "fail", "an unplanned chapter is a HARD fail");
+assert.match(g.problem, /1 chapter\(s\) have no sections/);
+assert.equal(
+  run("opus", [sec("a"), cov({ chapters_unplanned: 0 }), aud()], { "B.md": fresh }).verdict,
+  "pass"
+);
+{
+  const { unplannedChapters } = await import("../scripts/longview/lib/opus.mjs");
+  const v3 = {
+    parts: [
+      {
+        n: 1,
+        chapters: [
+          { n: 1, sections: [{ id: "p1c1s1" }] },
+          { n: 2, title: "Pygent" },
+          { n: 3, reflection: true, sections: [{ id: "p1c3s1" }] }
+        ]
+      },
+      { n: 2, chapters: [] },
+      { n: 3, chapters: [{ n: 9, sections: [] }] }
+    ]
+  };
+  const holes = unplannedChapters(v3).map(({ part, ch }) =>
+    ch ? `p${part.n}c${ch.n}` : `p${part.n}`
+  );
+  assert.deepEqual(
+    holes,
+    ["p1c2", "p2", "p3c9"],
+    "no sections key, a part with no chapters, an empty sections list"
+  );
+  assert.deepEqual(
+    unplannedChapters({ parts: [{ n: 1, chapters: [{ n: 1, sections: [{ id: "x" }] }] }] }),
+    []
+  );
+  assert.deepEqual(unplannedChapters(null), []);
+}
+
 // ── 4b. T-031 citations: a book citing a session that exists nowhere is not evidence. ──
 g = run("opus", [sec("a"), cov()], { "B.md": fresh });
 assert.equal(
@@ -217,9 +257,9 @@ assert.equal(
 //       benny-backed phase reports its failure through the exit code. ──
 const src = fs.readFileSync(path.join(REPO, "scripts/longview/longview.mjs"), "utf8");
 assert.doesNotMatch(src, /spawn(Sync)?\(\s*"python"/, "bare PATH python is back in longview.mjs");
-// one per failure path: code (junction, python), enrich (python), pdf (no book,
-// print), sad (flow missing, flow failed)
-const FAIL_PATHS = { runCode: 2, runEnrichGraph: 1, runPdfPhase: 2, runSad: 2, runSadPdf: 2 };
+// one per failure path: code (junction, T-059b takeout spine link, python), enrich (python),
+// pdf (no book, print), sad (flow missing, flow failed)
+const FAIL_PATHS = { runCode: 3, runEnrichGraph: 1, runPdfPhase: 2, runSad: 2, runSadPdf: 2 };
 for (const [fn, n] of Object.entries(FAIL_PATHS)) {
   const start = src.indexOf(`function ${fn}(`);
   const body = src.slice(start, src.indexOf("\n}\n", start));

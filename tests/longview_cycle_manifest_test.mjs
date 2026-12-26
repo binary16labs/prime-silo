@@ -268,7 +268,10 @@ try {
       assert.equal(after.sad.method, "TOGAF EPIC V7 SAD");
       assert.equal(after.sad.challengers.length, 1);
       assert.equal(after.sad.challengers[0].edition, "2026-11-22-sad-v8");
-      assert.equal(after.sad.challengers[0].method, "TOGAF EPIC V8 SAD (challenger)");
+      assert.equal(
+        after.sad.challengers[0].method,
+        "TOGAF EPIC V8.1 SAD (challenger: section gate repair)"
+      );
       const em = JSON.parse(
         fs.readFileSync(
           path.join(dataOut, "iterations", "2026-11-22-sad-v8", "MANIFEST.json"),
@@ -276,7 +279,7 @@ try {
         )
       );
       assert.equal(em.role, "challenger");
-      assert.equal(em.methods.sad.id, "togaf_epic_v8");
+      assert.equal(em.methods.sad.id, "togaf_epic_v8_1");
       // a new champion edition keeps the challenger list
       writeEdition({ ...common, opusDir: "iterations/2026-11-29-t480", produced: ["sad"] });
       const later = JSON.parse(fs.readFileSync(latestPath, "utf8"));
@@ -301,7 +304,7 @@ try {
     "NEGATIVE: unknown role / no challenger method → refused before anything is written",
     () => {
       assert.throws(() => methodFor("sad", "winner"), /champion\|challenger/);
-      // (Y5 registered a book challenger, ai_vampire_v3; a kind with no challenger is still refused.)
+      // (After the C2 promotion the book has no challenger either; a kind with no challenger is refused.)
       assert.throws(
         () =>
           writeEdition({

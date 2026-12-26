@@ -39,7 +39,9 @@ logger = logging.getLogger(__name__)
 
 # Roles whose output must be structured (JSON/triples) — suppress reasoning here
 # for "capable" models by default. Profiles may override per-profile.
-DEFAULT_SUPPRESS_ROLES = ["graph_synthesis"]
+# community_naming (T-050 F6c): names are JSON too; with reasoning on, gemma-4-e4b-agent
+# spent the whole reply on hidden reasoning and returned 0-char content (C2, 2026-12-21).
+DEFAULT_SUPPRESS_ROLES = ["graph_synthesis", "community_naming"]
 
 # Built-in source of truth. The JSON files only *override* this, so the system
 # works even when no config file ships (e.g. the assembled runtime bundle).
@@ -59,6 +61,7 @@ _BUILTIN: Dict = {
                 "deepseek-r1": {"thinking": "capable"},
                 "deepseek-r1:8b": {"thinking": "capable"},
                 "gemma-4-12b-qat": {"thinking": "capable"},
+                "gemma-4-e4b-agent": {"thinking": "capable"},
                 # fragile — /no_think EMPTIES these → never suppress
                 "qwen3.5-9b-FLM": {"thinking": "fragile"},
                 "qwen3-tk-4b-FLM": {"thinking": "fragile"},

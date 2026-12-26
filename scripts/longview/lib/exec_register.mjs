@@ -221,13 +221,44 @@ function foldRunRecords(execs, bennyHome, workspace, contracts) {
 // -------------------------------------------------------------------------
 // 3. Governance ledger — the process-level truth (streamed; the log is MBs).
 // -------------------------------------------------------------------------
+// T-053 (2026-12-24): the ledger is RUNTIME state, written where Benny runs (the
+// main prime-silo tree), and it is not in git. A build from a worktree resolved
+// <worktree>/runtime/workspace, found nothing, and folded 0 events — silently
+// collapsing integrity evidence. Resolve the ledger where it is actually written:
+// BENNY_GOVERNANCE_DIR, else this tree, else the main worktree git points at.
+export function governanceDir(repoRoot) {
+  const has = (d) => {
+    try {
+      return fs.readdirSync(d).some((f) => /^governance\.log(\.\d+)?$/.test(f));
+    } catch {
+      return false;
+    }
+  };
+  if (process.env.BENNY_GOVERNANCE_DIR) return process.env.BENNY_GOVERNANCE_DIR;
+  const local = path.join(repoRoot, "runtime", "workspace");
+  if (has(local)) return local;
+  try {
+    // a worktree's .git is a FILE: "gitdir: <main>/.git/worktrees/<name>"
+    const g = fs.readFileSync(path.join(repoRoot, ".git"), "utf8");
+    const m = /gitdir:\s*(.+)/.exec(g);
+    if (m) {
+      const main = path.resolve(m[1].trim(), "..", "..", "..");
+      const d = path.join(main, "runtime", "workspace");
+      if (has(d)) return d;
+    }
+  } catch {
+    /* not a worktree */
+  }
+  return local;
+}
+
 function foldLedger(execs, repoRoot, contracts) {
   // The ledger ROTATES at ~5 MB (governance.log -> governance.log.1 -> .2 ...).
   // Reading only the live file silently drops every prior execution: measured
   // 2026-08-01, the current log held 55 lines while governance.log.1 held 5.2 MB
   // of history, collapsing the register from 191 executions to 57. Audit
   // continuity requires ALL segments, oldest first.
-  const dir = path.join(repoRoot, "runtime", "workspace");
+  const dir = governanceDir(repoRoot);
   let segments = [];
   try {
     segments = fs
@@ -239,9 +270,9 @@ function foldLedger(execs, repoRoot, contracts) {
       })
       .map((f) => path.join(dir, f));
   } catch {
-    return { lines: 0, segments: 0 };
+    return { lines: 0, segments: 0, dir, missing: true };
   }
-  if (!segments.length) return { lines: 0, segments: 0 };
+  if (!segments.length) return { lines: 0, segments: 0, dir, missing: true };
 
   const lines = [];
   for (const seg of segments) {
@@ -394,7 +425,7 @@ function foldLedger(execs, repoRoot, contracts) {
         break;
     }
   }
-  return { lines: lines.length, used, segments: segments.length };
+  return { lines: lines.length, used, segments: segments.length, dir };
 }
 
 // -------------------------------------------------------------------------
@@ -631,7 +662,9 @@ export function buildRegister({ repoRoot, bennyHome, workspace }) {
       governance_log: {
         lines: ledger.lines || 0,
         events_used: ledger.used || 0,
-        segments: ledger.segments || 0
+        segments: ledger.segments || 0,
+        dir: ledger.dir || null,
+        missing: !!ledger.missing
       },
       openlineage: ol,
       run_records: executions.filter((e) => e.evidence.length).length,

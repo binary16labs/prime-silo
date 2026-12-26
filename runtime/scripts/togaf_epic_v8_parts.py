@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import re
 import os
 from pathlib import Path
 
@@ -115,6 +116,272 @@ def _total(tree: dict) -> int:
     return sum(n for agents in tree.values() for n in agents.values())
 
 
+# --------------------------------------------------------------------------- era records
+# T-055 (owner 12-24): "the SAD V8 does not have era 1 and era 2 — I would like all the sessions and
+# raw data and audit and lineage". V8 drew each era from session counts alone, so an era whose
+# sessions never reached the store printed "no sessions" and nothing else. Every era now carries a
+# deterministic RECORD of every evidence class — sessions, cards, raw sources, code, audit, lineage —
+# and each missing class is named as a gap with its reason, never silently absent. Counts only (R31).
+def _date_of(v) -> _dt.date | None:
+    if v in (None, "", 0):
+        return None
+    try:
+        if isinstance(v, (int, float)):
+            return _dt.datetime.fromtimestamp(v / 1000, _dt.timezone.utc).date()
+        return _dt.date.fromisoformat(str(v)[:10])
+    except Exception:
+        return None
+
+
+def _era_for_date(d: _dt.date | None, spans: list) -> str | None:
+    if d is None:
+        return None
+    for era_id, s, e in spans:
+        if s <= d <= e:
+            return era_id
+    return None
+
+
+def git_state(path: str) -> str:
+    """'local' | 'cloud-only' | 'none'. Reads Windows attributes only — never opens the repo."""
+    if not path:
+        return "none"
+    head = Path(path) / ".git" / "HEAD"
+    try:
+        if not head.exists():
+            return "none"
+    except OSError:
+        return "none"
+    return "cloud-only" if is_online_only(head) else "local"
+
+
+def era_records(ws: Path, inv: list, quarantined: set, spans: list, eras: list, twin: dict) -> dict:
+    lv = Path(ws) / "longview"
+    rec = {e["era_id"]: {"sessions": 0, "cards": 0, "raw_sources_listed": len(e.get("memory_substrates") or []),
+                         "code_organs": len(e.get("signature_organs") or []), "code_git_local": 0,
+                         "code_git_cloud_only": 0, "code_no_git": 0, "code_not_catalogued": 0,
+                         "audit_executions": 0, "audit_ledger_events": 0, "lineage_runs": 0, "code_commits": 0}
+           for e in eras if e.get("era_id")}
+    for it in inv or []:
+        if it.get("id") in quarantined:
+            continue
+        era = era_of(it.get("timestamp") or 0, spans)
+        if era not in rec:
+            continue
+        rec[era]["sessions"] += 1
+        try:
+            if (lv / "cards" / f"{it['id']}.json").exists():
+                rec[era]["cards"] += 1
+        except OSError:
+            pass
+    projects = {str(p.get("name", "")).lower(): p for p in (twin.get("code_estate_projects") or [])}
+    for e in eras:
+        r = rec.get(e.get("era_id"))
+        if r is None:
+            continue
+        for organ in e.get("signature_organs") or []:
+            p = projects.get(str(organ).lower())
+            if not p:
+                r["code_not_catalogued"] += 1
+                continue
+            st = git_state(p.get("path", "")) if p.get("hasGit") else "none"
+            r[{"local": "code_git_local", "cloud-only": "code_git_cloud_only", "none": "code_no_git"}[st]] += 1
+    reg, _ = read_local_json(lv / "lineage" / "execution_register.json")
+    for x in (reg or {}).get("executions") or []:
+        era = _era_for_date(_date_of(x.get("started")), spans)
+        if era in rec:
+            rec[era]["audit_executions"] += 1
+    led, _ = read_local_text(lv / "ledger.jsonl")
+    for line in (led or "").split("\n"):
+        try:
+            era = _era_for_date(_date_of(json.loads(line).get("ts")), spans)
+        except Exception:
+            continue
+        if era in rec:
+            rec[era]["audit_ledger_events"] += 1
+    ol, _ = read_local_json(lv / "lineage" / "openlineage.json")
+    for x in ol if isinstance(ol, list) else []:
+        era = _era_for_date(_date_of(x.get("eventTime")), spans)
+        if era in rec:
+            rec[era]["lineage_runs"] += 1
+    for r in rec.values():
+        r["gaps"] = era_gaps(r)
+    return rec
+
+
+def other_chats(manifest: dict | None, spans: list) -> dict:
+    """T-055d: AI chats memo-ray cannot read yet (home_code/manifests/raw-chat-sources.json, counts only).
+    A month counts in the era holding its 15th; months before the first era are 'before'; the rest 'between'."""
+    out = {"by_era": {}, "by_era_tools": {}, "before": 0, "between": 0, "total": 0,
+           "earliest_chat": (manifest or {}).get("earliest_chat")}
+    first = min((s for _, s, _ in spans), default=None)
+    for src in (manifest or {}).get("sources") or []:
+        tool = f"{src.get('tool', '?')} ({src.get('machine', '?')})"
+        for month, n in (src.get("by_month") or {}).items():
+            try:
+                n = int(n)
+                d = _dt.date(int(month[:4]), int(month[5:7]), 15)
+            except (TypeError, ValueError):
+                continue
+            out["total"] += n
+            era = _era_for_date(d, spans)
+            if era:
+                out["by_era"][era] = out["by_era"].get(era, 0) + n
+                out["by_era_tools"].setdefault(era, {})[tool] = out["by_era_tools"].setdefault(era, {}).get(tool, 0) + n
+            elif first and d < first:
+                out["before"] += n
+            else:
+                out["between"] += n
+    return out
+
+
+def era_gaps(r: dict) -> list:
+    g = []
+    if r.get("other_chats"):
+        g.append(f"{r['other_chats']} AI chats in tools memo-ray cannot read yet (counted, not read: "
+                 + ", ".join(f"{k} {v}" for k, v in sorted((r.get("other_chats_by_tool") or {}).items())) + ")")
+    if not r["sessions"]:
+        g.append("no sessions in the memo-ray store for this span")
+    elif r["cards"] < r["sessions"]:
+        g.append(f"{r['sessions'] - r['cards']} sessions without a card (thin or not yet mapped)")
+    if r["code_git_cloud_only"]:
+        g.append(f"{r['code_git_cloud_only']} repo histories are OneDrive cloud-only (not read)")
+    if r["code_not_catalogued"]:
+        g.append(f"{r['code_not_catalogued']} organs not in the code catalogue")
+    if not r["audit_executions"] and not r["audit_ledger_events"]:
+        g.append("no runtime audit trail in this span (the governance ledger starts later)"
+                 + ("" if r.get("code_commits") else "; no readable commits either"))
+    if not r["lineage_runs"]:
+        g.append("no OpenLineage runs in this span")
+    return g
+
+
+def era_record_table(est: dict) -> str:
+    recs = est.get("records") or {}
+    rows = ["**Era record — every evidence class, counted** (gaps are named, never hidden)\n",
+            "| Era | Sessions | Cards | Raw sources listed | Code organs: git local / cloud-only / no git / uncatalogued "
+            "| Audit: commits / executions / ledger events | Lineage runs | Gaps |",
+            "|---|---|---|---|---|---|---|---|"]
+    for e in est["eras"]:
+        r = recs.get(e["era_id"])
+        if not r:
+            continue
+        other = f" (+{r['other_chats']} other chats)" if r.get("other_chats") else ""
+        rows.append(f"| {e['era_id']} ({e.get('date_span', '')}) | {r['sessions']}{other} | {r['cards']} | {r['raw_sources_listed']} "
+                    f"| {r['code_git_local']} / {r['code_git_cloud_only']} / {r['code_no_git']} / {r['code_not_catalogued']} "
+                    f"| {r.get('code_commits', 0)} / {r['audit_executions']} / {r['audit_ledger_events']} | {r['lineage_runs']} "
+                    f"| {'; '.join(r['gaps']) or 'none'} |")
+    return "\n".join(rows) + "\n"
+
+
+# --------------------------------------------------------------------------- T-058 media + T-057 audience
+def media_record(lv: Path) -> dict | None:
+    """<ws>/longview/media/record.json (scripts/longview/media.mjs build; the public workspace holds the public view)."""
+    rec, _ = read_local_json(Path(lv) / "media" / "record.json")
+    return rec if isinstance(rec, dict) and rec.get("schema") == "longview.media/1" else None
+
+
+def _bucket_label(k: str) -> str:
+    if k.startswith("PRE-"):
+        return f"Before {k[4:]}"
+    if k.startswith("GAP-"):
+        return "Between " + k[4:].replace("-ERA-", " and ERA-", 1)
+    return k
+
+
+def media_table(est: dict) -> str:
+    """Era record, media half: what was watched / listened to in and between eras + the key moments."""
+    m = est.get("media")
+    if not m:
+        return ""
+    pub = m.get("audience") == "public"
+    per = {}
+    for x in m.get("moments") or []:
+        per[x.get("bucket")] = per.get(x.get("bucket"), 0) + 1
+    rows = ["**Media record — what was watched" + ("" if pub else " and listened to") + ", in and between eras** "
+            "(YouTube history; a key moment = a video followed within days by a session on the same topic)\n",
+            "| Span | " + ("Estate-topic views" if pub else "Video views / estate-topic views / music plays") + " | Key moments |",
+            "|---|---|---|"]
+    for k, x in (m.get("buckets") or {}).items():
+        v = f"{x.get('estate_views', 0)}" if pub else f"{x.get('views', 0)} / {x.get('estate_views', 0)} / {x.get('music_listens', 0)}"
+        rows.append(f"| {_bucket_label(k)} | {v} | {per.get(k, 0)} |")
+    return "\n".join(rows) + "\n"
+
+
+_REDACT = [(re.compile(r"\bt480\b", re.I), "the workstation"), (re.compile(r"\boptimus\b", re.I), "the desktop"),
+           (re.compile(r"\b(asus|vivobook)\b", re.I), "the laptop"),
+           (re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "[address]"),
+           (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), "[email]"),
+           (re.compile(r"\b[A-Za-z]:\\[^\s\"'`|)\]]*"), "[path]"), (re.compile(r"\bnsdha\b", re.I), "[user]"),
+           (re.compile(r"\btail(?:scale|net)\b", re.I), "the private network")]
+
+
+def redact_public(x):
+    """T-057: the public SAD names roles, not machines; no addresses, paths, emails (mirrors lib/audience.mjs)."""
+    if isinstance(x, str):
+        for r, to in _REDACT:
+            x = r.sub(to, x)
+        return x
+    if isinstance(x, list):
+        return [redact_public(v) for v in x]
+    if isinstance(x, tuple):
+        return tuple(redact_public(v) for v in x)
+    if isinstance(x, dict):
+        return {redact_public(k) if isinstance(k, str) else k: redact_public(v) for k, v in x.items()}
+    return x
+
+
+def estate_record(est: dict, now: str | None = None) -> dict:
+    """T-056: what the V3.2 book reads — the era records + the git genesis and repo line, counts,
+    dates and repo names only (no paths, no session ids). Written beside the lineage files."""
+    g = est.get("genesis") or {}
+    nodes = {r.get("key"): r for r in g.get("repos") or [] if r.get("key")}
+    shared = {}
+    for e in g.get("edges") or []:
+        if nodes.get(e.get("to"), {}).get("parent") == e.get("from"):
+            shared[e["to"]] = e.get("shared_files", 0)
+    spine = [{"key": k, "first": nodes[k].get("first"), "last": nodes[k].get("last"),
+              "commits": nodes[k].get("commits", 0), "parent": nodes[k].get("parent"),
+              "parent_shared_files": shared.get(k, 0)} for k in g.get("spine") or [] if k in nodes]
+    return {"schema": "longview.estate-record/1",
+            "written": now or _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "eras": [{"era_id": e.get("era_id"), "title": e.get("title"), "date_span": e.get("date_span")}
+                     for e in est.get("eras") or []],
+            "records": est.get("records") or {},
+            "genesis": {"genesis": g.get("genesis"), "spine": spine, "commits_by_era": g.get("commits_by_era") or {},
+                        "edges": len(g.get("edges") or []), "gaps": g.get("gaps") or [],
+                        "other_chats": g.get("other_chats") or {}}}
+
+
+def write_estate_record(est: dict, workspace_dir: Path) -> Path:
+    out = Path(workspace_dir) / "longview" / "lineage" / "estate-record.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(estate_record(est), indent=1, default=str), encoding="utf-8", newline="\n")
+    return out
+
+
+def harvest_genesis(lv: Path, twin: dict, inv: list, quarantined: set, spans: list, trace_fn=None) -> dict:
+    """T-055b: git lineage from the first session to now (togaf_epic_v8_genesis), cached on repo refs."""
+    try:
+        import togaf_epic_v8_genesis as gen
+    except ImportError:  # imported as scripts.togaf_epic_v8_parts
+        from scripts import togaf_epic_v8_genesis as gen
+    seen, repos = set(), []
+    for p in twin.get("code_estate_projects") or []:
+        k = p.get("key") or p.get("name")
+        if p.get("hasGit") and k and k.lower() not in seen:
+            seen.add(k.lower())
+            repos.append({"key": k, "path": p.get("path", "")})
+    for a in gen.archive_repos():
+        if a["key"].lower() not in seen:
+            seen.add(a["key"].lower())
+            repos.append(a)
+    first = gen.first_session(inv, quarantined)
+    if trace_fn is not None:
+        return trace_fn(repos, spans, first)
+    return gen.load_or_trace(Path(lv) / "lineage" / "genesis.json", repos, spans, first)
+
+
 # --------------------------------------------------------------------------- harvest
 def harvest_estate(workspace_dir: Path, home_code: Path | None, backup_root: Path,
                    hosts_file: Path, today: _dt.date | None = None) -> dict:
@@ -160,6 +427,18 @@ def harvest_estate(workspace_dir: Path, home_code: Path | None, backup_root: Pat
         except Exception:
             gaps.append(f"era {e.get('era_id')}: unparseable date_span")
     counts = count_sessions(inv, quarantined, spans)
+    records = era_records(ws, inv, quarantined, spans, eras, twin)
+    genesis = harvest_genesis(lv, twin, inv, quarantined, spans)
+    chats_m, why = read_local_json(home_code / "manifests" / "raw-chat-sources.json") if home_code else (None, "home_code not found")
+    if chats_m is None:
+        gaps.append(f"raw-chat-sources.json: {why}")
+    chats = other_chats(chats_m, spans)
+    genesis["other_chats"] = {k: chats[k] for k in ("earliest_chat", "before", "between", "total")}
+    for era_id, r in records.items():
+        r["code_commits"] = (genesis.get("commits_by_era") or {}).get(era_id, 0)
+        r["other_chats"] = chats["by_era"].get(era_id, 0)
+        r["other_chats_by_tool"] = chats["by_era_tools"].get(era_id, {})
+        r["gaps"] = era_gaps(r)
 
     # tickets: frontmatter only, local files only
     tickets = {"by_status": {}, "authors": {}, "verifiers": {}, "author_ne_verifier": 0, "total": 0, "online_only": 0, "owner_gated": 0}
@@ -239,6 +518,7 @@ def harvest_estate(workspace_dir: Path, home_code: Path | None, backup_root: Pat
 
     return {
         "eras": eras, "spans": [(a, s.isoformat(), e.isoformat()) for a, s, e in spans], "counts": counts,
+        "records": records, "genesis": genesis, "media": media_record(lv),
         "machines": machines, "provenance_generated": prov.get("generated"),
         "ontology": {k: onto.get(k) for k in ("invariants", "process_taxonomy", "v8_cycle_architecture",
                                               "core_services", "factory_assemblies", "deterministic_ci_stages")},
@@ -351,18 +631,107 @@ def _leaf(title, goal, item, kind="v8"):
     return {"title": title, "goal": goal, "kind": kind, "frameworks": [], "item": item}
 
 
+def _spine_nodes(g: dict) -> list:
+    nodes = {n["key"]: n for n in g.get("repos") or []}
+    edge = {(e["from"], e["to"]): e for e in g.get("edges") or []}
+    out = []
+    for k in g.get("spine") or []:
+        n = nodes.get(k, {})
+        par = n.get("parent")
+        out.append({"repo": k, "first_commit": n.get("first"), "last_commit": n.get("last"), "commits": n.get("commits"),
+                    "commits_by_era": n.get("commits_by_era"), "inherits_from": par,
+                    "shared_files_with_parent": (edge.get((par, k)) or {}).get("shared_files") if par else None})
+    return out
+
+
+def genesis_leaves(est: dict) -> list:
+    g = est.get("genesis") or {}
+    if not g.get("repos") and not (g.get("genesis") or {}).get("first_session"):
+        return []
+    repos = sorted((n for n in g.get("repos") or [] if n.get("first")), key=lambda n: n["first"])
+    first = [{"repo": n["key"], "first_commit": n["first"], "commits": n.get("commits")} for n in repos[:5]]
+    return [
+        _leaf("Genesis — the first session and the first commit",
+              "Identify the estate's genesis from the earliest dated evidence: the first recorded agent session (date, "
+              "agent, machine), any earlier AI chat counted outside memo-ray, and the first commits, and say what the "
+              "estate was trying to do at its very start. "
+              "Use only the record; where the record is silent, say so.",
+              {"genesis": g.get("genesis"), "earliest_chat_outside_memoray": g.get("other_chats"),
+               "earliest_repos": first, "gaps": (g.get("gaps") or [])[:12]}),
+        _leaf("Lineage — from genesis to now",
+              "Trace the line from the genesis to today's hub repo by repo: when each began, how many commits it carries "
+              "in each era, and which earlier project it inherits code from (identical files), naming the evidence rule. "
+              "Then name the histories that could not be read and what that leaves unproven.",
+              {"spine": _spine_nodes(g), "copies": sum(1 for n in g.get("repos") or [] if n.get("copy_of")),
+               "repos_read": sum(1 for n in g.get("repos") or [] if n.get("commits") is not None),
+               "repos_total": len(g.get("repos") or []), "edges": len(g.get("edges") or []),
+               "rules": g.get("rules"), "gaps": g.get("gaps")}),
+    ]
+
+
+def genesis_diagram(est: dict) -> str:
+    g = est.get("genesis") or {}
+    spine = _spine_nodes(g)
+    if not spine:
+        return ""
+    ids = {n["repo"]: f"G{i}" for i, n in enumerate(spine, 1)}
+    lines = ["```mermaid", "flowchart TB"]
+    fs = (g.get("genesis") or {}).get("first_session")
+    for n in spine:
+        lines.append(f'  {ids[n["repo"]]}["{_q(n["repo"].rsplit("/", 1)[-1])}<br/>{_q(n.get("first_commit") or "")} .. '
+                     f'{_q(n.get("last_commit") or "")}<br/>{n.get("commits") or 0} commits"]')
+    if fs:
+        lines.append(f'  S0(["first agent session<br/>{_q(fs.get("date", ""))} {_q(fs.get("agent") or "")}"])')
+        after = next((n for n in spine if (n.get("first_commit") or "") >= fs.get("date", "")), None)
+        if after:
+            lines.append(f'  S0 -.->|"sessions begin"| {ids[after["repo"]]}')
+    prev = None
+    for n in spine:
+        par = n.get("inherits_from")
+        if par in ids:
+            lines.append(f'  {ids[par]} -->|"{n.get("shared_files_with_parent") or "?"} files"| {ids[n["repo"]]}')
+        elif prev:
+            lines.append(f'  {ids[prev]} -.->|"next by date"| {ids[n["repo"]]}')
+        prev = n["repo"]
+    lines.append("```")
+    return "\n".join(lines)
+
+
+def genesis_table(est: dict) -> str:
+    g = est.get("genesis") or {}
+    rows = [r for r in g.get("repos") or []]
+    if not rows:
+        return ""
+    edge = {(e["from"], e["to"]): e["shared_files"] for e in g.get("edges") or []}
+    out = ["**Code lineage — every repo, from git alone** (identical source/doc files; copies share a root commit)\n",
+           "| Repo | History | First commit | Last commit | Commits | Authors | Inherits from (files) |",
+           "|---|---|---|---|---|---|---|"]
+    for n in sorted(rows, key=lambda n: (n.get("first") or "9999", n["key"])):
+        par = n.get("parent")
+        inh = f"{par} ({edge.get((par, n['key']), '?')})" if par else ("copy of " + n["copy_of"] if n.get("copy_of") else
+                                                                    ("read via " + n["read_via"] if n.get("read_via") else "—"))
+        if n.get("upstream"):
+            inh = "imported upstream code (not the estate's own line)"
+        out.append(f"| {n['key']} | {n['state']} | {n.get('first') or '—'} | {n.get('last') or '—'} | "
+                   f"{n.get('commits') if n.get('commits') is not None else '—'} | {n.get('authors') if n.get('authors') is not None else '—'} | {inh} |")
+    return "\n".join(out) + "\n"
+
+
 def v8_inventory(est: dict) -> dict:
     by_era = est["counts"]["by_era"]
-    heritage = []
+    heritage = genesis_leaves(est)
     for e in est["eras"]:
         tree = by_era.get(e["era_id"], {})
         heritage.append(_leaf(
             f"{e['era_id']} — {e.get('title', '')}",
             f"Tell the story of {e['era_id']} ({e.get('date_span')}): what was built (its signature organs), "
-            "where its memory lives, and which machines and agents carried the work, using the session counts.",
+            "where its memory lives, and which machines and agents carried the work, using the session counts. "
+            "Then walk its record class by class — sessions, cards, raw sources, code history, audit trail, "
+            "lineage — and for every class the record marks as a gap, say plainly what is missing and why.",
             {"era": e["era_id"], "title": e.get("title"), "date_span": e.get("date_span"),
              "signature_organs": e.get("signature_organs"), "memory_substrates": e.get("memory_substrates"),
-             "sessions_by_machine_agent": tree, "sessions_total": _total(tree)}))
+             "sessions_by_machine_agent": tree, "sessions_total": _total(tree),
+             "record": (est.get("records") or {}).get(e["era_id"])}))
     gap = est["counts"]["between_eras"]
     if gap:
         heritage.append(_leaf("Between the eras",
@@ -441,7 +810,7 @@ def v8_inventory(est: dict) -> dict:
 
 
 def v8_diagrams(est: dict) -> dict:
-    return {"heritage": [heritage_diagram(est)], "estate": [estate_diagram(est)],
+    return {"heritage": [d for d in (genesis_diagram(est), heritage_diagram(est)) if d], "estate": [estate_diagram(est)],
             "dual_brain": [d for d in (assemblies_diagram(est),) if d], "cycle": [cycle_diagram()]}
 
 
