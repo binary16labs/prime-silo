@@ -6,6 +6,7 @@ const { spawnSync } = require("node:child_process");
 const { PROJECT_ROOT, loadPackagingDependency, resolvePackagingDependency } = require("./tooling");
 const { resolveDesktopBuildVersion } = require("./release-version");
 const { buildSelfAwarenessBundle } = require("./build-self-awareness");
+const { useLocalElectronDist } = require("./electron-dist");
 const PACKAGE_JSON_PATH = path.join(PROJECT_ROOT, "package.json");
 const { build, Platform, Arch, DIR_TARGET } = loadPackagingDependency("electron-builder");
 const { serializeToYaml } = loadPackagingDependency("builder-util");
@@ -376,12 +377,19 @@ function createBuildConfig(platformSpec, options) {
   buildConfig.asar = false;
   buildConfig.buildVersion = buildVersion;
   buildConfig.electronVersion = ELECTRON_PACKAGE.version;
-  if (process.platform === platformSpec.preferredHost) {
+  if (
+    useLocalElectronDist({
+      hostPlatform: process.platform,
+      hostArch: process.arch,
+      preferredHost: platformSpec.preferredHost,
+      archs: options.archs
+    })
+  ) {
     buildConfig.electronDist = ELECTRON_DIST_PATH;
   } else {
     delete buildConfig.electronDist;
     warnings.push(
-      `Skipping local Electron dist override while packaging ${platformSpec.label} from ${process.platform}; electron-builder will resolve the target runtime instead.`
+      `Skipping local Electron dist override while packaging ${platformSpec.label} (${options.archs.join(", ")}) from ${process.platform}-${process.arch}; electron-builder will resolve the target runtime instead.`
     );
   }
   buildConfig.extraMetadata = {

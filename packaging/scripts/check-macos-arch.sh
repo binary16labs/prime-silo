@@ -11,6 +11,7 @@ bins=()
 while IFS= read -r f; do bins+=("$f"); done < <(find "$dir" -path '*.app/Contents/MacOS/*' -type f 2>/dev/null)
 if [ ${#bins[@]} -eq 0 ]; then
   tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
   found_zip=0
   for z in "$dir"/*.zip; do
     [ -f "$z" ] || continue
