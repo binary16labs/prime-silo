@@ -917,7 +917,8 @@ async function ingestBatch(batch, { deepSynthesis = config.DEEP_SYNTHESIS } = {}
       files: batch,
       run_id: runId,
       deep_synthesis: deepSynthesis,
-      model: config.INGEST_MODEL
+      model: config.INGEST_MODEL,
+      background: true // T-050 F3: 202 at once; the task record below is the only truth
     })
   }).catch(() => null); // connection death ≠ ingest death — the task record decides
 

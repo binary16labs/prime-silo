@@ -11,9 +11,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
+import anyio
 import httpx
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 from ..core.event_bus import event_bus
@@ -157,6 +158,10 @@ class IngestRequest(BaseModel):
     model: Optional[str] = None  # Optional model override for synthesis
     use_docling: bool = True  # Enable structured extraction (Docling)
     do_ocr: bool = False  # Enable OCR during extraction
+    # T-050 F3: reply 202 + task id at once and run in the background; the client follows
+    # /api/tasks. A long ingest never holds an HTTP request open (client read timeouts reset
+    # connections, which is how RC6 lost the listener).
+    background: bool = False
 
 
 class QueryRequest(BaseModel):
@@ -331,7 +336,7 @@ async def graph_upsert(request: GraphUpsertRequest):
 
 
 @router.post("/rag/ingest")
-async def ingest_files(request: IngestRequest):
+async def ingest_files(request: IngestRequest, background_tasks: BackgroundTasks):
     """Ingest files from data_in into ChromaDB using structured extraction (Docling)."""
     run_id = request.run_id or str(uuid.uuid4())
     # A8: pin the run's primary model so every downstream call in this run —
@@ -344,7 +349,24 @@ async def ingest_files(request: IngestRequest):
 
         set_run_model_affinity(run_id, request.model)
     task_manager.create_task(request.workspace, "rag_ingest", task_id=run_id)
+    if request.background:
+        background_tasks.add_task(_ingest_run_background, request, run_id)
+        return JSONResponse(
+            status_code=202,
+            content={"status": "accepted", "task_id": run_id, "run_id": run_id},
+        )
+    return await _ingest_run(request, run_id)
 
+
+async def _ingest_run_background(request: IngestRequest, run_id: str) -> None:
+    """T-050 F3: the 202 path. _ingest_run records every outcome on the task itself."""
+    try:
+        await _ingest_run(request, run_id)
+    except Exception as e:  # noqa: BLE001 - already on the task record; keep the server up
+        logger.error("Background ingest %s ended with an error: %s", run_id, e)
+
+
+async def _ingest_run(request: IngestRequest, run_id: str):
     try:
         track_workflow_start(run_id, "rag_ingest", request.workspace, inputs=request.files or [])
         task_manager.add_aer_entry(
@@ -497,13 +519,15 @@ async def ingest_files(request: IngestRequest):
                 # T-050 F1: skip a file whose exact content is already indexed (no clear,
                 # no re-extract, no re-embed). deep_synthesis needs the text, so it never skips.
                 try:
-                    content_sha = file_content_sha256(file_path)
+                    content_sha = await anyio.to_thread.run_sync(file_content_sha256, file_path)
                 except OSError:
                     content_sha = ""
                 if (
                     not request.force
                     and not request.deep_synthesis
-                    and unchanged_in_index(collection, file_path.name, content_sha, embed_model)
+                    and await anyio.to_thread.run_sync(
+                        unchanged_in_index, collection, file_path.name, content_sha, embed_model
+                    )
                 ):
                     logger.info(f"Unchanged since last ingest, skipping {file_path.name} (T-050)")
                     unchanged_files += 1
@@ -524,7 +548,7 @@ async def ingest_files(request: IngestRequest):
                     )
                 except Exception:
                     pass
-                text = extract_structured_text(file_path)
+                text = await anyio.to_thread.run_sync(extract_structured_text, file_path)
                 print(
                     f"DEBUG: Extracted {len(text)} chars from {file_path.name}. Preview: {text[:100]}..."
                 )
@@ -559,7 +583,9 @@ async def ingest_files(request: IngestRequest):
                         logger.info(
                             f"Clearing old vectors for {file_path.name} to ensure fresh ingestion."
                         )
-                        collection.delete(where={"source": file_path.name})
+                        await anyio.to_thread.run_sync(
+                            lambda: collection.delete(where={"source": file_path.name})
+                        )
 
                         # 2. UPLOAD in batches
                         batch_size = request.batch_size or 500
@@ -579,8 +605,12 @@ async def ingest_files(request: IngestRequest):
                                 }
                                 for j in range(i, i + len(batch_chunks))
                             ]
-                            collection.add(
-                                documents=batch_chunks, metadatas=batch_metadatas, ids=batch_ids
+                            await anyio.to_thread.run_sync(
+                                lambda: collection.add(
+                                    documents=batch_chunks,
+                                    metadatas=batch_metadatas,
+                                    ids=batch_ids,
+                                )
                             )
                     except Exception as index_e:
                         # An indexing failure means the file produced NO retrievable
