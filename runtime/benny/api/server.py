@@ -165,6 +165,14 @@ async def lifespan(app: FastAPI):
 
     yield
     # Shutdown: Clean up
+    try:
+        from .rag_routes import cancel_active_ingests
+
+        cancelled = cancel_active_ingests()
+        if cancelled:
+            print(f"Cancelled {len(cancelled)} active ingest run(s) on shutdown")
+    except Exception as exc:
+        print(f"⚠ Could not cancel active ingests on shutdown: {exc}")
     print("Neo4j driver closed")
 
 

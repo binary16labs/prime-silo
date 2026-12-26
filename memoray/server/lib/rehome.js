@@ -127,25 +127,83 @@ function decideAntigravityHome({ existing, sessionPath, transcriptPath }) {
   return fileBytes(transcriptPath) > have ? "rehome" : "skip-copy";
 }
 
+/** Add or update a Claude Session entity inside the in-memory homes index (oldest first). */
+function recordClaudeHome(homes, session) {
+  if (!homes || !session || session.type !== "Session" || session.agent !== "Claude") return;
+  const key = session.metadata && session.metadata.logSessionId;
+  if (!key) return;
+  const list = (homes.get(key) || []).filter((e) => e.id !== session.id);
+  list.push(session);
+  list.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0) || (a.id < b.id ? -1 : 1));
+  homes.set(key, list);
+}
+
 /**
- * Remove every event entity under a session (not the session itself) so the new home is parsed
- * once, cleanly. Walks children_ids; only removes entities of the session's own agent that are
- * not Sessions. Returns the number removed. `onRemoved(id)` lets the store drop them from cache.
+ * Remove every event entity owned by a session (not the session itself) so the new home is parsed
+ * once, cleanly. Walks children_ids; only removes non-Session entities of the same agent whose
+ * parent_id chain leads back to sessionId. Returns the number removed. `onRemoved(id)` lets the
+ * store drop them from cache. `opts.keepIds` skips any entity ids to retain (e.g. just parsed).
  */
-function replaceEvents(entitiesDir, sessionId, onRemoved) {
+function replaceEvents(entitiesDir, sessionId, onRemoved, opts = {}) {
   const session = readEntity(entitiesDir, sessionId);
   if (!session) return 0;
+  const keepIds = opts && opts.keepIds ? opts.keepIds : null;
+  const ownerCache = new Map([[sessionId, true]]);
+  const entityCache = new Map();
+
+  const loadCached = (id) => {
+    if (entityCache.has(id)) return entityCache.get(id);
+    const e = readEntity(entitiesDir, id);
+    entityCache.set(id, e);
+    return e;
+  };
+
+  const isOwned = (id) => {
+    if (ownerCache.has(id)) return ownerCache.get(id);
+    const trail = [];
+    const localSeen = new Set();
+    let curId = id;
+    let owned = false;
+    while (curId) {
+      if (ownerCache.has(curId)) {
+        owned = ownerCache.get(curId) === true;
+        break;
+      }
+      if (localSeen.has(curId)) break;
+      localSeen.add(curId);
+      const node = loadCached(curId);
+      if (
+        !node ||
+        node.type === "Session" ||
+        (session.agent && node.agent && node.agent !== session.agent)
+      ) {
+        owned = false;
+        break;
+      }
+      trail.push(curId);
+      curId = node.parent_id || null;
+    }
+    for (const tid of trail) ownerCache.set(tid, owned);
+    if (!ownerCache.has(id)) ownerCache.set(id, false);
+    return owned;
+  };
+
   const seen = new Set([sessionId]);
   const queue = [...(session.children_ids || [])];
-  let removed = 0;
+  const toRemove = [];
   while (queue.length) {
     const id = queue.shift();
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    const e = readEntity(entitiesDir, id);
-    if (!e || e.type === "Session" || (session.agent && e.agent && e.agent !== session.agent))
-      continue;
+    if (!isOwned(id)) continue;
+    const e = loadCached(id);
     for (const c of e.children_ids || []) queue.push(c);
+    if (keepIds && keepIds.has(id)) continue;
+    toRemove.push(id);
+  }
+
+  let removed = 0;
+  for (const id of toRemove) {
     try {
       fs.unlinkSync(path.join(entitiesDir, `${id}.json`));
       removed++;
@@ -169,6 +227,7 @@ module.exports = {
   fileBytes,
   peekClaudeSessionId,
   claudeHomesIndex,
+  recordClaudeHome,
   decideClaudeHome,
   decideAntigravityHome,
   replaceEvents,

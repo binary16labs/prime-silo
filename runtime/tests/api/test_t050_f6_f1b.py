@@ -511,6 +511,32 @@ def test_dimension_change_keeps_the_old_index_aside():
     gkc.assert_called_once_with(client, "knowledge")
 
 
+def test_get_knowledge_collection_conflict_archives_instead_of_deleting():
+    client, existing, fresh = MagicMock(), MagicMock(), MagicMock()
+    err = ValueError("Embedding function conflict: persisted: default")
+    client.get_or_create_collection.side_effect = [err, fresh]
+    client.get_collection.return_value = existing
+    out = knowledge.get_knowledge_collection(client, "knowledge")
+    assert out is fresh
+    client.delete_collection.assert_not_called()
+    existing.modify.assert_called_once()
+    assert existing.modify.call_args.kwargs["name"].startswith("knowledge__prev_")
+
+
+def test_get_knowledge_collection_conflict_refuses_409_when_archive_fails():
+    from fastapi import HTTPException
+
+    client = MagicMock()
+    client.get_or_create_collection.side_effect = ValueError(
+        "Embedding function conflict: persisted: default"
+    )
+    client.get_collection.side_effect = RuntimeError("cannot open")
+    with pytest.raises(HTTPException) as exc_info:
+        knowledge.get_knowledge_collection(client, "knowledge")
+    assert exc_info.value.status_code == 409
+    client.delete_collection.assert_not_called()
+
+
 def test_archived_name_fits_chroma_limits():
     name = knowledge.archived_collection_name("notebook_" + "x" * 80)
     assert 3 <= len(name) <= 63 and "__prev_" in name

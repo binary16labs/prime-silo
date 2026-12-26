@@ -41,6 +41,8 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+_BACKGROUND_JOBS: set = set()  # strong refs so background tasks are not garbage-collected
+
 # Consecutive connectivity failures before the ingest loop stops trusting the
 # LLM host. Grinding through every remaining document when the host is down
 # just re-floods it with abandoned calls (2026-07-15 LM Studio incident).
@@ -359,11 +361,45 @@ async def ingest_files(request: IngestRequest, background_tasks: BackgroundTasks
 
 
 async def _ingest_run_background(request: IngestRequest, run_id: str) -> None:
-    """T-050 F3: the 202 path. _ingest_run records every outcome on the task itself."""
+    """T-050 F3 / T-511 H4: the 202 path with guaranteed terminal task status."""
+    cur = asyncio.current_task()
+    if cur is not None:
+        _BACKGROUND_JOBS.add(cur)
     try:
         await _ingest_run(request, run_id)
-    except Exception as e:  # noqa: BLE001 - already on the task record; keep the server up
+    except asyncio.CancelledError:
+        task_manager.update_task(
+            run_id, status="cancelled", message="Background ingest cancelled"
+        )
+        raise
+    except HTTPException as e:
+        detail = e.detail if isinstance(e.detail, str) else str(e.detail)
+        task_manager.update_task(run_id, status="failed", message=detail)
+        logger.error("Background ingest %s ended with HTTP %s: %s", run_id, e.status_code, detail)
+    except Exception as e:  # noqa: BLE001 - record failure on task; keep the server up
+        task_manager.update_task(run_id, status="failed", message=str(e))
         logger.error("Background ingest %s ended with an error: %s", run_id, e)
+    except BaseException as e:
+        msg = str(e) or type(e).__name__
+        task_manager.update_task(run_id, status="failed", message=msg)
+        logger.error("Background ingest %s aborted: %s", run_id, msg)
+        raise
+    finally:
+        if cur is not None:
+            _BACKGROUND_JOBS.discard(cur)
+
+
+def cancel_active_ingests() -> List[str]:
+    """T-511 H4: cancel all active ingest runs and tracked background tasks."""
+    cancelled_ids = ingest_registry.cancel_all()
+    try:
+        current = asyncio.current_task()
+    except RuntimeError:
+        current = None
+    for job in list(_BACKGROUND_JOBS):
+        if not job.done() and job is not current:
+            job.cancel()
+    return cancelled_ids
 
 
 async def _ingest_run(request: IngestRequest, run_id: str):
@@ -939,11 +975,24 @@ async def _ingest_run(request: IngestRequest, run_id: str):
             "docs_total": len(file_paths),
         }
 
-    except HTTPException:
+    except asyncio.CancelledError:
+        msg = "Ingestion cancelled"
+        task_manager.update_task(run_id, status="cancelled", message=msg)
+        try:
+            track_workflow_fail(run_id, "rag_ingest", request.workspace, msg)
+        except Exception:
+            pass
+        raise
+    except HTTPException as e:
+        detail = e.detail if isinstance(e.detail, str) else str(e.detail)
+        task_manager.update_task(run_id, status="failed", message=detail)
         raise
     except Exception as e:
         task_manager.update_task(run_id, status="failed", message=str(e))
         raise HTTPException(500, f"Ingestion failed: {str(e)}")
+    except BaseException as e:
+        task_manager.update_task(run_id, status="failed", message=str(e) or type(e).__name__)
+        raise
     finally:
         # However the run ended — success, cancel, breaker, crash — it must
         # leave the active list, or /rag/ingest/active would report ghosts.
@@ -1750,9 +1799,6 @@ async def adaptive_rag_query(request: AdaptiveRAGRequest, response: Response):
         )
     except Exception as e:
         raise HTTPException(500, f"Adaptive RAG failed: {str(e)}")
-
-
-_BACKGROUND_JOBS: set = set()  # strong refs so background tasks are not garbage-collected
 
 
 @router.post("/rag/correlate")

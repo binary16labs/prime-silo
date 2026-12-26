@@ -11,7 +11,9 @@ const rehome = require("../lib/rehome");
 
 function getAntigravityDirs() {
   if (process.env.MEM0RAY_ANTIGRAVITY_DIR) {
-    return [process.env.MEM0RAY_ANTIGRAVITY_DIR];
+    return process.env.MEM0RAY_ANTIGRAVITY_DIR.split(";")
+      .map((p) => p.trim())
+      .filter(Boolean);
   }
   return config.ANTIGRAVITY_BRAIN_DIRS || [];
 }
@@ -34,18 +36,30 @@ function saveIndex(index) {
   fs.writeFileSync(INDEX_FILE, JSON.stringify(index, null, 2));
 }
 
-function saveEntity(entity, overwrite = false) {
+function saveEntity(entity, overwrite = false, { deferTouch = false } = {}) {
   const file = path.join(ENTITIES_DIR, `${entity.id}.json`);
-  if (!overwrite && fs.existsSync(file)) return;
+  const existed = fs.existsSync(file);
+  if (!overwrite && existed) return false;
   fs.writeFileSync(file, JSON.stringify(entity, null, 2));
-  store.recordTouched(entity.id);
+  if (!deferTouch) store.recordTouched(entity.id);
+  return !existed;
+}
+
+function rollbackCreated(ids) {
+  for (const id of ids || []) {
+    try {
+      fs.unlinkSync(path.join(ENTITIES_DIR, `${id}.json`));
+    } catch {
+      /* already gone */
+    }
+  }
 }
 
 function hash(str) {
   return crypto.createHash("md5").update(str).digest("hex");
 }
 
-function updateParentChild(parentId, childId) {
+function updateParentChild(parentId, childId, { deferTouch = false } = {}) {
   if (parentId === childId) return;
   const parentFile = path.join(ENTITIES_DIR, `${parentId}.json`);
   if (!fs.existsSync(parentFile)) return;
@@ -53,7 +67,7 @@ function updateParentChild(parentId, childId) {
   if (!parent.children_ids) parent.children_ids = [];
   if (!parent.children_ids.includes(childId)) {
     parent.children_ids.push(childId);
-    saveEntity(parent, true); // Force overwrite for parent update
+    saveEntity(parent, true, { deferTouch }); // Force overwrite for parent update
   }
 }
 
@@ -85,146 +99,184 @@ function extractTranscriptTitle(filePath) {
   return null;
 }
 
-async function parseTranscript(filePath, sessionUUID) {
+async function parseTranscript(
+  filePath,
+  sessionUUID,
+  { deferSessionAttach = false, createdIds = [] } = {}
+) {
   const fileStream = fs.createReadStream(filePath);
   const rl = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
+  let streamError = null;
+  fileStream.on("error", (err) => {
+    streamError = err;
+    rl.close();
+  });
   let lastNodeId = sessionUUID;
   let nodesProcessed = 0;
   let tokens = 0;
   let projectName = null;
   let lineIndex = 0;
+  let validLines = 0;
+  let parseErrors = 0;
+  const rootChildren = [];
 
-  for await (const line of rl) {
-    if (!line.trim()) continue;
-    lineIndex++;
-    try {
-      const entry = JSON.parse(line);
-      const id = hash(filePath + lineIndex);
+  const attachEvent = (entity, parentId) => {
+    const created = saveEntity(entity, false, { deferTouch: deferSessionAttach });
+    if (created) createdIds.push(entity.id);
+    if (deferSessionAttach && parentId === sessionUUID) {
+      if (!rootChildren.includes(entity.id)) rootChildren.push(entity.id);
+    } else {
+      updateParentChild(parentId, entity.id, { deferTouch: deferSessionAttach });
+    }
+  };
 
-      if (entry.usage) tokens += (entry.usage.input_tokens || 0) + (entry.usage.output_tokens || 0);
-      if (entry.tokens) tokens += entry.tokens;
-      if (!projectName) {
-        if (entry.workspaceUris && entry.workspaceUris.length > 0) {
-          projectName = path.basename(entry.workspaceUris[0].replace("file:///", ""));
-        } else if (entry.content) {
-          const cwdMatch = entry.content.match(/CWD:\s*([^\r\n]+)/);
-          if (cwdMatch) {
-            const cwdPath = cwdMatch[1].trim().replace(/^['"]|['"]$/g, "");
-            projectName = path.basename(cwdPath.replace(/\\/g, "/"));
+  try {
+    for await (const line of rl) {
+      if (!line.trim()) continue;
+      lineIndex++;
+      try {
+        const entry = JSON.parse(line);
+        validLines++;
+        const id = hash(filePath + lineIndex);
+
+        if (entry.usage)
+          tokens += (entry.usage.input_tokens || 0) + (entry.usage.output_tokens || 0);
+        if (entry.tokens) tokens += entry.tokens;
+        if (!projectName) {
+          if (entry.workspaceUris && entry.workspaceUris.length > 0) {
+            projectName = path.basename(entry.workspaceUris[0].replace("file:///", ""));
+          } else if (entry.content) {
+            const cwdMatch = entry.content.match(/CWD:\s*([^\r\n]+)/);
+            if (cwdMatch) {
+              const cwdPath = cwdMatch[1].trim().replace(/^['"]|['"]$/g, "");
+              projectName = path.basename(cwdPath.replace(/\\/g, "/"));
+            }
           }
         }
-      }
 
-      const timestamp = new Date(entry.created_at || entry.timestamp || Date.now()).getTime();
+        const timestamp = new Date(entry.created_at || entry.timestamp || Date.now()).getTime();
 
-      if (entry.type === "USER_INPUT") {
-        const content = (entry.content || "").replace(/<[^>]+>/g, "").trim();
-        saveEntity({
-          id,
-          type: "User Input",
-          agent: "Antigravity",
-          timestamp,
-          content,
-          metadata: { stepIndex: entry.step_index, status: entry.status },
-          parent_id: lastNodeId,
-          children_ids: []
-        });
-        updateParentChild(lastNodeId, id);
-        lastNodeId = id;
-        nodesProcessed++;
-      } else if (entry.type === "PLANNER_RESPONSE") {
-        const content = (entry.thinking || entry.content || "").substring(0, 2000);
-        saveEntity({
-          id,
-          type: "Thought",
-          agent: "Antigravity",
-          timestamp,
-          content,
-          metadata: { stepIndex: entry.step_index, status: entry.status },
-          parent_id: lastNodeId,
-          children_ids: []
-        });
-        updateParentChild(lastNodeId, id);
-        lastNodeId = id;
-        nodesProcessed++;
-
-        if (entry.tool_calls && entry.tool_calls.length > 0) {
-          for (let ti = 0; ti < entry.tool_calls.length; ti++) {
-            const tool = entry.tool_calls[ti];
-            const toolId = hash(filePath + lineIndex + "tool" + ti);
-
-            let toolFileName = null;
-            let toolFilePath = null;
-            let rawPath =
-              tool.TargetFile ||
-              tool.file_path ||
-              tool.AbsolutePath ||
-              tool.CommandLine ||
-              (tool.args &&
-                (tool.args.TargetFile ||
-                  tool.args.AbsolutePath ||
-                  tool.args.DirectoryPath ||
-                  tool.args.Url));
-            if (typeof rawPath === "string") {
-              rawPath = rawPath.trim().replace(/^["']|["']$/g, "");
-              toolFilePath = rawPath;
-              toolFileName = path.basename(rawPath.replace(/\\/g, "/"));
-            }
-
-            saveEntity({
-              id: toolId,
-              type: "Tool Call",
+        if (entry.type === "USER_INPUT") {
+          const content = (entry.content || "").replace(/<[^>]+>/g, "").trim();
+          attachEvent(
+            {
+              id,
+              type: "User Input",
               agent: "Antigravity",
               timestamp,
-              content: JSON.stringify(tool, null, 2).substring(0, 1500),
-              metadata: {
-                toolName: tool.toolSummary || tool.name || "unknown",
-                fileName: toolFileName,
-                filePath: toolFilePath
-              },
+              content,
+              metadata: { stepIndex: entry.step_index, status: entry.status },
               parent_id: lastNodeId,
               children_ids: []
-            });
-            updateParentChild(lastNodeId, toolId);
-            lastNodeId = toolId;
-            nodesProcessed++;
+            },
+            lastNodeId
+          );
+          lastNodeId = id;
+          nodesProcessed++;
+        } else if (entry.type === "PLANNER_RESPONSE") {
+          const content = (entry.thinking || entry.content || "").substring(0, 2000);
+          attachEvent(
+            {
+              id,
+              type: "Thought",
+              agent: "Antigravity",
+              timestamp,
+              content,
+              metadata: { stepIndex: entry.step_index, status: entry.status },
+              parent_id: lastNodeId,
+              children_ids: []
+            },
+            lastNodeId
+          );
+          lastNodeId = id;
+          nodesProcessed++;
+
+          if (entry.tool_calls && entry.tool_calls.length > 0) {
+            for (let ti = 0; ti < entry.tool_calls.length; ti++) {
+              const tool = entry.tool_calls[ti];
+              const toolId = hash(filePath + lineIndex + "tool" + ti);
+
+              let toolFileName = null;
+              let toolFilePath = null;
+              let rawPath =
+                tool.TargetFile ||
+                tool.file_path ||
+                tool.AbsolutePath ||
+                tool.CommandLine ||
+                (tool.args &&
+                  (tool.args.TargetFile ||
+                    tool.args.AbsolutePath ||
+                    tool.args.DirectoryPath ||
+                    tool.args.Url));
+              if (typeof rawPath === "string") {
+                rawPath = rawPath.trim().replace(/^["']|["']$/g, "");
+                toolFilePath = rawPath;
+                toolFileName = path.basename(rawPath.replace(/\\/g, "/"));
+              }
+
+              attachEvent(
+                {
+                  id: toolId,
+                  type: "Tool Call",
+                  agent: "Antigravity",
+                  timestamp,
+                  content: JSON.stringify(tool, null, 2).substring(0, 1500),
+                  metadata: {
+                    toolName: tool.toolSummary || tool.name || "unknown",
+                    fileName: toolFileName,
+                    filePath: toolFilePath
+                  },
+                  parent_id: lastNodeId,
+                  children_ids: []
+                },
+                lastNodeId
+              );
+              lastNodeId = toolId;
+              nodesProcessed++;
+            }
           }
+        } else if (
+          [
+            "LIST_DIRECTORY",
+            "VIEW_FILE",
+            "CODE_ACTION",
+            "RUN_COMMAND",
+            "GREP_SEARCH",
+            "SEARCH_WEB",
+            "INVOKE_SUBAGENT",
+            "GENERIC",
+            "ERROR_MESSAGE"
+          ].includes(entry.type) ||
+          entry.type.endsWith("_MESSAGE") ||
+          entry.type === "TOOL_RESULT"
+        ) {
+          const content = (entry.content || "").substring(0, 2000);
+          attachEvent(
+            {
+              id,
+              type: "Tool Result",
+              agent: "Antigravity",
+              timestamp,
+              content,
+              metadata: { stepIndex: entry.step_index, status: entry.status },
+              parent_id: lastNodeId,
+              children_ids: []
+            },
+            lastNodeId
+          );
+          lastNodeId = id;
+          nodesProcessed++;
         }
-      } else if (
-        [
-          "LIST_DIRECTORY",
-          "VIEW_FILE",
-          "CODE_ACTION",
-          "RUN_COMMAND",
-          "GREP_SEARCH",
-          "SEARCH_WEB",
-          "INVOKE_SUBAGENT",
-          "GENERIC",
-          "ERROR_MESSAGE"
-        ].includes(entry.type) ||
-        entry.type.endsWith("_MESSAGE") ||
-        entry.type === "TOOL_RESULT"
-      ) {
-        const content = (entry.content || "").substring(0, 2000);
-        saveEntity({
-          id,
-          type: "Tool Result",
-          agent: "Antigravity",
-          timestamp,
-          content,
-          metadata: { stepIndex: entry.step_index, status: entry.status },
-          parent_id: lastNodeId,
-          children_ids: []
-        });
-        updateParentChild(lastNodeId, id);
-        lastNodeId = id;
-        nodesProcessed++;
+      } catch {
+        parseErrors++;
       }
-    } catch (e) {
-      /* skip */
     }
+  } finally {
+    rl.close();
+    fileStream.destroy();
   }
-  return { nodesProcessed, tokens, projectName };
+  if (streamError) throw streamError;
+  return { nodesProcessed, tokens, projectName, rootChildren, createdIds, validLines, parseErrors };
 }
 
 function parseArtifacts(sessionDir, sessionUUID, lastSyncTime) {
@@ -323,14 +375,6 @@ async function syncAntigravity() {
       });
       if (agHome === "skip-copy") continue;
       const rehomed = agHome === "rehome";
-      if (rehomed) {
-        const replaced = rehome.replaceEvents(ENTITIES_DIR, sessionUUID, (id) =>
-          store.recordTouched(id)
-        );
-        console.log(
-          `[Antigravity Sync] Re-home ${sessionFolder.substring(0, 8)}: a bigger copy was found; ${replaced} old events replaced`
-        );
-      }
 
       let isNew = !index.sessions.includes(sessionUUID) || !fs.existsSync(existingFile);
       let tStats;
@@ -344,31 +388,73 @@ async function syncAntigravity() {
             tStats.mtimeMs > (index.antigravity_last_sync_timestamp || 0) - SYNC_BUFFER_MS ||
             !fs.existsSync(existingFile);
         } catch {
-          /* skip */
+          if (rehomed) continue;
         }
+      } else if (rehomed) {
+        continue;
       }
 
       if (shouldParseTranscript || isNew) {
+        // T-511 / H6: parse the new copy BEFORE removing old events or advancing transcriptBytes.
+        const createdIds = [];
+        let result = {
+          nodesProcessed: 0,
+          tokens: 0,
+          projectName: null,
+          rootChildren: [],
+          createdIds,
+          validLines: 0,
+          parseErrors: 0
+        };
+        if (shouldParseTranscript) {
+          console.log(`[Antigravity Sync] Parsing transcript: ${sessionFolder.substring(0, 8)}`);
+          try {
+            result = await parseTranscript(transcriptPath, sessionUUID, {
+              deferSessionAttach: true,
+              createdIds
+            });
+          } catch (err) {
+            rollbackCreated(createdIds);
+            console.warn(
+              `[Antigravity Sync] Failed to parse transcript ${sessionFolder.substring(0, 8)}: ${err.message}`
+            );
+            continue;
+          }
+          if (
+            rehomed &&
+            result.nodesProcessed === 0 &&
+            ((existingEntity && (existingEntity.children_ids || []).length > 0) ||
+              result.parseErrors > 0)
+          ) {
+            rollbackCreated(createdIds);
+            console.warn(
+              `[Antigravity Sync] Re-home ${sessionFolder.substring(0, 8)} aborted: new copy produced 0 events; keeping old home`
+            );
+            continue;
+          }
+        }
+
+        if (rehomed) {
+          const replaced = rehome.replaceEvents(
+            ENTITIES_DIR,
+            sessionUUID,
+            (id) => store.recordTouched(id),
+            { keepIds: new Set(createdIds) }
+          );
+          console.log(
+            `[Antigravity Sync] Re-home ${sessionFolder.substring(0, 8)}: a bigger copy was found; ${replaced} old events replaced`
+          );
+        }
+
         const title = fs.existsSync(transcriptPath)
           ? extractTranscriptTitle(transcriptPath) || `Antigravity ${sessionFolder.substring(0, 8)}`
           : `Antigravity ${sessionFolder.substring(0, 8)}`;
 
-        let existingSession = { children_ids: [], metadata: {} };
-        const existingFile = path.join(ENTITIES_DIR, `${sessionUUID}.json`);
-        if (fs.existsSync(existingFile)) {
-          try {
-            existingSession = JSON.parse(fs.readFileSync(existingFile, "utf-8"));
-          } catch {
-            /* ignore */
-          }
-        }
-
-        let sessionTimestamp = stat.mtimeMs;
-        if (fs.existsSync(transcriptPath)) {
-          try {
-            sessionTimestamp = fs.statSync(transcriptPath).mtimeMs;
-          } catch {}
-        }
+        const existingSession = existingEntity || { children_ids: [], metadata: {} };
+        const sessionTimestamp = tStats ? tStats.mtimeMs : stat.mtimeMs;
+        const finalChildren = rehomed
+          ? result.rootChildren
+          : Array.from(new Set([...(existingSession.children_ids || []), ...result.rootChildren]));
 
         saveEntity(
           {
@@ -382,6 +468,8 @@ async function syncAntigravity() {
               sessionPath,
               transcriptPath,
               transcriptBytes: rehome.fileBytes(transcriptPath),
+              ...(result.projectName ? { project: result.projectName } : {}),
+              ...(result.tokens ? { tokens: result.tokens } : {}),
               ...(rehomed
                 ? {
                     homes: rehome.withHome(
@@ -392,29 +480,15 @@ async function syncAntigravity() {
                 : {})
             },
             parent_id: null,
-            children_ids: rehomed ? [] : existingSession.children_ids || []
+            children_ids: finalChildren
           },
           true
-        ); // Force overwrite for session initialization
+        ); // Commit session only after parse succeeds
+        for (const id of createdIds) store.recordTouched(id);
+        totalNodes += result.nodesProcessed;
 
         if (isNew) {
           index.sessions.push(sessionUUID);
-        }
-
-        let result = { nodesProcessed: 0, tokens: 0, projectName: null };
-        if (shouldParseTranscript) {
-          console.log(`[Antigravity Sync] Parsing transcript: ${sessionFolder.substring(0, 8)}`);
-          result = await parseTranscript(transcriptPath, sessionUUID);
-          totalNodes += result.nodesProcessed;
-        }
-
-        // Update session metadata with parsed tokens and project name
-        const sessionFile = path.join(ENTITIES_DIR, `${sessionUUID}.json`);
-        if (fs.existsSync(sessionFile)) {
-          const sessionEntity = JSON.parse(fs.readFileSync(sessionFile, "utf-8"));
-          if (result.projectName) sessionEntity.metadata.project = result.projectName;
-          if (result.tokens) sessionEntity.metadata.tokens = result.tokens;
-          saveEntity(sessionEntity, true); // Force overwrite for session updates
         }
       }
 

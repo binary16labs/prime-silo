@@ -44,11 +44,23 @@ function saveIndex(index) {
   fs.writeFileSync(INDEX_FILE, JSON.stringify(index, null, 2));
 }
 
-function saveEntity(entity, overwrite = false) {
+function saveEntity(entity, overwrite = false, { deferTouch = false } = {}) {
   const file = path.join(ENTITIES_DIR, `${entity.id}.json`);
-  if (!overwrite && fs.existsSync(file)) return;
+  const existed = fs.existsSync(file);
+  if (!overwrite && existed) return false;
   fs.writeFileSync(file, JSON.stringify(entity, null, 2));
-  store.recordTouched(entity.id);
+  if (!deferTouch) store.recordTouched(entity.id);
+  return !existed;
+}
+
+function rollbackCreated(ids) {
+  for (const id of ids || []) {
+    try {
+      fs.unlinkSync(path.join(ENTITIES_DIR, `${id}.json`));
+    } catch {
+      /* already gone */
+    }
+  }
 }
 
 function hash(str) {
@@ -63,7 +75,7 @@ function readEntityFile(id) {
   }
 }
 
-function updateParentChild(parentId, childId) {
+function updateParentChild(parentId, childId, { deferTouch = false } = {}) {
   if (parentId === childId) return;
   const parentFile = path.join(ENTITIES_DIR, `${parentId}.json`);
   if (!fs.existsSync(parentFile)) return;
@@ -71,7 +83,7 @@ function updateParentChild(parentId, childId) {
   if (!parent.children_ids) parent.children_ids = [];
   if (!parent.children_ids.includes(childId)) {
     parent.children_ids.push(childId);
-    saveEntity(parent, true); // Force overwrite for parent update
+    saveEntity(parent, true, { deferTouch }); // Force overwrite for parent update
   }
 }
 
@@ -108,212 +120,250 @@ function extractSessionTitle(filePath) {
   return null;
 }
 
-async function parseAuditFile(filePath, sessionUUID) {
+async function parseAuditFile(
+  filePath,
+  sessionUUID,
+  { deferSessionAttach = false, createdIds = [] } = {}
+) {
   const fileStream = fs.createReadStream(filePath);
   const rl = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
+  let streamError = null;
+  fileStream.on("error", (err) => {
+    streamError = err;
+    rl.close();
+  });
   let lastNodeId = sessionUUID;
   let nodesProcessed = 0;
   let tokens = 0;
   let lineIndex = 0;
+  let validLines = 0;
+  let parseErrors = 0;
   let sessionCwd = null;
   let gitBranch = null;
   let entrypoint = null;
   let version = null;
   let logSessionId = null;
+  const rootChildren = [];
 
-  for await (const line of rl) {
-    if (!line.trim()) continue;
-    lineIndex++;
-    try {
-      const entry = JSON.parse(line);
-
-      // Extract session-level metadata from any entry that carries it
-      if (entry.cwd && !sessionCwd) sessionCwd = entry.cwd;
-      if (entry.gitBranch && !gitBranch) gitBranch = entry.gitBranch;
-      if (entry.entrypoint && !entrypoint) entrypoint = entry.entrypoint;
-      if (entry.version && !version) version = entry.version;
-      if (entry.sessionId && !logSessionId) logSessionId = entry.sessionId;
-
-      // Resolve timestamp — Claude Desktop uses _audit_timestamp,
-      // Claude Code uses timestamp (ISO string at entry level).
-      const entryTs = new Date(entry._audit_timestamp || entry.timestamp || Date.now()).getTime();
-
-      if (entry.message?.usage) {
-        tokens +=
-          (entry.message.usage.input_tokens || 0) + (entry.message.usage.output_tokens || 0);
-      } else if (entry.usage) {
-        tokens += (entry.usage.input_tokens || 0) + (entry.usage.output_tokens || 0);
-      }
-
-      if (entry.type === "assistant") {
-        const msgContent = entry.message?.content || [];
-        for (const block of Array.isArray(msgContent) ? msgContent : []) {
-          const blockId = hash(filePath + lineIndex + (block.type || "") + nodesProcessed);
-          let blockType = "Message";
-          let blockContent = "";
-          let fileName = null;
-
-          if (block.type === "thinking") {
-            blockType = "Thought";
-            blockContent = (block.thinking || "").substring(0, 2000);
-          } else if (block.type === "text") {
-            blockType = "Message";
-            blockContent = block.text || "";
-          } else if (block.type === "tool_use") {
-            blockType = "Tool Call";
-            let filePath = null;
-            if (block.input) {
-              let rawPath =
-                block.input.path ||
-                block.input.TargetFile ||
-                block.input.target_file ||
-                block.input.absolute_path ||
-                block.input.file ||
-                block.input.AbsolutePath ||
-                block.input.file_path;
-              if (typeof rawPath === "string") {
-                rawPath = rawPath.trim().replace(/^["']|["']$/g, "");
-                filePath = rawPath;
-                fileName = path.basename(rawPath.replace(/\\/g, "/"));
-              }
-            }
-
-            const editTools = [
-              "write_to_file",
-              "replace_file_content",
-              "str_replace_editor",
-              "edit_file",
-              "Write",
-              "Edit",
-              "write_file",
-              "edit_file_multi",
-              "patch_file",
-              "save_file"
-            ];
-            if (editTools.includes(block.name)) {
-              blockType = "Artifact";
-            }
-
-            blockContent = JSON.stringify({ name: block.name, input: block.input }, null, 2);
-          } else {
-            continue;
-          }
-
-          saveEntity({
-            id: blockId,
-            type: blockType,
-            agent: "Claude",
-            timestamp: entryTs,
-            content: blockContent,
-            metadata: {
-              model: entry.message?.model || "claude",
-              toolName: block.name,
-              fileName,
-              filePath
-            },
-            parent_id: lastNodeId,
-            children_ids: []
-          });
-          updateParentChild(lastNodeId, blockId);
-          lastNodeId = blockId;
-          nodesProcessed++;
-        }
-        continue;
-      }
-
-      if (entry.type === "user") {
-        const rawContent = entry.message?.content;
-        // Normalize content to array of blocks
-        const blocks = Array.isArray(rawContent)
-          ? rawContent
-          : [{ type: "text", text: rawContent }];
-
-        for (const block of blocks) {
-          const blockId = hash(filePath + lineIndex + (block.type || "") + nodesProcessed);
-          let blockType = "User Input";
-          let blockContent = "";
-
-          if (block.type === "tool_result") {
-            blockType = "Tool Result";
-            blockContent =
-              typeof block.content === "string"
-                ? block.content
-                : JSON.stringify(block.content || "").substring(0, 2000);
-          } else if (block.type === "text" || typeof block === "string") {
-            blockType = "User Input";
-            blockContent = typeof block === "string" ? block : block.text || "";
-          } else {
-            blockType = "User Input";
-            blockContent = `[${block.type} payload]`;
-          }
-
-          if (!blockContent) continue;
-
-          saveEntity({
-            id: blockId,
-            type: blockType,
-            agent: "Claude",
-            timestamp: entryTs,
-            content: blockContent.substring(0, 2000),
-            metadata: { model: "user" },
-            parent_id: lastNodeId,
-            children_ids: []
-          });
-          updateParentChild(lastNodeId, blockId);
-          lastNodeId = blockId;
-          nodesProcessed++;
-        }
-      }
-
-      // Claude Code queue-operation entries carry the user's actual
-      // prompt text in the `content` field when operation === 'enqueue'.
-      if (entry.type === "queue-operation" && entry.operation === "enqueue" && entry.content) {
-        const qId = hash(filePath + lineIndex + "queue");
-        const qContent = entry.content
-          .replace(/<[^>]+>/g, "") // strip XML tags
-          .replace(/\s+/g, " ")
-          .trim();
-        if (qContent.length > 2) {
-          saveEntity({
-            id: qId,
-            type: "User Input",
-            agent: "Claude",
-            timestamp: entryTs,
-            content: qContent.substring(0, 2000),
-            metadata: { model: "user", source: "queue-operation" },
-            parent_id: lastNodeId,
-            children_ids: []
-          });
-          updateParentChild(lastNodeId, qId);
-          lastNodeId = qId;
-          nodesProcessed++;
-        }
-      }
-
-      // Claude Code attachment entries — file attachments the user
-      // dragged onto the prompt (@ mentions).
-      if (entry.type === "attachment" && entry.displayPath) {
-        const aId = hash(filePath + lineIndex + "attachment");
-        const aFileName = path.basename(entry.displayPath.replace(/\\/g, "/"));
-        saveEntity({
-          id: aId,
-          type: "Artifact",
-          agent: "Claude",
-          timestamp: entryTs,
-          content: `Attached file: ${entry.displayPath}`,
-          metadata: { fileName: aFileName, filePath: entry.displayPath, source: "attachment" },
-          parent_id: lastNodeId,
-          children_ids: []
-        });
-        updateParentChild(lastNodeId, aId);
-        nodesProcessed++;
-      }
-
-      // Skip system, rate_limit_event, and other noise
-    } catch {
-      /* skip malformed lines */
+  const attachEvent = (entity, parentId) => {
+    const created = saveEntity(entity, false, { deferTouch: deferSessionAttach });
+    if (created) createdIds.push(entity.id);
+    if (deferSessionAttach && parentId === sessionUUID) {
+      if (!rootChildren.includes(entity.id)) rootChildren.push(entity.id);
+    } else {
+      updateParentChild(parentId, entity.id, { deferTouch: deferSessionAttach });
     }
+  };
+
+  try {
+    for await (const line of rl) {
+      if (!line.trim()) continue;
+      lineIndex++;
+      try {
+        const entry = JSON.parse(line);
+        validLines++;
+
+        // Extract session-level metadata from any entry that carries it
+        if (entry.cwd && !sessionCwd) sessionCwd = entry.cwd;
+        if (entry.gitBranch && !gitBranch) gitBranch = entry.gitBranch;
+        if (entry.entrypoint && !entrypoint) entrypoint = entry.entrypoint;
+        if (entry.version && !version) version = entry.version;
+        if (entry.sessionId && !logSessionId) logSessionId = entry.sessionId;
+
+        // Resolve timestamp — Claude Desktop uses _audit_timestamp,
+        // Claude Code uses timestamp (ISO string at entry level).
+        const entryTs = new Date(entry._audit_timestamp || entry.timestamp || Date.now()).getTime();
+
+        if (entry.message?.usage) {
+          tokens +=
+            (entry.message.usage.input_tokens || 0) + (entry.message.usage.output_tokens || 0);
+        } else if (entry.usage) {
+          tokens += (entry.usage.input_tokens || 0) + (entry.usage.output_tokens || 0);
+        }
+
+        if (entry.type === "assistant") {
+          const msgContent = entry.message?.content || [];
+          for (const block of Array.isArray(msgContent) ? msgContent : []) {
+            const blockId = hash(filePath + lineIndex + (block.type || "") + nodesProcessed);
+            let blockType = "Message";
+            let blockContent = "";
+            let fileName = null;
+
+            if (block.type === "thinking") {
+              blockType = "Thought";
+              blockContent = (block.thinking || "").substring(0, 2000);
+            } else if (block.type === "text") {
+              blockType = "Message";
+              blockContent = block.text || "";
+            } else if (block.type === "tool_use") {
+              blockType = "Tool Call";
+              let filePath = null;
+              if (block.input) {
+                let rawPath =
+                  block.input.path ||
+                  block.input.TargetFile ||
+                  block.input.target_file ||
+                  block.input.absolute_path ||
+                  block.input.file ||
+                  block.input.AbsolutePath ||
+                  block.input.file_path;
+                if (typeof rawPath === "string") {
+                  rawPath = rawPath.trim().replace(/^["']|["']$/g, "");
+                  filePath = rawPath;
+                  fileName = path.basename(rawPath.replace(/\\/g, "/"));
+                }
+              }
+
+              const editTools = [
+                "write_to_file",
+                "replace_file_content",
+                "str_replace_editor",
+                "edit_file",
+                "Write",
+                "Edit",
+                "write_file",
+                "edit_file_multi",
+                "patch_file",
+                "save_file"
+              ];
+              if (editTools.includes(block.name)) {
+                blockType = "Artifact";
+              }
+
+              blockContent = JSON.stringify({ name: block.name, input: block.input }, null, 2);
+            } else {
+              continue;
+            }
+
+            attachEvent(
+              {
+                id: blockId,
+                type: blockType,
+                agent: "Claude",
+                timestamp: entryTs,
+                content: blockContent,
+                metadata: {
+                  model: entry.message?.model || "claude",
+                  toolName: block.name,
+                  fileName,
+                  filePath
+                },
+                parent_id: lastNodeId,
+                children_ids: []
+              },
+              lastNodeId
+            );
+            lastNodeId = blockId;
+            nodesProcessed++;
+          }
+          continue;
+        }
+
+        if (entry.type === "user") {
+          const rawContent = entry.message?.content;
+          // Normalize content to array of blocks
+          const blocks = Array.isArray(rawContent)
+            ? rawContent
+            : [{ type: "text", text: rawContent }];
+
+          for (const block of blocks) {
+            const blockId = hash(filePath + lineIndex + (block.type || "") + nodesProcessed);
+            let blockType = "User Input";
+            let blockContent = "";
+
+            if (block.type === "tool_result") {
+              blockType = "Tool Result";
+              blockContent =
+                typeof block.content === "string"
+                  ? block.content
+                  : JSON.stringify(block.content || "").substring(0, 2000);
+            } else if (block.type === "text" || typeof block === "string") {
+              blockType = "User Input";
+              blockContent = typeof block === "string" ? block : block.text || "";
+            } else {
+              blockType = "User Input";
+              blockContent = `[${block.type} payload]`;
+            }
+
+            if (!blockContent) continue;
+
+            attachEvent(
+              {
+                id: blockId,
+                type: blockType,
+                agent: "Claude",
+                timestamp: entryTs,
+                content: blockContent.substring(0, 2000),
+                metadata: { model: "user" },
+                parent_id: lastNodeId,
+                children_ids: []
+              },
+              lastNodeId
+            );
+            lastNodeId = blockId;
+            nodesProcessed++;
+          }
+        }
+
+        // Claude Code queue-operation entries carry the user's actual
+        // prompt text in the `content` field when operation === 'enqueue'.
+        if (entry.type === "queue-operation" && entry.operation === "enqueue" && entry.content) {
+          const qId = hash(filePath + lineIndex + "queue");
+          const qContent = entry.content
+            .replace(/<[^>]+>/g, "") // strip XML tags
+            .replace(/\s+/g, " ")
+            .trim();
+          if (qContent.length > 2) {
+            attachEvent(
+              {
+                id: qId,
+                type: "User Input",
+                agent: "Claude",
+                timestamp: entryTs,
+                content: qContent.substring(0, 2000),
+                metadata: { model: "user", source: "queue-operation" },
+                parent_id: lastNodeId,
+                children_ids: []
+              },
+              lastNodeId
+            );
+            lastNodeId = qId;
+            nodesProcessed++;
+          }
+        }
+
+        // Claude Code attachment entries — file attachments the user
+        // dragged onto the prompt (@ mentions).
+        if (entry.type === "attachment" && entry.displayPath) {
+          const aId = hash(filePath + lineIndex + "attachment");
+          const aFileName = path.basename(entry.displayPath.replace(/\\/g, "/"));
+          attachEvent(
+            {
+              id: aId,
+              type: "Artifact",
+              agent: "Claude",
+              timestamp: entryTs,
+              content: `Attached file: ${entry.displayPath}`,
+              metadata: { fileName: aFileName, filePath: entry.displayPath, source: "attachment" },
+              parent_id: lastNodeId,
+              children_ids: []
+            },
+            lastNodeId
+          );
+          lastNodeId = aId;
+          nodesProcessed++;
+        }
+
+        // Skip system, rate_limit_event, and other noise
+      } catch {
+        parseErrors++;
+      }
+    }
+  } finally {
+    rl.close();
+    fileStream.destroy();
   }
+  if (streamError) throw streamError;
   return {
     nodesProcessed,
     tokens,
@@ -321,7 +371,11 @@ async function parseAuditFile(filePath, sessionUUID) {
     gitBranch,
     entrypoint,
     version,
-    logSessionId
+    logSessionId,
+    rootChildren,
+    createdIds,
+    validLines,
+    parseErrors
   };
 }
 
@@ -378,13 +432,15 @@ async function syncClaude() {
       // grew) or is skipped — it never becomes a second, duplicate session.
       const pathId = hash(file);
       let home = { action: "same-home", id: pathId };
+      let peekedSessionId = null;
       const ownEntity = readEntityFile(pathId);
       if (!ownEntity || !rehome.samePath(ownEntity.metadata && ownEntity.metadata.filePath, file)) {
         if (!homes) homes = rehome.claudeHomesIndex(ENTITIES_DIR, index.sessions);
+        peekedSessionId = rehome.peekClaudeSessionId(file);
         home = rehome.decideClaudeHome({
           file,
           size: stats.size,
-          logSessionId: rehome.peekClaudeSessionId(file),
+          logSessionId: peekedSessionId,
           homes,
           pathId
         });
@@ -399,14 +455,6 @@ async function syncClaude() {
       )
         continue;
       const prior = readEntityFile(sessionUUID);
-      if (home.action === "rehome") {
-        const replaced = rehome.replaceEvents(ENTITIES_DIR, sessionUUID, (id) =>
-          store.recordTouched(id)
-        );
-        console.log(
-          `[Claude Sync] Re-home ${sessionUUID.slice(0, 8)}: a bigger copy was found; ${replaced} old events replaced`
-        );
-      }
       const homesList = rehome.withHome(
         prior && prior.metadata && prior.metadata.homes,
         home.action === "rehome" ? home.from : null
@@ -420,40 +468,54 @@ async function syncClaude() {
         file.toLowerCase().includes(".claude" + path.sep + "projects");
 
       console.log(`[Claude Sync] Parsing: ${path.basename(file)}`);
+
+      // T-511 / H6: parse the new copy BEFORE removing old events or advancing fileBytes.
+      const createdIds = [];
+      let result;
+      try {
+        result = await parseAuditFile(file, sessionUUID, {
+          deferSessionAttach: true,
+          createdIds
+        });
+      } catch (err) {
+        rollbackCreated(createdIds);
+        console.warn(`[Claude Sync] Failed to parse ${path.basename(file)}: ${err.message}`);
+        continue;
+      }
+      if (
+        home.action === "rehome" &&
+        result.nodesProcessed === 0 &&
+        ((prior && (prior.children_ids || []).length > 0) || result.parseErrors > 0)
+      ) {
+        rollbackCreated(createdIds);
+        console.warn(
+          `[Claude Sync] Re-home ${sessionUUID.slice(0, 8)} aborted: new copy produced 0 events; keeping old home`
+        );
+        continue;
+      }
+      if (home.action === "path" && result.validLines === 0 && result.parseErrors > 0) {
+        rollbackCreated(createdIds);
+        console.warn(`[Claude Sync] Skipped corrupt log ${path.basename(file)}`);
+        continue;
+      }
+
+      if (home.action === "rehome") {
+        const replaced = rehome.replaceEvents(
+          ENTITIES_DIR,
+          sessionUUID,
+          (id) => store.recordTouched(id),
+          { keepIds: new Set(result.createdIds) }
+        );
+        console.log(
+          `[Claude Sync] Re-home ${sessionUUID.slice(0, 8)}: a bigger copy was found; ${replaced} old events replaced`
+        );
+      }
+
       const title = extractSessionTitle(file) || `Session ${path.basename(file, ".jsonl")}`;
 
       let taskType = "Chat";
       if (file.includes("claude-code-sessions") || isSelfProject) taskType = "Code";
       else if (file.includes("local-agent-mode-sessions")) taskType = "Co-work";
-
-      // Initialize Session so blocks can attach to it
-      saveEntity(
-        {
-          id: sessionUUID,
-          type: "Session",
-          agent: "Claude",
-          timestamp: stats.mtimeMs,
-          content: title,
-          metadata: {
-            filePath: file,
-            fileBytes: stats.size,
-            ...(homesList.length ? { homes: homesList } : {}),
-            project: projectName,
-            tokens: 0,
-            taskType: taskType
-          },
-          parent_id: null,
-          children_ids: []
-        },
-        true
-      ); // Force overwrite for session initialization
-
-      if (!index.sessions.includes(sessionUUID)) {
-        index.sessions.push(sessionUUID);
-      }
-
-      // Parse blocks (this updates children_ids of the Session)
-      const result = await parseAuditFile(file, sessionUUID);
 
       // Derive project name from the working directory the session
       // actually ran in — far more reliable than decoding the encoded
@@ -462,22 +524,41 @@ async function syncClaude() {
         projectName = path.basename(result.cwd.replace(/\\/g, "/"));
       }
 
-      // Re-save session with all extracted metadata
-      const updatedSession = JSON.parse(
-        fs.readFileSync(path.join(ENTITIES_DIR, `${sessionUUID}.json`), "utf-8")
-      );
-      updatedSession.metadata.tokens = result.tokens;
-      updatedSession.metadata.project = projectName;
-      if (result.cwd) updatedSession.metadata.cwd = result.cwd;
-      if (result.gitBranch) updatedSession.metadata.gitBranch = result.gitBranch;
-      if (result.entrypoint) updatedSession.metadata.entrypoint = result.entrypoint;
-      if (result.version) updatedSession.metadata.version = result.version;
-      if (result.logSessionId) updatedSession.metadata.logSessionId = result.logSessionId;
+      const finalChildren =
+        home.action === "rehome"
+          ? result.rootChildren
+          : Array.from(new Set([...((prior && prior.children_ids) || []), ...result.rootChildren]));
+      const finalLogSessionId = result.logSessionId || peekedSessionId;
+      const updatedSession = {
+        id: sessionUUID,
+        type: "Session",
+        agent: "Claude",
+        timestamp: stats.mtimeMs,
+        content: title,
+        metadata: {
+          filePath: file,
+          fileBytes: stats.size,
+          ...(homesList.length ? { homes: homesList } : {}),
+          project: projectName,
+          tokens: result.tokens,
+          taskType: taskType,
+          ...(result.cwd ? { cwd: result.cwd } : {}),
+          ...(result.gitBranch ? { gitBranch: result.gitBranch } : {}),
+          ...(result.entrypoint ? { entrypoint: result.entrypoint } : {}),
+          ...(result.version ? { version: result.version } : {}),
+          ...(finalLogSessionId ? { logSessionId: finalLogSessionId } : {}),
+          isActive: isSessionActive(finalLogSessionId)
+        },
+        parent_id: null,
+        children_ids: finalChildren
+      };
 
-      // Check if this session is currently live
-      updatedSession.metadata.isActive = isSessionActive(result.logSessionId);
-
-      saveEntity(updatedSession, true); // Force overwrite for session updates
+      saveEntity(updatedSession, true); // Commit session only after parse succeeds
+      for (const id of result.createdIds) store.recordTouched(id);
+      if (!index.sessions.includes(sessionUUID)) {
+        index.sessions.push(sessionUUID);
+      }
+      if (homes) rehome.recordClaudeHome(homes, updatedSession);
 
       totalNodes += result.nodesProcessed;
     }
