@@ -7,6 +7,7 @@ const crypto = require("crypto");
 // Load central configuration contract
 const { config, dataDir } = require("../lib/config");
 const store = require("../lib/entity_store");
+const rehome = require("../lib/rehome");
 
 function getAntigravityDirs() {
   if (process.env.MEM0RAY_ANTIGRAVITY_DIR) {
@@ -305,6 +306,32 @@ async function syncAntigravity() {
       }
 
       const existingFile = path.join(ENTITIES_DIR, `${sessionUUID}.json`);
+
+      // T-064: the same session folder seen somewhere else (backup, satellite ingest, the other
+      // machine). A bigger copy re-homes the session and replaces its events; a copy that is not
+      // bigger is skipped. Before this, every new place appended a second timeline.
+      let existingEntity = null;
+      try {
+        existingEntity = JSON.parse(fs.readFileSync(existingFile, "utf-8"));
+      } catch {
+        /* new session */
+      }
+      const agHome = rehome.decideAntigravityHome({
+        existing: existingEntity,
+        sessionPath,
+        transcriptPath
+      });
+      if (agHome === "skip-copy") continue;
+      const rehomed = agHome === "rehome";
+      if (rehomed) {
+        const replaced = rehome.replaceEvents(ENTITIES_DIR, sessionUUID, (id) =>
+          store.recordTouched(id)
+        );
+        console.log(
+          `[Antigravity Sync] Re-home ${sessionFolder.substring(0, 8)}: a bigger copy was found; ${replaced} old events replaced`
+        );
+      }
+
       let isNew = !index.sessions.includes(sessionUUID) || !fs.existsSync(existingFile);
       let tStats;
       let shouldParseTranscript = false;
@@ -313,6 +340,7 @@ async function syncAntigravity() {
         try {
           tStats = fs.statSync(transcriptPath);
           shouldParseTranscript =
+            rehomed ||
             tStats.mtimeMs > (index.antigravity_last_sync_timestamp || 0) - SYNC_BUFFER_MS ||
             !fs.existsSync(existingFile);
         } catch {
@@ -349,9 +377,22 @@ async function syncAntigravity() {
             agent: "Antigravity",
             timestamp: Math.max(sessionTimestamp, existingSession.timestamp || 0),
             content: title,
-            metadata: { ...existingSession.metadata, sessionPath },
+            metadata: {
+              ...existingSession.metadata,
+              sessionPath,
+              transcriptPath,
+              transcriptBytes: rehome.fileBytes(transcriptPath),
+              ...(rehomed
+                ? {
+                    homes: rehome.withHome(
+                      existingSession.metadata.homes,
+                      existingSession.metadata.sessionPath
+                    )
+                  }
+                : {})
+            },
             parent_id: null,
-            children_ids: existingSession.children_ids || []
+            children_ids: rehomed ? [] : existingSession.children_ids || []
           },
           true
         ); // Force overwrite for session initialization
@@ -381,7 +422,7 @@ async function syncAntigravity() {
       totalArtifacts += parseArtifacts(
         sessionPath,
         sessionUUID,
-        (index.antigravity_last_sync_timestamp || 0) - SYNC_BUFFER_MS
+        rehomed ? 0 : (index.antigravity_last_sync_timestamp || 0) - SYNC_BUFFER_MS
       );
     }
   }
