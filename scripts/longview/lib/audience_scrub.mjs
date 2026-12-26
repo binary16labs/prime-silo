@@ -97,7 +97,9 @@ function moveAside(file, root, withheldRoot) {
  * {ok, bytes}; it is injected so tests run without a browser. Returns counts only.
  */
 export function scrubWorkspace({ root, withheldRoot, print, dryRun = false }) {
-  if (path.resolve(withheldRoot).startsWith(path.resolve(root) + path.sep))
+  const [w, r] = [path.resolve(withheldRoot), path.resolve(root)];
+  // equal, inside, or a parent of the public tree: all refused (antigravity minor, T-067 verify)
+  if (w === r || w.startsWith(r + path.sep) || r.startsWith(w + path.sep))
     throw new Error("withheld originals must live OUTSIDE the public workspace");
   const all = walk(root);
   const res = {

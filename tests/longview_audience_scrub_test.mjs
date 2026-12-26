@@ -176,6 +176,14 @@ check("scrubWorkspace: dry run changes nothing; withheld inside the public tree 
       scrubWorkspace({ root, withheldRoot: path.join(root, "aside"), print: () => ({ ok: true }) }),
     /OUTSIDE/
   );
+  assert.throws(
+    () => scrubWorkspace({ root, withheldRoot: root, print: () => ({ ok: true }) }),
+    /OUTSIDE/
+  );
+  assert.throws(
+    () => scrubWorkspace({ root, withheldRoot: path.dirname(root), print: () => ({ ok: true }) }),
+    /OUTSIDE/
+  );
 });
 
 console.log(`PASS ${pass} checks`);
