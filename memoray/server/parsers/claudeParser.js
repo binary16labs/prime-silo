@@ -7,6 +7,7 @@ const crypto = require("crypto");
 // Load central configuration contract
 const { config, dataDir } = require("../lib/config");
 const store = require("../lib/entity_store");
+const rehome = require("../lib/rehome");
 
 function getClaudeSessionsDir() {
   return config.CLAUDE_SESSIONS_DIR || path.join(os.homedir(), ".claude", "sessions");
@@ -52,6 +53,14 @@ function saveEntity(entity, overwrite = false) {
 
 function hash(str) {
   return crypto.createHash("md5").update(str).digest("hex");
+}
+
+function readEntityFile(id) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(ENTITIES_DIR, `${id}.json`), "utf-8"));
+  } catch {
+    return null;
+  }
 }
 
 function updateParentChild(parentId, childId) {
@@ -354,6 +363,7 @@ async function syncClaude() {
   const newSyncTime = Date.now();
   const startTouched = store.touchedCount();
   let totalNodes = 0;
+  let homes = null; // T-064: built on first need, once per sync
 
   for (const baseDir of getClaudeBaseDirs()) {
     const auditFiles = findAuditFiles(baseDir);
@@ -364,10 +374,43 @@ async function syncClaude() {
       } catch {
         continue;
       }
-      const sessionUUID = hash(file);
+      // T-064: one home per session. A copy of a known session elsewhere re-homes it (if it
+      // grew) or is skipped — it never becomes a second, duplicate session.
+      const pathId = hash(file);
+      let home = { action: "same-home", id: pathId };
+      const ownEntity = readEntityFile(pathId);
+      if (!ownEntity || !rehome.samePath(ownEntity.metadata && ownEntity.metadata.filePath, file)) {
+        if (!homes) homes = rehome.claudeHomesIndex(ENTITIES_DIR, index.sessions);
+        home = rehome.decideClaudeHome({
+          file,
+          size: stats.size,
+          logSessionId: rehome.peekClaudeSessionId(file),
+          homes,
+          pathId
+        });
+      }
+      if (home.action === "skip-copy") continue;
+      const sessionUUID = home.id;
       const entityExists = fs.existsSync(path.join(ENTITIES_DIR, `${sessionUUID}.json`));
-      if (stats.mtimeMs <= (index.claude_last_sync_timestamp || 0) - SYNC_BUFFER_MS && entityExists)
+      if (
+        home.action !== "rehome" &&
+        stats.mtimeMs <= (index.claude_last_sync_timestamp || 0) - SYNC_BUFFER_MS &&
+        entityExists
+      )
         continue;
+      const prior = readEntityFile(sessionUUID);
+      if (home.action === "rehome") {
+        const replaced = rehome.replaceEvents(ENTITIES_DIR, sessionUUID, (id) =>
+          store.recordTouched(id)
+        );
+        console.log(
+          `[Claude Sync] Re-home ${sessionUUID.slice(0, 8)}: a bigger copy was found; ${replaced} old events replaced`
+        );
+      }
+      const homesList = rehome.withHome(
+        prior && prior.metadata && prior.metadata.homes,
+        home.action === "rehome" ? home.from : null
+      );
 
       // Derive a rough project name from the path — will be refined
       // below with cwd from the parsed entries.
@@ -391,7 +434,14 @@ async function syncClaude() {
           agent: "Claude",
           timestamp: stats.mtimeMs,
           content: title,
-          metadata: { filePath: file, project: projectName, tokens: 0, taskType: taskType },
+          metadata: {
+            filePath: file,
+            fileBytes: stats.size,
+            ...(homesList.length ? { homes: homesList } : {}),
+            project: projectName,
+            tokens: 0,
+            taskType: taskType
+          },
           parent_id: null,
           children_ids: []
         },
