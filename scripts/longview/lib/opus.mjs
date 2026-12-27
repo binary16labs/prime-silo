@@ -217,61 +217,32 @@ async function buildOutline(interrupted) {
     fs.writeFileSync(outlinePath, JSON.stringify(outline, null, 2));
   }
 
-  // Per-part chapter breakdown, resume-safe per part.
-  let nextChapter = 1;
-  for (const part of outline.parts) {
-    if (Array.isArray(part.chapters) && part.chapters.length) {
-      nextChapter = Math.max(nextChapter, ...part.chapters.map((c) => c.n)) + 1;
-      continue;
-    }
-    if (interrupted()) return outline;
-    console.log(`[opus] chapters for part ${part.n}: ${part.title}`);
-    const spec = await jsonCall(
-      `chapters:p${part.n}`,
-      prompt("vampire_part_chapters"),
-      [
-        `## Book\n${JSON.stringify({ title: outline.title, metaphor: outline.metaphor, arc: outline.arc }).slice(0, 1200)}`,
-        `## All parts\n${outline.parts.map((p) => `${p.n}. ${p.title} — ${p.theme}`).join("\n")}`,
-        `## THIS part\n${JSON.stringify({ n: part.n, title: part.title, theme: part.theme })}`,
-        ...(part.era
-          ? [
-              `## Era window\n${part.era} (${part.date_span}). Plan chapters about what happened IN this era only; name the machines that carried the work (sessions by machine: ${JSON.stringify(era().counts[part.era] || {})}).`
-            ]
-          : []),
-        `## Chapter numbering starts at ${nextChapter}`,
-        `## Evidence available\n${foundationDigest().slice(0, 2500)}`
-      ].join("\n\n"),
-      1300,
-      "chapters",
-      2
-    );
-    if (spec?.chapters?.length) {
-      part.chapters = spec.chapters.map((c, i) => ({ ...c, n: nextChapter + i }));
-      nextChapter += spec.chapters.length;
-      // V3: chapters the book must contain (C0 had no machines, no dual brain) — added
-      // deterministically, never left to the model.
-      for (const fc of part.forced_chapters || [])
-        if (!part.chapters.some((c) => c.forced === fc.forced))
-          part.chapters.push({ ...fc, n: nextChapter++ });
-      // Cohesion contract (enforced deterministically, not asked of the model):
-      // every part closes with a Reflection chapter grounded in the post-graph
-      // session reviews — the "greater than the sum" interludes of the journey.
-      if (!part.chapters.some((c) => /reflection/i.test(c.title || ""))) {
-        part.chapters.push({
-          n: nextChapter++,
-          title: `Reflection — ${part.title}`,
-          brief:
-            `A reflective interlude closing Part ${part.n}: what this stretch of the ` +
-            `journey taught — patterns, reversals, and lessons across its sessions, ` +
-            `grounded in the session reviews and themes. Ends looking forward.`,
-          reflection: true
-        });
-      }
-      fs.writeFileSync(outlinePath, JSON.stringify(outline, null, 2));
-    } else {
-      console.log(`[opus] WARN chapters for part ${part.n} did not parse — rerun resumes here`);
-    }
-  }
+  // Per-part chapter breakdown, resume-safe per part (T-068 V1: planPartChapters).
+  const planned = await planPartChapters(outline, {
+    interrupted,
+    save: () => fs.writeFileSync(outlinePath, JSON.stringify(outline, null, 2)),
+    plan: (part, nextChapter) =>
+      jsonCall(
+        `chapters:p${part.n}`,
+        prompt("vampire_part_chapters"),
+        [
+          `## Book\n${JSON.stringify({ title: outline.title, metaphor: outline.metaphor, arc: outline.arc }).slice(0, 1200)}`,
+          `## All parts\n${outline.parts.map((p) => `${p.n}. ${p.title} — ${p.theme}`).join("\n")}`,
+          `## THIS part\n${JSON.stringify({ n: part.n, title: part.title, theme: part.theme })}`,
+          ...(part.era
+            ? [
+                `## Era window\n${part.era} (${part.date_span}). Plan chapters about what happened IN this era only; name the machines that carried the work (sessions by machine: ${JSON.stringify(era().counts[part.era] || {})}).`
+              ]
+            : []),
+          `## Chapter numbering starts at ${nextChapter}`,
+          `## Evidence available\n${foundationDigest().slice(0, 2500)}`
+        ].join("\n\n"),
+        1300,
+        "chapters",
+        2
+      )
+  });
+  if (!planned) return outline;
 
   // Per-chapter section breakdown, resume-safe per chapter.
   for (const part of outline.parts) {
@@ -360,6 +331,84 @@ async function planChapterSections(outline, outlinePath, part, ch, digestChars) 
 }
 
 /**
+ * Plan each part's chapters, resume-safe per part. `plan(part, nextChapter)` returns the
+ * model's {chapters:[...]} (or null). Returns false when interrupted.
+ * T-068 V1: "has chapters" is NOT "planned" — V3.3 puts a fixed recap chapter in every era
+ * part before this runs, so an unseeded book skipped every era plan and shipped as a stub.
+ * needsChapterPlan() asks the real question; recap/interlude numbers ("R1", "I1") never
+ * feed the numeric chapter counter; fixed chapters stay first.
+ */
+export async function planPartChapters(
+  outline,
+  { plan, interrupted = () => false, save = () => {}, log = console.log }
+) {
+  let nextChapter = 1;
+  for (const part of outline.parts) {
+    if (!needsChapterPlan(part)) {
+      nextChapter = nextChapterAfter(part.chapters, nextChapter);
+      continue;
+    }
+    if (interrupted()) return false;
+    log(`[opus] chapters for part ${part.n}: ${part.title}`);
+    const spec = await plan(part, nextChapter);
+    if (spec?.chapters?.length) {
+      part.chapters = [
+        ...fixedChapters(part),
+        ...spec.chapters.map((c, i) => ({ ...c, n: nextChapter + i }))
+      ];
+      nextChapter += spec.chapters.length;
+      // V3: chapters the book must contain (C0 had no machines, no dual brain) — added
+      // deterministically, never left to the model.
+      for (const fc of part.forced_chapters || [])
+        if (!part.chapters.some((c) => c.forced === fc.forced))
+          part.chapters.push({ ...fc, n: nextChapter++ });
+      // Cohesion contract (enforced deterministically, not asked of the model):
+      // every part closes with a Reflection chapter grounded in the post-graph
+      // session reviews — the "greater than the sum" interludes of the journey.
+      if (!part.chapters.some((c) => /reflection/i.test(c.title || ""))) {
+        part.chapters.push({
+          n: nextChapter++,
+          title: `Reflection — ${part.title}`,
+          brief:
+            `A reflective interlude closing Part ${part.n}: what this stretch of the ` +
+            `journey taught — patterns, reversals, and lessons across its sessions, ` +
+            `grounded in the session reviews and themes. Ends looking forward.`,
+          reflection: true
+        });
+      }
+      save();
+    } else {
+      log(`[opus] WARN chapters for part ${part.n} did not parse — rerun resumes here`);
+    }
+  }
+  return true;
+}
+
+/** Fixed chapters are written from records, never planned by the model (V3.3 recap/interlude). */
+export const isFixedChapter = (c) => Boolean(c && (c.recap || c.interlude));
+export const fixedChapters = (part) =>
+  (Array.isArray(part?.chapters) ? part.chapters : []).filter(isFixedChapter);
+
+/**
+ * Pure (T-068 V1): does this part still need its chapters planned? An interlude part is
+ * all fixed chapters by design; any other part needs at least one planned chapter — a
+ * part holding only its fixed recap is NOT planned.
+ */
+export function needsChapterPlan(part) {
+  if (!part || part.interlude) return false;
+  const chs = Array.isArray(part.chapters) ? part.chapters : [];
+  return !chs.some((c) => !isFixedChapter(c));
+}
+
+/** Pure: the next numeric chapter number after these chapters (ignores "R1"/"I1"). */
+export function nextChapterAfter(chapters, current = 1) {
+  const nums = (Array.isArray(chapters) ? chapters : [])
+    .map((c) => c?.n)
+    .filter((n) => typeof n === "number" && Number.isFinite(n));
+  return nums.length ? Math.max(current, ...nums) + 1 : current;
+}
+
+/**
  * Pure: the holes in a book plan — chapters with no sections, and parts with no chapters
  * ({part, ch: null}). Reflection chapters are planned deterministically, but an empty one
  * is still a hole. This is what made V3's empty chapter invisible: a chapter with zero
@@ -369,7 +418,7 @@ export function unplannedChapters(outline) {
   const out = [];
   for (const part of outline?.parts || []) {
     const chs = Array.isArray(part.chapters) ? part.chapters : [];
-    if (!chs.length) out.push({ part, ch: null });
+    if (needsChapterPlan(part)) out.push({ part, ch: null });
     for (const ch of chs)
       if (!Array.isArray(ch.sections) || !ch.sections.length) out.push({ part, ch });
   }
