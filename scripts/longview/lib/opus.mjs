@@ -397,15 +397,15 @@ export const fixedChapters = (part) =>
 export function needsChapterPlan(part) {
   if (!part || part.interlude) return false;
   const chs = Array.isArray(part.chapters) ? part.chapters : [];
-  return !chs.some((c) => !isFixedChapter(c));
+  return !chs.some((c) => c && !isFixedChapter(c));
 }
 
-/** Pure: the next numeric chapter number after these chapters (ignores "R1"/"I1"). */
+/** Pure: the next free chapter number — never below `current`, one past the highest numeric `n` ("R1"/"I1" ignored). */
 export function nextChapterAfter(chapters, current = 1) {
   const nums = (Array.isArray(chapters) ? chapters : [])
     .map((c) => c?.n)
     .filter((n) => typeof n === "number" && Number.isFinite(n));
-  return nums.length ? Math.max(current, ...nums) + 1 : current;
+  return nums.length ? Math.max(current, Math.max(...nums) + 1) : current;
 }
 
 /**

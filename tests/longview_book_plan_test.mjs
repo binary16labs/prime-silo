@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { eraOutline } from "../scripts/longview/lib/eras.mjs";
 import { withMedia } from "../scripts/longview/lib/media.mjs";
+import { withGenesis } from "../scripts/longview/lib/genesis.mjs";
 import {
   fixedChapters,
   needsChapterPlan,
@@ -119,4 +120,42 @@ await (async () => {
   );
 })();
 
-console.log(`longview_book_plan_test: ${pass}/6 ok`);
+check(
+  "nextChapterAfter never skips: current above the max stays, prologue 0 → 1 (antigravity V2)",
+  () => {
+    assert.equal(nextChapterAfter([{ n: 0 }], 1), 1);
+    assert.equal(nextChapterAfter([{ n: 1 }, { n: 2 }], 5), 5);
+    assert.equal(nextChapterAfter([{ n: 1 }, { n: 2 }], 2), 3);
+  }
+);
+
+check("needsChapterPlan: a null chapter entry is not a planned chapter", () => {
+  assert.equal(needsChapterPlan({ n: 9, title: "x", chapters: [null] }), true);
+  assert.equal(needsChapterPlan({ n: 9, title: "x", chapters: [null, { n: 1 }] }), false);
+});
+
+await (async () => {
+  // the real C5 order: eraOutline → withGenesis (prologue chapter 0) → withMedia (recaps)
+  const o = withMedia(withGenesis(eraOutline(ERAS, {}), {}), REC);
+  const calls = [];
+  const plan = async (part, next) => {
+    calls.push(next);
+    return { chapters: [{ title: `${part.title} one` }, { title: `${part.title} two` }] };
+  };
+  await planPartChapters(o, { plan, log: () => {} });
+  assert.equal(calls.length, 5);
+  assert.equal(calls[0], 1, "first era chapter is Chapter 1, right after the Chapter 0 prologue");
+  const nums = o.parts
+    .flatMap((p) => (p.chapters || []).map((c) => c.n))
+    .filter((n) => typeof n === "number");
+  assert.equal(nums[0], 0);
+  assert.deepEqual(
+    nums,
+    Array.from({ length: nums.length }, (_, i) => i),
+    "chapters 0..N with no gap"
+  );
+  pass++;
+  console.log("  ok  genesis + media + plan: Chapter 0 prologue, then 1..N with no gap");
+})();
+
+console.log(`longview_book_plan_test: ${pass}/9 ok`);
