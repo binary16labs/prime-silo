@@ -29,11 +29,11 @@ const LEAKY = [
 ].join("\n");
 
 check("scrubText: every leak kind the check knows is gone", () => {
-  assert.ok(scanPublic(LEAKY).length >= 8);
+  assert.ok(scanPublic(LEAKY).length >= 5);
   const out = scrubText(LEAKY);
   assert.deepEqual(scanPublic(out), []);
-  assert.match(out, /the workstation/);
-  assert.match(out, /the desktop/);
+  // T-068 (owner 2026-12-27): machine names are allowed in public — kept as written
+  assert.match(out, /^Built on the T480 and verified on optimus, then the ASUS laptop\.$/m);
   assert.match(out, /\[private topic\]/);
 });
 
@@ -57,14 +57,14 @@ check("scrubBody: JSON with escaped Windows paths stays valid and clean", () => 
   const out = scrubBody("state.json", body);
   const j = JSON.parse(out);
   assert.equal(j.p, "[path]");
-  assert.equal(j.host, "the workstation");
-  assert.equal(j["the workstation key"], true);
+  assert.equal(j.host, "t480"); // T-068: machine names kept
+  assert.equal(j["t480 key"], true);
   assert.deepEqual(scanPublic(out), []);
   // clean JSON keeps its exact bytes (C4 dry run: 277 clean files were being reformatted)
   const clean = '{\n  "a": 1,\n  "b": "fine"\n}';
   assert.equal(scrubBody("meta.json", clean), clean);
   // broken JSON falls back to text
-  assert.equal(scrubBody("x.json", '{"a": "t480"'), '{"a": "the workstation"');
+  assert.equal(scrubBody("x.json", '{"a": "10.1.2.3"'), '{"a": "[address]"');
 });
 
 check("isPublicCard: a forbidden topic anywhere in the card keeps it private (C4: 5 cards)", () => {
@@ -88,19 +88,19 @@ function fixture() {
   const ed = path.join(root, "iterations", "c4-public");
   fs.mkdirSync(ed, { recursive: true });
   const files = {
-    [path.join(ed, "THE-AI-VAMPIRE.md")]: "# Book\nOn the t480.\n",
-    [path.join(ed, "THE-AI-VAMPIRE.html")]: "<p>On the t480.</p>",
+    [path.join(ed, "THE-AI-VAMPIRE.md")]: "# Book\nOn the t480 at 10.0.0.7.\n",
+    [path.join(ed, "THE-AI-VAMPIRE.html")]: "<p>On the t480 at 10.0.0.7.</p>",
     [path.join(ed, "THE-AI-VAMPIRE.pdf")]: "OLD-PDF-FROM-LEAKY-TEXT",
-    [path.join(ed, "THE-AI-VAMPIRE.raw.md")]: "raw optimus\n",
+    [path.join(ed, "THE-AI-VAMPIRE.raw.md")]: "raw 10.0.0.8\n",
     [path.join(root, "TOGAF_EPIC_V8_SAD_binary16.md")]:
       '# SAD\n```mermaid\nflowchart LR\n a["192.168.1.2<br/>x"]\n```\n',
     [path.join(root, "TOGAF_EPIC_V8_SAD_binary16.html")]: "<p>192.168.1.2</p>",
     [path.join(root, "TOGAF_EPIC_V8_SAD_binary16.pdf")]: "OLD",
     [path.join(root, "togaf_epic_v8_state.json")]: JSON.stringify({ root: "C:\\Users\\nsdha" }),
     [path.join(root, "TOGAF_EPIC_V7_SAD_binary16.md")]: "# clean SAD\n",
-    [path.join(root, "TOGAF_EPIC_V7_SAD_binary16.html")]: "<p>leak only in html: optimus</p>",
+    [path.join(root, "TOGAF_EPIC_V7_SAD_binary16.html")]: "<p>leak only in html: a@b.co</p>",
     [path.join(root, "TOGAF_EPIC_V7_SAD_binary16.pdf")]: "OLD7",
-    [path.join(root, "clean.md")]: "nothing to see\n"
+    [path.join(root, "clean.md")]: "nothing to see on the t480 or optimus\n"
   };
   for (const [p, b] of Object.entries(files)) fs.writeFileSync(p, b);
   return { t, root, withheld, ed, files };
@@ -117,7 +117,7 @@ const okPrint =
 check(
   "scrubWorkspace: public side clean, every original kept (byte-identical) in the private workspace",
   () => {
-    const { root, withheld, files } = fixture();
+    const { root, withheld, files, ed } = fixture();
     const calls = [];
     const r = scrubWorkspace({ root, withheldRoot: withheld, print: okPrint(calls) });
     // every text file in the public tree now passes the unchanged check
@@ -140,8 +140,17 @@ check(
     assert.equal(r.print_failed, 0);
     for (const p of Object.keys(files).filter((p) => p.endsWith(".pdf")))
       assert.match(fs.readFileSync(p, "utf8"), /^NEW/);
-    assert.equal(fs.readFileSync(path.join(root, "clean.md"), "utf8"), "nothing to see\n");
-    assert.ok(r.kinds_before["machine name"] >= 2);
+    // T-068: a file whose only "leak" is a machine name is untouched and not moved
+    assert.equal(
+      fs.readFileSync(path.join(root, "clean.md"), "utf8"),
+      "nothing to see on the t480 or optimus\n"
+    );
+    assert.equal(r.kinds_before["machine name"], undefined);
+    assert.ok(r.kinds_before.address >= 2);
+    assert.match(
+      fs.readFileSync(path.join(ed, "THE-AI-VAMPIRE.md"), "utf8"),
+      /On the t480 at \[address\]/
+    );
     assert.deepEqual(r.residual_kinds, {});
   }
 );

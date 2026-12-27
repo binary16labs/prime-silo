@@ -134,7 +134,7 @@ try {
   const ws = workspace("ws");
   const dataOut = path.join(ws, "data_out");
   fs.mkdirSync(dataOut, { recursive: true });
-  fs.writeFileSync(path.join(dataOut, "TOGAF_EPIC_V7_SAD_binary16.md"), "# SAD\n");
+  fs.writeFileSync(path.join(dataOut, "TOGAF_EPIC_V8_SAD_binary16.md"), "# SAD\n"); // T-068: champion = V8.1
   fs.mkdirSync(path.join(ws, "longview", "cycles"), { recursive: true });
   fs.writeFileSync(
     path.join(ws, "longview", "cycles", "C0.json"),
@@ -187,7 +187,7 @@ try {
     const paths = c1.hashed.map((h) => h.path);
     assert.ok(paths.includes("longview/pipeline/r1.json"));
     assert.ok(paths.includes("data_out/iterations/2026-11-22-t480/MANIFEST.json"));
-    assert.ok(paths.includes("data_out/iterations/2026-11-22-t480/TOGAF_EPIC_V7_SAD_binary16.md"));
+    assert.ok(paths.includes("data_out/iterations/2026-11-22-t480/TOGAF_EPIC_V8_SAD_binary16.md"));
     assert.ok(paths.every((p) => !path.isAbsolute(p) && !p.includes("\\")));
     assert.equal(byId(c1, "O8").status, "pass");
     const carry = byId(c1, "O10");
@@ -257,29 +257,30 @@ try {
       const before = JSON.parse(fs.readFileSync(latestPath, "utf8"));
       assert.equal(before.sad.edition, "2026-11-22-t480");
       assert.equal(before.sad.role, "champion");
-      writeEdition({
-        ...common,
-        opusDir: "iterations/2026-11-22-sad-v8",
-        produced: ["sad"],
-        role: "challenger"
-      });
-      const after = JSON.parse(fs.readFileSync(latestPath, "utf8"));
+      // T-068: no challenger method is registered after the C4 promotion — the run is refused
+      // before anything is written; the fold itself still lists a challenger beside the champion.
+      assert.throws(
+        () =>
+          writeEdition({
+            ...common,
+            opusDir: "iterations/2026-11-22-sad-v8",
+            produced: ["sad"],
+            role: "challenger"
+          }),
+        /no challenger method/
+      );
+      assert.ok(!fs.existsSync(path.join(dataOut, "iterations", "2026-11-22-sad-v8")));
+      const after = foldLatest(
+        before,
+        "sad",
+        { edition: "2026-11-22-sad-v8", method: "next challenger" },
+        "challenger"
+      );
+      fs.writeFileSync(latestPath, JSON.stringify(after, null, 2) + "\n");
       assert.equal(after.sad.edition, "2026-11-22-t480"); // champion unchanged
-      assert.equal(after.sad.method, "TOGAF EPIC V7 SAD");
+      assert.equal(after.sad.method, before.sad.method);
       assert.equal(after.sad.challengers.length, 1);
       assert.equal(after.sad.challengers[0].edition, "2026-11-22-sad-v8");
-      assert.equal(
-        after.sad.challengers[0].method,
-        "TOGAF EPIC V8.1 SAD (challenger: section gate repair)"
-      );
-      const em = JSON.parse(
-        fs.readFileSync(
-          path.join(dataOut, "iterations", "2026-11-22-sad-v8", "MANIFEST.json"),
-          "utf8"
-        )
-      );
-      assert.equal(em.role, "challenger");
-      assert.equal(em.methods.sad.id, "togaf_epic_v8_1");
       // a new champion edition keeps the challenger list
       writeEdition({ ...common, opusDir: "iterations/2026-11-29-t480", produced: ["sad"] });
       const later = JSON.parse(fs.readFileSync(latestPath, "utf8"));

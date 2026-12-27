@@ -182,8 +182,9 @@ assert.equal(
     produced: ["sad", "book"],
     files: []
   });
-  assert.equal(m.methods.sad.label, "TOGAF EPIC V7 SAD");
-  assert.equal(m.methods.book.label, "The AI Vampire — V3 by era");
+  // T-068: the C4 promotion made V8.1 + V3.3 the champion methods
+  assert.equal(m.methods.sad.id, "togaf_epic_v8_1");
+  assert.equal(m.methods.book.id, "ai_vampire_v3_3");
   assert.equal(m.edition, "2026-11-21-t480+optimus");
   assert.deepEqual(m.inputs.by_machine_agent, {
     "t480/Claude": 1,

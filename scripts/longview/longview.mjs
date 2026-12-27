@@ -66,7 +66,7 @@ import { desiredCodeSrc, ensureJunction } from "./lib/code_src.mjs";
 import { cardModelCounts, modelMixVerdict, modelMixMessage } from "./lib/model_lineage.mjs";
 import { repairMarkdown, fallbackDiagrams } from "./lib/md_fences.mjs";
 import { appendLedger, readLedger, mapVerdicts, writeStatus, readStatus } from "./lib/ledger.mjs";
-import { sadGenerator } from "./lib/edition.mjs";
+import { moveStaleSeed, sadGenerator } from "./lib/edition.mjs";
 import { mergeInventory } from "./lib/spine.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -2127,7 +2127,7 @@ function runPdfPhase() {
 // do NOT reintroduce a parallel SAD generator (that was the confusion we removed).
 function runSad() {
   const runtimeDir = path.join(projectRoot, "runtime");
-  const gen = sadGenerator(); // champion → togaf_epic_v7; LONGVIEW_EDITION_ROLE=challenger → togaf_epic_v8
+  const gen = sadGenerator(); // the ROLE picks the method (lib/edition.mjs); champion V8.1 runs a V7 base first (T-068)
   const script = path.join("scripts", gen.script);
   if (!fs.existsSync(path.join(runtimeDir, script))) {
     console.log(`[sad] canonical flow missing: runtime/${script}`);
@@ -2169,6 +2169,12 @@ function runSad() {
     } else {
       console.log(`[sad] WARN ${scan} missing — robustness will be thin without a code graph`);
     }
+  }
+  // T-068: the champion V8.1 reads THIS run's inputs — rebuild the V7 base, then seed V8 from it.
+  if (gen.chain && !runSadChain(gen.chain, py, runtimeDir, env)) {
+    writeStatus({ phase: "sad_failed", flow: gen.flow, exit: 1 });
+    process.exitCode = 1;
+    return;
   }
   console.log(
     `[sad] ${gen.label} (${gen.role}) → runtime/${script} --workspace ${config.WORKSPACE}`
@@ -2217,6 +2223,38 @@ function runSad() {
     writeStatus({ phase: "sad_failed", flow: gen.flow, exit: finalExit });
     process.exitCode = 1; // was swallowed: the pipeline printed ✓ on a failed SAD (C0)
   }
+}
+
+// T-068: the champion SAD's base step + fresh seed. Returns false (phase fails) when the V7 base
+// does not finish; never deletes — a stale V8 state is MOVED into the evidence history.
+function runSadChain(chain, py, runtimeDir, env) {
+  const { pre, freshSeed } = chain;
+  const preArgs = ["--workspace", config.WORKSPACE, ...pre.args];
+  if (flag("resume")) preArgs.push("--resume");
+  console.log(`[sad] champion base: runtime/scripts/${pre.script} ${preArgs.join(" ")}`);
+  const r = spawnSync(py, [path.join("scripts", pre.script), ...preArgs], {
+    cwd: runtimeDir,
+    env,
+    stdio: "inherit"
+  });
+  appendLedger({
+    phase: "sad",
+    artifact: "champion_base",
+    script: pre.script,
+    exit: r.status ?? null
+  });
+  if (r.status !== 0) {
+    console.log(`[sad] champion base ${pre.script} exit=${r.status} — the V8.1 SAD is not started`);
+    return false;
+  }
+  const mv = moveStaleSeed(workspaceDir("data_out"), { pre, freshSeed });
+  if (mv.moved) {
+    console.log(`[sad] older V8 state moved aside → ${mv.to}; V8 seeds from the fresh V7`);
+    appendLedger({ phase: "sad", artifact: "v8_state_moved", to: mv.to });
+  } else {
+    console.log("[sad] V8 state kept (none, or already seeded from this V7)");
+  }
+  return true;
 }
 
 const sadPaths = () => {

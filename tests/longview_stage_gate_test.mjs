@@ -258,8 +258,8 @@ assert.equal(
 const src = fs.readFileSync(path.join(REPO, "scripts/longview/longview.mjs"), "utf8");
 assert.doesNotMatch(src, /spawn(Sync)?\(\s*"python"/, "bare PATH python is back in longview.mjs");
 // one per failure path: code (junction, T-059b takeout spine link, python), enrich (python),
-// pdf (no book, print), sad (flow missing, flow failed)
-const FAIL_PATHS = { runCode: 3, runEnrichGraph: 1, runPdfPhase: 2, runSad: 2, runSadPdf: 2 };
+// pdf (no book, print), sad (flow missing, T-068 champion V7 base failed, flow failed)
+const FAIL_PATHS = { runCode: 3, runEnrichGraph: 1, runPdfPhase: 2, runSad: 3, runSadPdf: 2 };
 for (const [fn, n] of Object.entries(FAIL_PATHS)) {
   const start = src.indexOf(`function ${fn}(`);
   const body = src.slice(start, src.indexOf("\n}\n", start));

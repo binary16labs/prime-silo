@@ -12,18 +12,36 @@ import crypto from "crypto";
 
 // T-052 (2026-12-23): the owner promoted the book challenger (edition 2026-12-22-vampire-v3.1,
 // method ai_vampire_v3) — record: <ws>/longview/cycles/C2.promotion.json, rollback = ai_vampire_v2.
+// T-068 (2026-12-27): the owner promoted BOTH C4 challengers ("Machine names are fine, let's move to
+// the challenger") — records: <ws>/longview/cycles/C4.promotion.json in longview_v5 and longview_public;
+// rollback = togaf_epic_v7 + ai_vampire_v3 (RETIRED_METHODS below).
 export const METHODS = {
-  sad: { id: "togaf_epic_v7", label: "TOGAF EPIC V7 SAD" },
-  book: { id: "ai_vampire_v3", label: "The AI Vampire — V3 by era" }
+  sad: {
+    id: "togaf_epic_v8_1",
+    label: "TOGAF EPIC V8.1 SAD (V7 base + eras, machines, section gate repair)"
+  },
+  book: {
+    id: "ai_vampire_v3_3",
+    label: "The AI Vampire — V3.3 genesis, era records, recaps + interludes"
+  }
 };
 // Methods a promotion retired: kept so old editions still resolve and a rollback is one line.
 export const RETIRED_METHODS = {
+  sad: [
+    { id: "togaf_epic_v7", label: "TOGAF EPIC V7 SAD", retired: "2026-12-27", by: "C4 promotion" }
+  ],
   book: [
     {
       id: "ai_vampire_v2",
       label: "The AI Vampire — V2 method",
       retired: "2026-12-23",
       by: "C2 promotion"
+    },
+    {
+      id: "ai_vampire_v3",
+      label: "The AI Vampire — V3 by era",
+      retired: "2026-12-27",
+      by: "C4 promotion"
     }
   ]
 };
@@ -40,16 +58,11 @@ export const RETIRED_METHODS = {
 // and lineage of the eras"): the C3 book challenger is V3.2 = V3 + ONE change class, "genesis + era
 // record" (a prologue on what came before the first session + each era's counted record). It seeds
 // from the champion's V3 sections (LONGVIEW_BOOK_SEED_DIR) so only that change differs.
-export const CHALLENGER_METHODS = {
-  sad: { id: "togaf_epic_v8_1", label: "TOGAF EPIC V8.1 SAD (challenger: section gate repair)" },
-  // T-058 (C4): V3.3 = V3.2 + era recaps (built / watched / listened / key moments) + interludes between
-  // eras. V3.2 was the C3 challenger; if it is not promoted, V3.3 differs from the V3 champion in two
-  // change classes (genesis+record, media) — flagged to the owner in T-058.
-  book: {
-    id: "ai_vampire_v3_3",
-    label: "The AI Vampire — V3.3 genesis, era records, recaps + interludes (challenger)"
-  }
-};
+// T-068 (2026-12-27): both C4 challengers were promoted, so there is NO challenger until C6 registers
+// one (ONE change class each, from the C6 plan). Until then a challenger SAD or book run is refused.
+// The C4 challengers were: sad togaf_epic_v8_1, book ai_vampire_v3_3 (T-058: V3.2 + era recaps +
+// interludes).
+export const CHALLENGER_METHODS = {};
 export const ROLES = ["champion", "challenger"];
 
 // Which generator writes each SAD method, and the files it leaves in data_out. The ROLE picks
@@ -67,14 +80,53 @@ export const SAD_GENERATORS = {
   togaf_epic_v8_1: {
     script: "togaf_epic_v8.py",
     base: "TOGAF_EPIC_V8_SAD_binary16",
-    args: ["--seed-from-v7", "--resume", "--repair-below-gate"]
+    args: ["--seed-from-v7", "--resume", "--repair-below-gate"],
+    // T-068: as the CHAMPION it must read this run's inputs. C4's V8.1 (a challenger) wrote only 16 of
+    // 242 sections and reused the rest from an older V8 state. So the champion first rebuilds the V7
+    // base (no PDF: V7 is no longer a deliverable), then moves a V8 state older than that V7 state
+    // aside, so V8 seeds from the fresh V7 (only the V8 chapters + below-gate repairs cost GPU after).
+    champion: {
+      pre: { script: "togaf_epic_v7.py", args: ["--no-pdf"], state: "togaf_epic_v7_state.json" },
+      freshSeed: "togaf_epic_v8_state.json"
+    }
   }
 };
+
+/**
+ * Pure (T-068): should the V8 state be moved aside before a fresh seed? Only when it is OLDER than
+ * the V7 state the pre step just wrote — a V8 state newer than V7 was seeded from it in this run
+ * (a resumed run), so it is kept.
+ */
+export function staleSeedState(v8Mtime, v7Mtime) {
+  if (!Number.isFinite(v8Mtime)) return false; // no V8 state: nothing to move
+  if (!Number.isFinite(v7Mtime)) return false; // no fresh V7 state: keep what there is
+  return v8Mtime < v7Mtime;
+}
+
+/**
+ * T-068: move a stale V8 state aside before a fresh seed — MOVED into the evidence history, never
+ * deleted. Returns {moved:false} or {moved:true, to} (to is relative to dataOut).
+ */
+export function moveStaleSeed(dataOut, { pre, freshSeed }, now = new Date()) {
+  const v7 = path.join(dataOut, pre.state);
+  const v8 = path.join(dataOut, freshSeed);
+  const mt = (p) => (fs.existsSync(p) ? fs.statSync(p).mtimeMs : NaN);
+  if (!staleSeedState(mt(v8), mt(v7))) return { moved: false };
+  const hist = path.join(dataOut, "togaf_epic_evidence", "history");
+  fs.mkdirSync(hist, { recursive: true });
+  const to = path.join(hist, `${now.toISOString().replace(/[:.]/g, "-")}-${freshSeed}`);
+  if (fs.existsSync(to)) throw new Error(`refusing to overwrite ${to}`);
+  fs.copyFileSync(v8, to);
+  if (fs.readFileSync(to).equals(fs.readFileSync(v8))) fs.rmSync(v8);
+  else throw new Error(`copy of ${freshSeed} differs; the V8 state was left in place`);
+  return { moved: true, to: path.relative(dataOut, to) };
+}
 export function sadGenerator(role = process.env.LONGVIEW_EDITION_ROLE || "champion") {
   const m = methodFor("sad", role);
   const g = SAD_GENERATORS[m.id];
   if (!g) throw new Error(`no SAD generator registered for method ${m.id}`);
-  return { ...g, flow: m.id, label: m.label, role };
+  const chain = role === "champion" && g.champion ? g.champion : null;
+  return { ...g, champion: undefined, chain, flow: m.id, label: m.label, role };
 }
 
 export function methodFor(kind, role = "champion") {
