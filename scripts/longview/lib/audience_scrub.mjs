@@ -7,7 +7,7 @@
 // repeats what its sources say. Fixing each writer is a class of fixes that never ends; this module is
 // ONE seam every public deliverable passes before it is handed over:
 //
-//   1. every text file under the public data_out is scrubbed (machine names → roles, addresses / paths /
+//   1. every text file under the public data_out is scrubbed (machine names → roles only while audience.mjs forbids them; addresses / paths /
 //      emails / user folder → placeholders, private topics → "[private topic]");
 //   2. the original of every changed file is MOVED to the private workspace (withheld-public/<stamp>/),
 //      never deleted, and never left in the public workspace;
@@ -18,7 +18,7 @@
 // Counts only on stdout (R31): no file content, no hit text.
 import fs from "fs";
 import path from "path";
-import { PUBLIC_FORBIDDEN, scanPublic } from "./audience.mjs";
+import { MACHINE_RULES, PUBLIC_FORBIDDEN, scanPublic } from "./audience.mjs";
 
 // Same targets as REDACTIONS in audience.mjs, but path matches stop at markup (<, >) and markdown
 // emphasis (*) so a scrub never swallows a closing tag or a mermaid label.
@@ -29,9 +29,8 @@ const SCRUB = [
   [/\\\\[A-Za-z0-9.-]+\\[^\s"'`|)\]<>*]*/g, "[path]"],
   [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]"],
   [/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[address]"],
-  [/\bt480\b/gi, "the workstation"],
-  [/\boptimus\b/gi, "the desktop"],
-  [/\b(asus|vivobook)\b/gi, "the laptop"],
+  // T-068: machine names follow the one switch in audience.mjs (allowed in public since 2026-12-27)
+  ...MACHINE_RULES,
   [/\bnsdha\b/gi, "[user]"],
   [/\btailscale\b/gi, "the private network"],
   [/\btailnet\b/gi, "the private network"],

@@ -308,8 +308,12 @@ def media_table(est: dict) -> str:
     return "\n".join(rows) + "\n"
 
 
-_REDACT = [(re.compile(r"\bt480\b", re.I), "the workstation"), (re.compile(r"\boptimus\b", re.I), "the desktop"),
-           (re.compile(r"\b(asus|vivobook)\b", re.I), "the laptop"),
+# T-068 (owner 2026-12-27: "Machine names are fine"): mirrors PUBLIC_MACHINE_NAMES_ALLOWED in
+# scripts/longview/lib/audience.mjs — tests/longview_audience_machine_test.mjs fails if they differ.
+PUBLIC_MACHINE_NAMES_ALLOWED = True
+_MACHINE_RULES = [(re.compile(r"\bt480\b", re.I), "the workstation"), (re.compile(r"\boptimus\b", re.I), "the desktop"),
+                  (re.compile(r"\b(asus|vivobook)\b", re.I), "the laptop")]
+_REDACT = ([] if PUBLIC_MACHINE_NAMES_ALLOWED else _MACHINE_RULES) + [
            (re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "[address]"),
            (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), "[email]"),
            (re.compile(r"\b[A-Za-z]:\\[^\s\"'`|)\]]*"), "[path]"), (re.compile(r"\bnsdha\b", re.I), "[user]"),
@@ -317,7 +321,7 @@ _REDACT = [(re.compile(r"\bt480\b", re.I), "the workstation"), (re.compile(r"\bo
 
 
 def redact_public(x):
-    """T-057: the public SAD names roles, not machines; no addresses, paths, emails (mirrors lib/audience.mjs)."""
+    """T-057: no addresses, paths, emails in the public SAD (mirrors lib/audience.mjs); machine names per T-068."""
     if isinstance(x, str):
         for r, to in _REDACT:
             x = r.sub(to, x)

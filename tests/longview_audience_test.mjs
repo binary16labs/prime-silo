@@ -47,30 +47,24 @@ check(
   }
 );
 
-check("redaction: machines become roles; addresses, emails, paths, user folder removed", () => {
-  const r = redact(
-    "t480 and Optimus (ASUS) at 100.99.229.31 via tailscale; C:\\Users\\nsdha\\x; me@example.com; /f/benny-home/x"
-  );
-  for (const bad of [
-    "t480",
-    "Optimus",
-    "ASUS",
-    "100.99",
-    "tailscale",
-    "nsdha",
-    "example.com",
-    "/f/benny-home"
-  ])
-    assert.ok(!r.includes(bad), bad);
-  assert.match(r, /the workstation and the desktop \(the laptop\)/);
-  assert.deepEqual(redactDeep({ a: ["t480"], n: 3 }), { a: ["the workstation"], n: 3 });
-  assert.equal(hostRole("T480"), "workstation");
-  assert.equal(hostRole("optimus"), "desktop");
-  assert.equal(hostRole("zzz"), "machine");
-});
+check(
+  "redaction (T-068: machine names allowed): addresses, emails, paths, user folder removed",
+  () => {
+    const r = redact(
+      "t480 and Optimus (ASUS) at 100.99.229.31 via tailscale; C:\\Users\\nsdha\\x; me@example.com; /f/benny-home/x"
+    );
+    for (const bad of ["100.99", "tailscale", "nsdha", "example.com", "/f/benny-home"])
+      assert.ok(!r.includes(bad), bad);
+    assert.match(r, /^t480 and Optimus \(ASUS\) at \[address\] via the private network; \[path\]/);
+    assert.deepEqual(redactDeep({ a: ["t480"], n: 3 }), { a: ["t480"], n: 3 });
+    assert.equal(hostRole("T480"), "T480");
+    assert.equal(hostRole("optimus"), "optimus");
+    assert.equal(hostRole(""), "machine");
+  }
+);
 
 check(
-  "publicSlice: quarantined and card-less sessions never enter; hosts become roles; titles dropped",
+  "publicSlice: quarantined and card-less sessions never enter; hosts kept (T-068); titles dropped",
   () => {
     const inv = [
       { id: "a1", host: "t480", title: "secret title", timestamp: 1 },
@@ -86,15 +80,15 @@ check(
     const s = publicSlice(inv, cards, new Set(["q3"]));
     assert.deepEqual([...s.sids], ["a1"]);
     assert.deepEqual(s.excluded, { quarantined: 1, no_card: 1, not_public: 1, takeout: 0 });
-    assert.equal(s.inventory[0].host, "workstation");
+    assert.equal(s.inventory[0].host, "t480");
     assert.equal(s.inventory[0].title, null);
-    assert.equal(s.cards[0].card.intent, "on the workstation");
+    assert.equal(s.cards[0].card.intent, "on t480");
   }
 );
 
 check("scanPublic: every leak kind is caught, kinds only; clean text passes", () => {
   const kinds = (t, sids) => scanPublic(t, sids).map((h) => h.kind);
-  assert.deepEqual(kinds("built on the t480"), ["machine name"]);
+  assert.deepEqual(kinds("built on the t480 and optimus"), [], "T-068: machine names are allowed");
   assert.deepEqual(kinds("at 192.168.68.125"), ["address"]);
   assert.deepEqual(kinds("C:\\Users\\x"), ["windows path"]);
   assert.deepEqual(kinds("mail a@b.co"), ["email"]);

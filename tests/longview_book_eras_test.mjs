@@ -33,6 +33,7 @@ import {
   methodFor
 } from "../scripts/longview/lib/edition.mjs";
 import { bookMethodFor, seedFromEdition } from "../scripts/longview/lib/opus.mjs";
+import { GENESIS_BOOK_METHODS } from "../scripts/longview/lib/genesis.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -75,25 +76,26 @@ const check = (name, fn) => {
 };
 
 check(
-  "method registry (T-052, C2 promotion; T-056): champion book is V3; challenger is V3.2; V2 retired",
+  "method registry (T-068, C4 promotion): champion book is V3.3; no challenger; V2 + V3 retired",
   () => {
-    assert.equal(METHODS.book.id, BOOK_ERA_METHOD);
-    assert.equal(methodFor("book", "champion").id, "ai_vampire_v3");
-    assert.equal(CHALLENGER_METHODS.book.id, "ai_vampire_v3_3");
-    assert.equal(methodFor("book", "challenger").id, "ai_vampire_v3_3");
-    assert.ok(
-      ERA_BOOK_METHODS.has(METHODS.book.id) && ERA_BOOK_METHODS.has(CHALLENGER_METHODS.book.id)
+    assert.equal(METHODS.book.id, "ai_vampire_v3_3");
+    assert.equal(methodFor("book", "champion").id, "ai_vampire_v3_3");
+    assert.equal(CHALLENGER_METHODS.book, undefined);
+    assert.throws(() => methodFor("book", "challenger"), /no challenger method for book/);
+    assert.ok(ERA_BOOK_METHODS.has(METHODS.book.id) && GENESIS_BOOK_METHODS.has(METHODS.book.id));
+    assert.deepEqual(
+      RETIRED_METHODS.book.map((m) => m.id),
+      ["ai_vampire_v2", BOOK_ERA_METHOD]
     );
-    assert.equal(RETIRED_METHODS.book[0].id, "ai_vampire_v2");
   }
 );
 
 check(
-  "opus era mode follows the ROLE's method (champion → V3; challenger → V3.2; none → null, refused)",
+  "opus era mode follows the ROLE's method (champion → V3.3; challenger → none → null, refused)",
   () => {
-    assert.equal(bookMethodFor("champion").id, BOOK_ERA_METHOD);
-    assert.equal(bookMethodFor("challenger").id, "ai_vampire_v3_3");
-    assert.equal(bookMethodFor("challenger", METHODS, {}), null);
+    assert.equal(bookMethodFor("champion").id, "ai_vampire_v3_3");
+    assert.equal(bookMethodFor("challenger"), null);
+    assert.equal(bookMethodFor("challenger", METHODS, { book: { id: "x" } }).id, "x");
     // the old wiring (era mode only for a challenger) would have built the promoted champion as V2:
     assert.equal(bookMethodFor("champion", { book: { id: "ai_vampire_v2" } }).id, "ai_vampire_v2");
   }

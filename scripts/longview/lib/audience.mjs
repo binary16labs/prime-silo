@@ -6,8 +6,22 @@
 // public_eligible (never titles). Shareable, NOT published.
 //
 // The public set is a deterministic allow-list (never a model's judgement), and the public check is
-// fail-closed: any machine name, address, path, email, private project or private session id in a
-// public deliverable stops the public edition.
+// fail-closed: any address, path, email, private project or private session id in a public
+// deliverable stops the public edition.
+//
+// T-068 (owner 2026-12-27, chat: "Machine names are fine, let's move to the challenger"): machine
+// names may appear in public. ONE switch below decides it for every public rule list — the slice
+// redaction, the check, the T-067 scrub (audience_scrub.mjs imports MACHINE_RULES) and the Python
+// mirror in runtime/scripts/togaf_epic_v8_parts.py (tests/longview_audience_machine_test.mjs keeps
+// that mirror in step). Flip it back to false and every list redacts and withholds machine names again.
+export const PUBLIC_MACHINE_NAMES_ALLOWED = true;
+// The machine-name rules, used only while machine names are NOT allowed in public.
+export const MACHINE_NAME_RULES = [
+  [/\bt480\b/gi, "the workstation"],
+  [/\boptimus\b/gi, "the desktop"],
+  [/\b(asus|vivobook)\b/gi, "the laptop"]
+];
+export const MACHINE_RULES = PUBLIC_MACHINE_NAMES_ALLOWED ? [] : MACHINE_NAME_RULES;
 
 export const PUBLIC_PROJECTS = new Set([
   "prime-silo",
@@ -62,11 +76,10 @@ export function isPublicCard(card) {
   return p === "binary16" && PUBLIC_ANCHOR.test(t);
 }
 
-// Machine names → roles; addresses, paths, emails and the user folder → placeholders.
+// Machine names → roles (only while not allowed, see above); addresses, paths, emails and the user
+// folder → placeholders.
 const REDACTIONS = [
-  [/\bt480\b/gi, "the workstation"],
-  [/\boptimus\b/gi, "the desktop"],
-  [/\b(asus|vivobook)\b/gi, "the laptop"],
+  ...MACHINE_RULES,
   [/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[address]"],
   [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]"],
   [/\b[A-Za-z]:\\[^\s"'`|)\]]*/g, "[path]"],
@@ -89,7 +102,9 @@ export function redactDeep(x) {
   return x;
 }
 export const hostRole = (h) =>
-  ({ t480: "workstation", optimus: "desktop" })[String(h || "").toLowerCase()] || "machine";
+  PUBLIC_MACHINE_NAMES_ALLOWED
+    ? String(h || "") || "machine"
+    : { t480: "workstation", optimus: "desktop" }[String(h || "").toLowerCase()] || "machine";
 
 /**
  * Pure: the public slice of a workspace. inventory/cards from the private workspace →
@@ -128,9 +143,7 @@ export function publicSlice(inventory, cards, quarantined = new Set()) {
 }
 
 const PUBLIC_LEAKS = [
-  [/\bt480\b/i, "machine name"],
-  [/\boptimus\b/i, "machine name"],
-  [/\b(asus|vivobook)\b/i, "machine name"],
+  ...MACHINE_RULES.map(([re]) => [new RegExp(re.source, "i"), "machine name"]),
   [/\b(?:\d{1,3}\.){3}\d{1,3}\b/, "address"],
   [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/, "email"],
   [/\b[A-Za-z]:\\\\?[A-Za-z]/, "windows path"],

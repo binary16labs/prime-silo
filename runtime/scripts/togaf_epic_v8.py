@@ -105,7 +105,7 @@ def main() -> int:
     comp = v7.inventory_compliance(controls)
     est = v8p.harvest_estate(bh / "workspaces" / args.workspace, v8p.find_home_code(),
                                Path(os.environ.get("ESTATE_BACKUP_ROOT", r"F:\backups")), REPO / "config" / "estate-hosts.json")
-    if os.environ.get("LONGVIEW_AUDIENCE") == "public":  # T-057: roles, not machines; no addresses/paths/emails
+    if os.environ.get("LONGVIEW_AUDIENCE") == "public":  # T-057: no addresses/paths/emails (machine names: T-068 switch)
         est = v8p.redact_public(est)
         base._emit("audience: PUBLIC (estate record redacted)")
     v8inv, v8dia, v8score = v8p.v8_inventory(est), v8p.v8_diagrams(est), v8p.v8_scores(est)

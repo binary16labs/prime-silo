@@ -1,13 +1,18 @@
-// EP-Y Y5: the edition ROLE picks the SAD generator. Champion → togaf_epic_v7 (unchanged);
-// challenger → togaf_epic_v8_1 (V8 + section gate repair), which writes its own files and can never overwrite the champion's.
+// EP-Y Y5: the edition ROLE picks the SAD generator. T-068 (2026-12-27): the owner promoted the C4
+// challenger, so the champion runs togaf_epic_v8_1 on a FRESH V7 base, and there is no challenger until
+// C6 registers one (a challenger run is refused).
 //   node tests/longview_sad_generator_test.mjs
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  CHALLENGER_METHODS,
+  RETIRED_METHODS,
   SAD_GENERATORS,
   sadGenerator,
+  moveStaleSeed,
+  staleSeedState,
   writeEdition,
   foldEditionManifest
 } from "../scripts/longview/lib/edition.mjs";
@@ -19,47 +24,93 @@ const check = (name, fn) => {
   console.log(`  ok  ${name}`);
 };
 
-check("champion runs v7 exactly as before", () => {
+check("T-068: champion runs v8.1 with a fresh V7 base step (no V7 PDF) and a fresh V8 seed", () => {
   const g = sadGenerator("champion");
-  assert.equal(g.flow, "togaf_epic_v7");
-  assert.equal(g.script, "togaf_epic_v7.py");
-  assert.equal(g.base, "TOGAF_EPIC_V7_SAD_binary16");
-  assert.deepEqual(g.args, []);
+  assert.equal(g.flow, "togaf_epic_v8_1");
+  assert.equal(g.script, "togaf_epic_v8.py");
+  assert.equal(g.base, "TOGAF_EPIC_V8_SAD_binary16");
+  assert.deepEqual(g.args, ["--seed-from-v7", "--resume", "--repair-below-gate"]);
+  assert.deepEqual(g.chain, {
+    pre: { script: "togaf_epic_v7.py", args: ["--no-pdf"], state: "togaf_epic_v7_state.json" },
+    freshSeed: "togaf_epic_v8_state.json"
+  });
+  assert.equal(g.champion, undefined, "the registry's champion block is not leaked as a field");
 });
 
-check(
-  "challenger runs v8.1 (T-053: section gate repair), seeded from the champion's state, into its own files",
-  () => {
-    const g = sadGenerator("challenger");
-    assert.equal(g.flow, "togaf_epic_v8_1");
-    assert.equal(g.script, "togaf_epic_v8.py");
-    assert.equal(g.base, "TOGAF_EPIC_V8_SAD_binary16");
-    assert.deepEqual(g.args, ["--seed-from-v7", "--resume", "--repair-below-gate"]);
-    assert.notEqual(g.base, sadGenerator("champion").base);
-    // the C2 V8 generator stays registered exactly as it ran (lineage of the C2 challenger)
-    assert.deepEqual(SAD_GENERATORS.togaf_epic_v8.args, ["--seed-from-v7", "--resume"]);
-  }
-);
+check("T-068: no challenger until C6 registers one — a challenger SAD run is refused", () => {
+  assert.deepEqual(CHALLENGER_METHODS, {});
+  assert.throws(() => sadGenerator("challenger"), /no challenger method for sad/);
+  // retired + earlier generators stay registered exactly as they ran (lineage + one-line rollback)
+  assert.deepEqual(SAD_GENERATORS.togaf_epic_v7.args, []);
+  assert.deepEqual(SAD_GENERATORS.togaf_epic_v8.args, ["--seed-from-v7", "--resume"]);
+  assert.equal(RETIRED_METHODS.sad[0].id, "togaf_epic_v7");
+  assert.equal(RETIRED_METHODS.sad[0].by, "C4 promotion");
+});
 
-check("NEGATIVE: unknown role refused; every registered method has a generator", () => {
+check("NEGATIVE: unknown role refused; the champion method has a generator", () => {
   assert.throws(() => sadGenerator("auditor"), /champion\|challenger/);
-  for (const role of ["champion", "challenger"]) assert.ok(SAD_GENERATORS[sadGenerator(role).flow]);
+  assert.ok(SAD_GENERATORS[sadGenerator("champion").flow]);
 });
 
 check("default role comes from LONGVIEW_EDITION_ROLE", () => {
   const prev = process.env.LONGVIEW_EDITION_ROLE;
   try {
     process.env.LONGVIEW_EDITION_ROLE = "challenger";
-    assert.equal(sadGenerator().flow, "togaf_epic_v8_1");
+    assert.throws(() => sadGenerator(), /no challenger method/);
     delete process.env.LONGVIEW_EDITION_ROLE;
-    assert.equal(sadGenerator().flow, "togaf_epic_v7");
+    assert.equal(sadGenerator().flow, "togaf_epic_v8_1");
   } finally {
     if (prev === undefined) delete process.env.LONGVIEW_EDITION_ROLE;
     else process.env.LONGVIEW_EDITION_ROLE = prev;
   }
 });
 
-check("writeEdition(challenger) copies the V8 files only; LATEST keeps the champion", () => {
+check("T-068: the V8 state is moved aside only when it is OLDER than the fresh V7 state", () => {
+  assert.equal(staleSeedState(100, 200), true, "C4's old V8 state, V7 just rebuilt → move");
+  assert.equal(staleSeedState(300, 200), false, "seeded from this V7 (a resumed run) → keep");
+  assert.equal(staleSeedState(200, 200), false);
+  assert.equal(staleSeedState(NaN, 200), false, "no V8 state → nothing to move");
+  assert.equal(staleSeedState(100, NaN), false, "no fresh V7 state → keep what there is");
+});
+
+check(
+  "T-068: moveStaleSeed moves an old V8 state into the history (never deletes); keeps a fresh one",
+  () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "t068-"));
+    try {
+      const chain = sadGenerator("champion").chain;
+      const v7 = path.join(tmp, chain.pre.state);
+      const v8 = path.join(tmp, chain.freshSeed);
+      fs.writeFileSync(v8, '{"sections":{"old":1}}');
+      fs.writeFileSync(v7, '{"sections":{"new":1}}');
+      fs.utimesSync(v8, new Date("2026-12-25T00:00:00Z"), new Date("2026-12-25T00:00:00Z"));
+      fs.utimesSync(v7, new Date("2026-12-27T00:00:00Z"), new Date("2026-12-27T00:00:00Z"));
+      const r = moveStaleSeed(tmp, chain, new Date("2026-12-27T05:00:00Z"));
+      assert.equal(r.moved, true);
+      assert.equal(fs.existsSync(v8), false, "V8 seeds from the fresh V7 next");
+      assert.equal(fs.readFileSync(path.join(tmp, r.to), "utf8"), '{"sections":{"old":1}}');
+      assert.match(
+        r.to,
+        /^togaf_epic_evidence[\\/]history[\\/]2026-12-27T05-00-00-000Z-togaf_epic_v8_state\.json$/
+      );
+      // a resumed run: V8 seeded after this V7 → kept
+      fs.writeFileSync(v8, '{"sections":{"seeded":1}}');
+      assert.deepEqual(moveStaleSeed(tmp, chain), { moved: false });
+      assert.equal(fs.readFileSync(v8, "utf8"), '{"sections":{"seeded":1}}');
+      // never overwrites an earlier copy
+      fs.utimesSync(v8, new Date("2026-12-25T00:00:00Z"), new Date("2026-12-25T00:00:00Z"));
+      assert.throws(
+        () => moveStaleSeed(tmp, chain, new Date("2026-12-27T05:00:00Z")),
+        /refusing to overwrite/
+      );
+      assert.ok(fs.existsSync(v8));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+);
+
+check("writeEdition(champion) copies the V8.1 SAD only (the V7 base is not a deliverable)", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "y5-"));
   try {
     const dataOut = path.join(tmp, "data_out");
@@ -76,21 +127,18 @@ check("writeEdition(challenger) copies the V8 files only; LATEST keeps the champ
       agent: {},
       promptVersion: "p"
     };
-    writeEdition({ ...base, dataOut, opusDir: "iterations/champ" });
-    const { editionDir } = writeEdition({
-      ...base,
-      dataOut,
-      opusDir: "iterations/chal",
-      role: "challenger"
-    });
+    const { editionDir } = writeEdition({ ...base, dataOut, opusDir: "iterations/champ" });
     const files = fs.readdirSync(editionDir).sort();
     assert.deepEqual(
       files.filter((f) => /SAD/.test(f)),
       ["TOGAF_EPIC_V8_SAD_binary16.md", "TOGAF_EPIC_V8_SAD_binary16.pdf"]
     );
+    assert.throws(
+      () => writeEdition({ ...base, dataOut, opusDir: "iterations/chal", role: "challenger" }),
+      /no challenger method/
+    );
     const latest = JSON.parse(fs.readFileSync(path.join(dataOut, "LATEST.json"), "utf8"));
     assert.equal(latest.sad.edition, "champ");
-    assert.equal(latest.sad.challengers[0].edition, "chal");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -104,7 +152,7 @@ check("T-032: two runs fold into ONE edition — methods + per-deliverable linea
     const dataOut = path.join(tmp, "data_out");
     fs.mkdirSync(dataOut, { recursive: true });
     for (const ext of ["md", "pdf"])
-      fs.writeFileSync(path.join(dataOut, `TOGAF_EPIC_V7_SAD_binary16.${ext}`), `v7.${ext}`);
+      fs.writeFileSync(path.join(dataOut, `TOGAF_EPIC_V8_SAD_binary16.${ext}`), `v8.${ext}`);
     const base = {
       inventory: [],
       cardsDir: path.join(tmp, "cards"),
@@ -133,7 +181,7 @@ check("T-032: two runs fold into ONE edition — methods + per-deliverable linea
     );
     assert.equal(m.deliverables.sad.code.head, "aaa");
     assert.equal(m.deliverables.book.code.head, "bbb");
-    assert.ok(m.files.some((f) => f.name === "TOGAF_EPIC_V7_SAD_binary16.pdf"));
+    assert.ok(m.files.some((f) => f.name === "TOGAF_EPIC_V8_SAD_binary16.pdf"));
     const latest = JSON.parse(fs.readFileSync(path.join(dataOut, "LATEST.json"), "utf8"));
     assert.equal(latest.sad.edition, "c1");
     assert.equal(latest.book.edition, "c1");

@@ -257,11 +257,15 @@ check("verify catches a tampered card, an extra file, and a public title/leak", 
   const pp = [...q.keys()].find((k) => k.endsWith(".card.md"));
   q.set(
     pp,
-    q.get(pp).replace("---\n", '---\ntitle: "x"\n').replace("About:", "On the t480 About:")
+    q
+      .get(pp)
+      .replace("---\n", '---\ntitle: "x"\n')
+      .replace("About:", "On the t480 at 10.0.0.9 About:")
   );
   const kinds = verifySpine(q).problems.map((x) => x.kind);
   assert.ok(kinds.includes("public-field:title"));
-  assert.ok(kinds.includes("scan:machine name"));
+  assert.ok(kinds.includes("scan:address"));
+  assert.ok(!kinds.includes("scan:machine name"), "T-068: machine names are allowed in public");
 });
 
 check("audit chain: verifies, and a changed event breaks it", () => {
@@ -335,9 +339,8 @@ check("toLongview: a full LONGVIEW card + row; public rows use the host role and
   assert.equal(row.timestamp, Date.parse("2026-11-15T12:00:00Z"));
   const pc = cardsOf(pub.files).find((x) => x.fm.id === cardId("youtube", "vidAAAAAAA1"));
   const p = toLongview(pc, { audience: "public", exportId: "E1", host: "t480" });
-  assert.equal(p.row.host, "workstation");
+  assert.equal(p.row.host, "t480"); // T-068: machine names allowed in public
   assert.equal(p.row.title, null);
-  assert.ok(!JSON.stringify(p).includes("t480"));
 });
 
 check("mergeInventory replaces earlier takeout rows, keeps sessions", () => {

@@ -74,7 +74,7 @@ if (args[0] === "public") {
     excluded: slice.excluded,
     media_moments: moments,
     owner_scope:
-      "Prime-Silo + Benny + how it was built (machine names removed) + public_eligible AI learning; shareable, not published"
+      "Prime-Silo + Benny + how it was built (machine names allowed since T-068) + public_eligible AI learning; shareable, not published"
   });
   // private sids stay in the PRIVATE workspace (the check reads them from there)
   for (const f of ["manifest.yaml", ".gitignore"])
