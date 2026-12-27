@@ -205,7 +205,9 @@ jobs:
           - artifact_name: macos-arm64
             arch: arm64
             platform_dir: macos
-            runner: macos-latest
+            # T-066: cross-built on Intel. GitHub's arm64 macOS pool kept failing to start this job
+            # (v1.24.10 + v1.24.11 lost); check-macos-arch.sh proves the output is arm64.
+            runner: macos-15-intel
             script: macos-package.js
     steps:
       - uses: actions/checkout@v4
@@ -252,6 +254,11 @@ jobs:
           SPACE_RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
           SKIP_SIGNING: ${{ runner.os == 'macOS' && env.HAS_MACOS_SIGNING_CERT != '1' && '1' || '' }}
         run: node packaging/scripts/${{ matrix.script }} --arch ${{ matrix.arch }}
+
+      - name: Check macOS binary architecture (T-066)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash packaging/scripts/check-macos-arch.sh dist/desktop/macos ${{ matrix.arch }}
 
       - uses: actions/upload-artifact@v4
         with:
