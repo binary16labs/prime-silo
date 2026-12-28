@@ -13,6 +13,7 @@ import { config } from "./lib/config.mjs";
 import { hostRole, publicSlice, redact, redactDeep, scanPublic } from "./lib/audience.mjs";
 import { publicMediaView } from "./lib/media.mjs";
 import { scrubWorkspace } from "./lib/audience_scrub.mjs";
+import { writeAddendum } from "./lib/edition_addendum.mjs";
 import { mdToHtml, htmlToPdf } from "./lib/book_pdf.mjs";
 import { spawnSync } from "child_process";
 import { fileURLToPath } from "url";
@@ -169,9 +170,35 @@ if (args[0] === "public") {
     )
   );
   process.exit(res.print_failed ? 3 : 0);
+} else if (args[0] === "fingerprints") {
+  // T-077: record what the scrub did to each edition's files, beside MANIFEST.json. Exit 4 if any
+  // change cannot be proven to be the scrub. Counts only.
+  const ws = opt("--workspace", "longview_public");
+  const from = opt(
+    "--withheld-from",
+    read(wsDir(ws, "longview", "audience.json"), {})?.from || "longview_v5"
+  );
+  if (from === ws) throw new Error("--withheld-from must be the private workspace");
+  const root = wsDir(ws, "data_out", "iterations");
+  const only = opt("--edition", null);
+  let bad = 0;
+  for (const e of fs.existsSync(root) ? fs.readdirSync(root).sort() : []) {
+    if ((only && e !== only) || !fs.existsSync(path.join(root, e, "MANIFEST.json"))) continue;
+    const r = writeAddendum({
+      editionDir: path.join(root, e),
+      withheldRoot: wsDir(from, "data_out", "withheld-public"),
+      dryRun: args.includes("--dry-run")
+    });
+    bad += r.unexplained.length;
+    console.log(
+      `${e}: ${r.same} unchanged, ${r.proven.length} proven, ${r.unexplained.length} unexplained`
+    );
+    for (const u of r.unexplained) console.log(`  ${u.name}: ${u.why}`);
+  }
+  process.exit(bad ? 4 : 0);
 } else {
   console.error(
-    "usage: audience.mjs public [--from ws] [--to ws] | check [--workspace ws] | scrub [--workspace ws] [--withheld-to ws] [--dry-run]"
+    "usage: audience.mjs public [--from ws] [--to ws] | check [--workspace ws] | scrub [--workspace ws] [--withheld-to ws] [--dry-run] | fingerprints [--workspace ws] [--withheld-from ws] [--edition name] [--dry-run]"
   );
   process.exit(2);
 }
