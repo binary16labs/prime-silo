@@ -128,6 +128,8 @@ json(path.join(tmp, "home_code", "manifests", "estate-ontology.json"), {
 });
 json(stateDir("lineage", "estate-record.json"), { schema: "longview.estate-record/1" });
 json(stateDir("media", "record.json"), { schema: MEDIA_SCHEMA });
+const SESSION = "0a1b2c3d";
+json(stateDir("inventory.json"), [{ id: SESSION.repeat(4), ts: 1780000000000 }]);
 
 const dir = workspaceDir("data_out", "iterations", "t080");
 const outline = (sections) => ({
@@ -173,6 +175,26 @@ await check(
     assert.deepEqual(fs.readdirSync(path.join(dir, "sections")), []);
   }
 );
+
+await check("T-085: the writer's (id) and [id] citations are counted, not lost", async () => {
+  const id = SESSION;
+  json(path.join(dir, "arcs.json"), {
+    arcs: [{ title: "a", thread: "t", sids: [id], projects: [] }]
+  });
+  const draft = `### t\n\n${"The vampire was hungry and it drained the quiet hours. ".repeat(50)}\nOne (${id}). Two [${id}]. Three [longview_card_${id}.md]. Four (sid: ${id}).`;
+  serve((u, b) =>
+    u.includes("/chat/")
+      ? [200, { choices: [{ message: { content: draft }, finish_reason: "stop" }], usage: {} }]
+      : [200, { results: rows(`longview_card_${id} ${b?.query}`) }]
+  );
+  R.resetSearchMemory();
+  await runOpus();
+  const meta = JSON.parse(fs.readFileSync(path.join(dir, "sections", "p1s1.meta.json"), "utf8"));
+  assert.deepEqual([meta.gate.cites, meta.gate.errs, meta.cited_sids], [4, [], [id]]);
+  assert.ok(meta.cite_fixes >= 3);
+  fs.rmSync(path.join(dir, "sections"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "sections"));
+});
 
 await check("a finished book needs no search; a chapter without planned sections does", () => {
   put(outline((n) => [{ id: `p${n}s1` }]));

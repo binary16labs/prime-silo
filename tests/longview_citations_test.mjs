@@ -8,6 +8,7 @@ import {
   shownSids,
   checkCitations,
   stripInvalidCitations,
+  normaliseCitations,
   allowedBlock
 } from "../scripts/longview/lib/citations.mjs";
 import { sectionGate } from "../scripts/longview/lib/opus.mjs";
@@ -100,5 +101,34 @@ assert.ok(!g.errs.some((e) => /abc123/.test(e)), "the gate no longer shows the 6
 // ── the prompt block writes the ids out, and says what to do when there are none ──
 assert.match(allowedBlock(allowed), /059b4293.*7a1c0e55|7a1c0e55.*059b4293/);
 assert.match(allowedBlock(new Set()), /never write a \(sid: …\)/);
+
+// ── T-085: a real citation in the wrong brackets counts; nothing else is touched ──
+{
+  const k = new Set(["059b4293", "7a1c0e55", "132d2218"]);
+  const n = (t) => normaliseCitations(t, k).text;
+  assert.equal(n("It ran (059b4293)."), "It ran (sid: 059b4293).");
+  assert.equal(n("It ran [059b4293]."), "It ran (sid: 059b4293).");
+  assert.equal(n("It ran [sid: 059b4293]."), "It ran (sid: 059b4293).");
+  assert.equal(n("It ran [longview_card_059b4293.md]."), "It ran (sid: 059b4293).");
+  assert.equal(n("It ran (059b4293793384e56047a7c3f77f68e6)."), "It ran (sid: 059b4293).");
+  assert.equal(
+    n("Both (059b4293, 7a1c0e55) and [132d2218]."),
+    "Both (sid: 059b4293) (sid: 7a1c0e55) and (sid: 132d2218)."
+  );
+  const right = "Fine (sid: 059b4293) (concept: Gate).";
+  assert.deepEqual(normaliseCitations(right, k), { text: right, changed: 0 });
+  // a commit hash, a link, a remark, a list with one unknown id: left exactly as written
+  for (const t of [
+    "Fixed in (5224d4c9).",
+    "See [059b4293](https://example.com/x).",
+    "The run (059b4293 was slow) ended.",
+    "Two (059b4293, 5224d4c9) runs."
+  ])
+    assert.equal(n(t), t);
+  // known, but not in this section's evidence: now seen, and removed like any other
+  const shown = new Set(["059b4293"]);
+  assert.deepEqual(checkCitations("x [7a1c0e55]", shown).invalid, [], "the old blind spot");
+  assert.deepEqual(checkCitations(n("x [7a1c0e55]"), shown).invalid, ["7a1c0e55"]);
+}
 
 console.log("longview_citations_test: all assertions passed");

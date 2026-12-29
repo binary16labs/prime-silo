@@ -20,6 +20,7 @@ import {
   citedSids,
   checkCitations,
   stripInvalidCitations,
+  normaliseCitations,
   allowedBlock
 } from "./citations.mjs";
 import { repairMarkdown } from "./md_fences.mjs";
@@ -961,6 +962,7 @@ export async function runOpus({ interrupted = () => false } = {}) {
       let critique = { fixes: [], connects: null };
       let tokens = { prompt: 0, completion: 0 };
       let fenceFixes = 0;
+      let citeFixes = 0;
       const MAX = arcList.length ? 3 : 2; // extra revise budget only where there's an arc to land
       for (let attempt = 0; attempt < MAX; attempt++) {
         const problems = [
@@ -983,7 +985,10 @@ export async function runOpus({ interrupted = () => false } = {}) {
         // repair at the source so the stored section (and its gate) see clean text, not only at print.
         const fenced = repairMarkdown(res.content.trim());
         fenceFixes += fenced.fixes.length;
-        const text = fenced.md.trim();
+        // T-085: a real citation in the wrong brackets is put in the one form the gate reads.
+        const cited = normaliseCitations(fenced.md.trim(), known);
+        citeFixes += cited.changed;
+        const text = cited.text;
         const g = sectionGate(text, arcSids, allowed);
         // "Better" = fewer craft errors, then stronger arc landing, then more cites.
         if (
@@ -1051,6 +1056,7 @@ export async function runOpus({ interrupted = () => false } = {}) {
             ],
             tokens,
             fence_fixes: fenceFixes,
+            cite_fixes: citeFixes,
             gate: bestGate,
             model: config.LONGVIEW_MODEL,
             ts: new Date().toISOString()

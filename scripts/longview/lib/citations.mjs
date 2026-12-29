@@ -32,6 +32,33 @@ export function knownSids({ inventory = [], quarantined = [], superseded = [] } 
   return out;
 }
 
+/**
+ * T-085: the model often cites a real session in the wrong form: "(1a2b3c4d)", "[1a2b3c4d]",
+ * "[longview_card_1a2b3c4d.md]", "[sid: 1a2b3c4d]". The gate reads "(sid: X)" only, so the citation
+ * counted as none, and an id outside the evidence was never checked. Every bracket that holds nothing
+ * but KNOWN session ids becomes "(sid: X)", one per id. Any other bracket (a commit hash, a link, a
+ * remark) is left exactly as it is. Returns the text + how many brackets were changed.
+ */
+const CITE_ITEM = String.raw`(?:sid:\s*|session:?\s+)?(?:longview_card_)?[0-9a-f]{8}(?:[0-9a-f-]{0,28})(?:\.md)?`;
+const CITE_GROUP = new RegExp(
+  String.raw`(\(|\[)\s*(${CITE_ITEM}(?:\s*(?:,|;|&|and)\s*${CITE_ITEM})*)\s*(\)|\])(?!\()`,
+  "gi"
+);
+export function normaliseCitations(text, known) {
+  let changed = 0;
+  const out = String(text || "").replace(CITE_GROUP, (whole, open, body, close) => {
+    if ((open === "(") !== (close === ")")) return whole;
+    const ids = body
+      .split(/\s*(?:,|;|&|\band\b)\s*/i)
+      .map((x) => sid8(x.replace(/^(?:sid:|session:?)\s*/i, "").replace(/^longview_card_/i, "")));
+    if (!ids.every((i) => known.has(i))) return whole;
+    const right = [...new Set(ids)].map((i) => `(sid: ${i})`).join(" ");
+    if (right !== whole) changed++;
+    return right;
+  });
+  return { text: out, changed };
+}
+
 /** Every id cited as "(sid: X)" — normalised, malformed ones included (they must fail). */
 export function citedSids(text) {
   return [...String(text || "").matchAll(SID_CITE)].map((m) => sid8(m[1]));
