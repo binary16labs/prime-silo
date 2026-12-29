@@ -711,7 +711,7 @@ async function groundBook(interrupted) {
   if (!seedName)
     throw new Error("V3.4 needs LONGVIEW_BOOK_SEED_DIR: the finished champion edition");
   const seed = workspaceDir("data_out", ...seedName.split("/"));
-  if (path.resolve(seed) === path.resolve(opusDir()))
+  if (path.resolve(seed).toLowerCase() === path.resolve(opusDir()).toLowerCase())
     throw new Error("V3.4 must not write into the champion edition it starts from");
   if (hasUnwrittenSections(seed))
     throw new Error(`the champion edition ${seedName} is not finished`);
@@ -724,7 +724,20 @@ async function groundBook(interrupted) {
   const cardAt = cardsBySid();
   const cardOf = (sid) => (known.has(sid) ? cardAt(sid) : null); // a quarantined card is never read
   const ids = [...new Map(allSections(outline).map((x) => [x.s.id, x])).values()];
-  const total = { kept: 0, rewritten: 0, quoted: 0, uncited: 0, removed: 0 };
+  const seedText = (id) =>
+    normaliseCitations(fs.readFileSync(path.join(seed, "sections", `${id}.md`), "utf8"), known)
+      .text;
+  // session → number of sections that cite it NOW: the new text where a section is done, else the seed.
+  // Kept up to date, so the last section that cites a session can never give it away.
+  const citedIn = new Map();
+  const count = (text, by) => {
+    for (const x of new Set(citedSids(text))) citedIn.set(x, (citedIn.get(x) || 0) + by);
+  };
+  for (const { s } of ids) {
+    const file = opusDir("sections", `${s.id}.md`);
+    count(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : seedText(s.id), 1);
+  }
+  const total = { kept: 0, rewritten: 0, quoted: 0, removed: 0, retried: 0 };
   let n = 0;
   for (const { ch, s } of ids) {
     n++;
@@ -736,34 +749,37 @@ async function groundBook(interrupted) {
     const meta = JSON.parse(
       fs.readFileSync(path.join(seed, "sections", `${s.id}.meta.json`), "utf8")
     );
-    const before = fs.readFileSync(path.join(seed, "sections", `${s.id}.md`), "utf8");
+    const before = seedText(s.id);
     const arcSids = meta.arc_sids || [];
     const ask = async (request, attempt) => {
       const res = await chat({
-        system: prompt("vampire_ground"),
+        system: prompt(attempt === "facts" ? "vampire_ground_fact" : "vampire_ground"),
         user: request,
         maxTokens: 900,
-        temperature: attempt === 0 ? 0.3 : 0.1
+        temperature: attempt === 0 ? 0.4 : 0.2
       });
       tokens.prompt += res.prompt_tokens || 0;
       tokens.completion += res.completion_tokens || 0;
       return res.content;
     };
-    const carriesTheme = (claim) => themeHits(claim).hits > 0;
-    const grounded = await groundSection(before, { cardOf, ask, keepProse: carriesTheme });
-    const old = sectionGate(before, arcSids, known).errs.length;
-    let out = grounded;
-    let gate = sectionGate(out.md, arcSids, known);
-    if (gate.errs.length > old) {
-      // the rewrite took the theme (or the length) with it: keep those sentences, without a citation
-      const alt = grounded.withProse();
-      const g = sectionGate(alt.md, arcSids, known);
-      if (g.errs.length < gate.errs.length) [out, gate] = [alt, g];
-    }
+    const found = [...shownSids(JSON.stringify(meta.evidence_sources || []), known)];
+    const must = new Set(citedSids(before).filter((x) => citedIn.get(x) === 1));
+    const oneOf = arcSids.map((x) => x.slice(0, 8).toLowerCase());
+    const out = await groundSection(before, {
+      cardOf,
+      ask,
+      mustKeep: /vampir/i,
+      found,
+      must,
+      oneOf
+    });
+    const gate = sectionGate(out.md, arcSids, known);
     const arcList = arcs.filter((a) => (meta.arcs || []).includes(a.title));
     const critique = await critiqueSection(arcList, out.md); // T-060: judge the text that ships
     for (const k of Object.keys(total)) total[k] += out.stats[k];
     fs.writeFileSync(file, out.md);
+    count(before, -1);
+    count(out.md, 1);
     fs.writeFileSync(
       opusDir("sections", `${s.id}.meta.json`),
       JSON.stringify(

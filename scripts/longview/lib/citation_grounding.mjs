@@ -2,9 +2,11 @@
 //
 // The writer drafts from memory and attaches "(sid: …)" afterwards. The signed rubric checks that the
 // id exists, not that the card backs the sentence: in the C2 blind check 5 of 60 did. The C6 book
-// challenger (V3.4) takes the champion's finished sections and changes ONE thing: a cited sentence is
-// kept when a line of the card backs it, otherwise it is rewritten from a line of that card, and a
-// rewrite that adds something is refused. Citations stay on the same sessions, so coverage is equal.
+// challenger (V3.4) takes the champion's finished sections and changes ONE thing, the citations. A
+// paragraph whose cited sentences are all backed by a line of their card stays as it is. Any other is
+// rewritten around card lines that suit it: the model writes, code checks every cited sentence against
+// its line, and a sentence that still adds something is replaced by a quote of the card. The section
+// cites the same sessions as before, so coverage is equal.
 export const BOOK_GROUNDED_METHOD = "ai_vampire_v3_4";
 
 // Where the numbers come from: the 64 items judged blind for C2 (T-051). The best single card line
@@ -68,6 +70,12 @@ export function cardFacts(card) {
   }
   return [...new Set(out)];
 }
+/** The lines worth telling: what was done, decided or failed. Loose notes only when a card has no other. */
+const story = (card) => {
+  const strong = { outcomes: 1, decisions: 1, failures: 1, intent: 1 };
+  const best = cardFacts(Object.fromEntries(Object.entries(card).filter(([k]) => strong[k])));
+  return best.length ? best : cardFacts(card);
+};
 export const cardText = (card) =>
   [card?.project, card?.period, ...cardFacts(card), ...(card?.concepts || [])].join("\n");
 
@@ -82,93 +90,156 @@ export const sidsIn = (s) => [
   ...new Set([...s.matchAll(SID)].map((m) => m[1].toLowerCase().slice(0, 8)))
 ];
 
-/** Is this sentence backed by the card? The best single line decides, not words spread over it. */
-export function backed(claim, card, at = KEEP_AT) {
-  const facts = cardFacts(card);
-  const all = String(cardText(card)).toLowerCase();
-  if (specifics(claim).some((w) => !all.includes(w))) return false;
-  return facts.some((f) => covered(claim, f) >= at);
-}
+/** Every number, version, file name and word of a text, whole: "2" is not in "2026-12". */
+const tokens = (text) => {
+  const t = new Set(
+    (
+      String(text || "")
+        .toLowerCase()
+        .match(/[a-z0-9][a-z0-9_./-]*/g) || []
+    ).map((w) => w.replace(/[./-]+$/, ""))
+  );
+  for (const w of [...t])
+    if (w.includes("/")) for (const x of w.split("/")) if (/[a-z]/.test(x)) t.add(x);
+  return t;
+};
+const unknown = (claim, source) => {
+  const known = tokens(source);
+  return specifics(claim).filter((w) => !known.has(w));
+};
+const withProject = (fact, card) => `${fact} ${card?.project || ""}`;
 
-/** Why a rewrite is refused, or null when it says only what the line says. */
+/** Is this sentence backed by the card? One line must hold it, its numbers and its names. */
+export const backed = (claim, card, at = KEEP_AT) =>
+  cardFacts(card).some(
+    (f) => covered(claim, f) >= at && !unknown(claim, withProject(f, card)).length
+  );
+
+const CAUSE =
+  /\b(because|therefore|thus|so that|due to|thanks to|as a result|led to|resulting in|caused)\b/gi;
+/** Why a sentence may not cite this line, or null when it says only what the line says. */
 export function rewriteProblem(text, fact, card) {
   const t = String(text || "").trim();
   const n = t.split(/\s+/).filter(Boolean).length;
   if (n < 6) return "too short";
-  if (n > 45) return "too long";
+  if (n > 50) return "too long";
   if (sentences(t).length !== 1) return "more than one sentence";
   if (/\((?:sid|concept|doc):/i.test(t)) return "has a citation";
-  const known = `${cardText(card)}`.toLowerCase();
-  const extra = specifics(t).filter((w) => !known.includes(w));
-  if (extra.length) return "a number or name that is not in the card";
-  if (covered(t, `${fact} ${card?.project || ""}`) < REWRITE_AT) return "goes beyond the line";
+  const source = withProject(fact, card);
+  const low = source.toLowerCase();
+  if (unknown(t, source).length) return "a number or file name that is not in the fact";
+  const names = (t.match(/(?<=[\w,;:)] )[A-Z][A-Za-z]+/g) || []).filter(
+    (w) => !low.includes(w.toLowerCase())
+  );
+  if (names.length) return "a name that is not in the fact";
+  if ((t.match(CAUSE) || []).some((c) => !low.includes(c.toLowerCase())))
+    return "a cause that is not in the fact";
+  if (covered(t, source) < REWRITE_AT) return "goes beyond the fact";
   return null;
 }
 
-/** Citations that follow a full stop belong to the sentence before it. */
+/** Citations and [1] marks that follow a full stop belong to the sentence before it. */
 export const attachCites = (p) =>
-  p.replace(/([.!?])((?:\s*\((?:sid|concept|doc):[^)]*\))+)(?=\s|$)/gi, (_, end, c) => {
-    return ` ${c.trim()}${end}`;
-  });
+  p
+    .replace(
+      /([.!?])((?:\s*(?:\((?:sid|concept|doc):[^)]*\)|\[\d+\]))+)(?=\s|$)/gi,
+      (_, end, c) => ` ${c.trim()}${end}`
+    )
+    .trim();
 
 const isProse = (b) => !/^\s*(#|```|~~~|\||>|[-*+]\s|\d+\.\s)/.test(b);
+const wordCount = (t) => t.split(/\s+/).filter(Boolean).length;
+const MAX_FACTS = 4;
 
 /**
- * What must change in one section: { blocks, jobs }. A job is one cited session in one sentence that
- * its card does not back. `line` is the card line the new sentence must be written from.
+ * What must change: { blocks, jobs, kept, removed }. A job is one paragraph and the card lines its new
+ * version must cite. Lines come from the sessions the section cites and those its own search found
+ * (`found`); which paragraph tells which line is chosen by shared words, rare words counting more, so
+ * a fact lands where the text already talks about it. A session in `must` (cited nowhere else in the
+ * book) always stays, and so does one of `oneOf` (the section's arc): coverage never falls.
  */
-export function planSection(md, cardOf) {
+export function planSection(md, cardOf, { found = [], must = null, oneOf = [] } = {}) {
   const blocks = String(md)
     .split(/\n\s*\n/)
-    .map((raw) => ({ raw, items: null }));
+    .map((raw) => ({ raw }));
   const jobs = [];
-  const used = new Set();
-  // A fact a kept sentence already states is not told again by a rewritten one.
-  for (const text of sentences(attachCites(String(md)))) {
-    const [sid, more] = sidsIn(text);
-    const card = sid && !more ? cardOf(sid) : null;
-    if (card && backed(plain(text), card))
-      for (const f of cardFacts(card)) if (covered(plain(text), f) >= KEEP_AT) used.add(sid + f);
-  }
+  const told = new Set();
+  const sids = new Set();
+  const keptSids = new Set();
   let kept = 0,
+    removed = 0,
     fenced = false;
   for (const b of blocks) {
     const marks = (b.raw.match(/^\s*(```|~~~)/gm) || []).length;
     const inside = fenced || marks > 0;
     if (marks % 2) fenced = !fenced;
     if (inside || !isProse(b.raw) || !sidsIn(b.raw).length) continue;
-    b.items = sentences(attachCites(b.raw)).map((text, i, all) => {
-      const sids = sidsIn(text);
-      if (!sids.length) return { text };
-      const claim = plain(text);
-      if (sids.length === 1 && cardOf(sids[0]) && backed(claim, cardOf(sids[0]))) {
-        kept++;
-        return { text };
-      }
-      const parts = sids.map((sid) => {
-        const card = cardOf(sid);
-        const facts = card ? cardFacts(card) : [];
-        const best = facts
-          .map((f, rank) => ({ f, score: covered(claim, f) - rank / 1000 }))
-          .sort((x, y) => y.score - x.score);
-        const pick = best.find((x) => !used.has(sid + x.f)) || best[0];
-        if (!pick) return { sid, line: null };
-        used.add(sid + pick.f);
-        const job = {
-          n: jobs.length + 1,
-          sid,
-          claim,
-          before: plain(all[i - 1] || ""),
-          line: pick.f,
-          card
-        };
-        jobs.push(job);
-        return { sid, line: pick.f, n: job.n };
-      });
-      return { text, claim, parts, other: text.match(OTHER_CITE) || [] };
+    const all = sentences(attachCites(b.raw));
+    const cited = all.filter((s) => sidsIn(s).length);
+    const good = cited.filter((s) => {
+      const [sid, more] = sidsIn(s);
+      return !more && cardOf(sid) && backed(plain(s), cardOf(sid));
     });
+    if (good.length === cited.length) {
+      kept += good.length;
+      for (const s of good) {
+        const sid = sidsIn(s)[0];
+        keptSids.add(sid);
+        for (const f of cardFacts(cardOf(sid)))
+          if (covered(plain(s), f) >= KEEP_AT) told.add(sid + f);
+      }
+      continue;
+    }
+    const mine = sidsIn(b.raw);
+    for (const s of mine) sids.add(s);
+    jobs.push({ block: b, old: all, text: plain(b.raw), size: mine.length, facts: [] });
   }
-  return { blocks, jobs, kept };
+  if (!jobs.length) return { blocks, jobs, kept, removed };
+  const lines = [];
+  const cited = new Set(sids);
+  for (const sid of found) sids.add(sid);
+  for (const sid of sids) {
+    const card = cardOf(sid);
+    const facts = card ? story(card).filter((f) => !told.has(sid + f)) : [];
+    if (!facts.length && cited.has(sid)) removed++;
+    facts.forEach((line, rank) => lines.push({ sid, line, rank, card, w: words(line) }));
+  }
+  const df = new Map();
+  for (const l of lines) for (const w of l.w) df.set(w, (df.get(w) || 0) + 1);
+  const rare = (w) => Math.log(1 + lines.length / (df.get(w) || 1));
+  const pairs = [];
+  for (const j of jobs) {
+    const w = words(j.text);
+    for (const l of lines) {
+      const hit = [...l.w].filter((x) => w.has(x)).reduce((n, x) => n + rare(x), 0);
+      pairs.push({ j, l, score: hit / Math.sqrt(l.w.size || 1) - l.rank / 1e4 });
+    }
+  }
+  pairs.sort((a, b) => b.score - a.score);
+  const usedSid = new Set();
+  const usedLine = new Set();
+  const take = (p) => {
+    p.j.facts.push(p.l);
+    usedSid.add(p.l.sid);
+    usedLine.add(p.l.sid + p.l.line);
+  };
+  const size = (j) => Math.min(j.size, MAX_FACTS);
+  const stays = (sid) => cited.has(sid) && !keptSids.has(sid) && (!must || must.has(sid));
+  // the sessions that must stay, each in the paragraph it suits best (within its old size if it can)
+  for (const room of [size, () => MAX_FACTS, () => Infinity])
+    for (const p of pairs)
+      if (stays(p.l.sid) && !usedSid.has(p.l.sid) && p.j.facts.length < room(p.j)) take(p);
+  const arc = new Set(oneOf);
+  if (arc.size && ![...usedSid, ...keptSids].some((x) => arc.has(x))) {
+    const p = pairs.find((x) => arc.has(x.l.sid));
+    if (p) take(p);
+  }
+  // then the best fit of all, a new session each time
+  for (const p of pairs) if (!usedSid.has(p.l.sid) && p.j.facts.length < size(p.j)) take(p);
+  // then a second line of a session, only where it clearly belongs
+  for (const p of pairs)
+    if (p.j.facts.length < size(p.j) && !usedLine.has(p.l.sid + p.l.line) && p.score > 1) take(p);
+  return { blocks, jobs, kept, removed };
 }
 
 const LEADS = [
@@ -188,83 +259,172 @@ export function quoteLine(line, n) {
   return `${LEADS[n % LEADS.length]}: "${t}"`;
 }
 
-/**
- * Put the section back together. `answers` maps job number → accepted sentence; a job without one
- * quotes the card line. keepProse(claim) = true keeps the original sentence WITHOUT its citation in
- * front (used only for sentences that carry the book's theme, never for one with numbers or names).
- */
-export function renderSection({ blocks }, answers, keepProse = () => false) {
-  const stats = { rewritten: 0, quoted: 0, uncited: 0, removed: 0 };
-  const md = blocks
-    .map((b) => {
-      if (!b.items) return b.raw;
-      return b.items
-        .map((it) => {
-          if (!it.parts) return it.text;
-          const out = [];
-          if (keepProse(it.claim) && !specifics(it.claim).length) {
-            stats.uncited++;
-            out.push(/[.!?…]["”']?$/.test(it.claim) ? it.claim : `${it.claim}.`);
-          }
-          const live = it.parts.filter((p) => p.line);
-          stats.removed += it.parts.length - live.length;
-          live.forEach((p, i) => {
-            const good = answers.get(p.n);
-            stats[good ? "rewritten" : "quoted"]++;
-            const text = (good || quoteLine(p.line, p.n)).replace(/[.!?\s]+$/, "");
-            const other = i === live.length - 1 && it.other.length ? ` ${it.other.join(" ")}` : "";
-            out.push(`${text}${other} (sid: ${p.sid}).`);
-          });
-          return out.join(" ");
-        })
-        .filter(Boolean)
-        .join(" ");
-    })
+export const groundingRequest = (job, title, before, fix = "") =>
+  [
+    `SECTION: ${title}`,
+    `PARAGRAPH BEFORE (do not repeat it): ${before.slice(-300) || "(none, this one opens the section)"}`,
+    `PARAGRAPH TO REWRITE:\n${job.text}`,
+    `FACTS:\n${job.facts.map((f, i) => `[${i + 1}] ${f.line} (project: ${f.card?.project || "unknown"})`).join("\n")}`,
+    fix
+  ]
+    .filter(Boolean)
     .join("\n\n");
-  return { md, stats };
+
+/** The model's paragraph → checked sentences: { items: [{ text, fact?, why? }], missing, problems }. */
+export function readAnswer(answer, job, { mustKeep } = {}) {
+  const raw = String(answer || "")
+    .replace(/^\s*(?:#+ .*|```\w*|(?:NEW |REWRITTEN )?PARAGRAPH:?)\s*$/gim, "")
+    .replace(/^\s*(?:NEW |REWRITTEN )?PARAGRAPH:\s*/i, "")
+    .replace(/\[(\d+)\](?:\s*,?\s*(?:and\s*)?\[\1\])+/g, "[$1]")
+    .replace(/\s+/g, " ")
+    .trim();
+  const source = `${job.text} ${job.facts.map((f) => withProject(f.line, f.card)).join(" ")}`;
+  const seen = new Set();
+  const items = [];
+  const problems = [];
+  for (const s of raw ? sentences(attachCites(raw)) : []) {
+    const marks = [...new Set([...s.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])))];
+    const text = s
+      .replace(/\s*\[\d+\]/g, "")
+      .replace(/\s+([.,;:!?])/g, "$1")
+      .trim();
+    if (!marks.length) {
+      const why = /\((?:sid|concept|doc):/i.test(text)
+        ? "has a citation"
+        : unknown(text, source).length
+          ? "a number or file name that is in neither the paragraph nor the facts"
+          : null;
+      items.push({ text, why });
+      if (why) problems.push(`"${text.slice(0, 80)}": ${why}`);
+      continue;
+    }
+    const fact = job.facts[marks[0] - 1];
+    const why =
+      marks.length > 1
+        ? "tells two facts in one sentence"
+        : !fact
+          ? "marks a fact that does not exist"
+          : seen.has(marks[0])
+            ? "tells a fact twice"
+            : rewriteProblem(text, fact.line, fact.card);
+    items.push({ text, fact: marks.length === 1 ? marks[0] : null, why });
+    if (!why) seen.add(marks[0]);
+    else problems.push(`"${text.slice(0, 80)}": ${why}`);
+  }
+  const missing = job.facts.map((_, i) => i + 1).filter((n) => !seen.has(n));
+  for (const n of missing)
+    if (!items.some((x) => x.fact === n)) problems.push(`fact [${n}] is missing`);
+  const body = items.map((x) => x.text).join(" ");
+  if (mustKeep && mustKeep.test(job.text) && !mustKeep.test(body))
+    problems.push("the vampire is gone: keep the paragraph's argument");
+  if (wordCount(body) < 0.7 * wordCount(job.text)) problems.push("too short: keep the length");
+  return { items, missing, problems };
 }
 
-export const groundingRequest = (jobs) =>
-  jobs
+export const factRequest = (job, missing) =>
+  missing
     .map(
-      (j) =>
-        `${j.n}.\nFACT: ${j.line}\nPROJECT: ${j.card?.project || "unknown"}\nOLD SENTENCE: ${j.claim.slice(0, 400)}\nSENTENCE BEFORE: ${j.before.slice(-200) || "(none)"}`
+      (n) =>
+        `[${n}] ${job.facts[n - 1].line} (project: ${job.facts[n - 1].card?.project || "unknown"})`
     )
-    .join("\n\n");
+    .join("\n");
 
-/** "3. text" lines → Map(3 → text). */
-export function parseAnswers(text) {
+/** "[3] sentence" or "3. sentence" lines → Map(3 → text), only those that pass the check. */
+export function readFacts(answer, job, missing) {
   const out = new Map();
-  for (const m of String(text || "").matchAll(/^\s*\**(\d+)[.):]\**\s+(.+?)\s*$/gm))
-    if (!out.has(Number(m[1])))
-      out.set(Number(m[1]), m[2].replace(/^(?:NEW )?SENTENCE:\s*/i, "").replace(/^"(.*)"$/, "$1"));
+  for (const m of String(answer || "").matchAll(/^\s*\[?(\d+)[\].):]+\s+(.+?)\s*$/gm)) {
+    const n = Number(m[1]);
+    const f = missing.includes(n) ? job.facts[n - 1] : null;
+    if (f && !out.has(n) && !rewriteProblem(m[2], f.line, f.card)) out.set(n, m[2]);
+  }
   return out;
 }
 
 /**
- * Ground one section. ask(request, attempt) → the model's text. Two asks at most; what is still
- * refused is quoted from the card. Returns the new text and counts only.
+ * Build the paragraph from what passed. A fact without a good sentence uses its plain one-sentence
+ * version (`single`), and only without that a quote of the card.
  */
-export async function groundSection(md, { cardOf, ask, keepProse, batch = 8 }) {
-  const plan = planSection(md, cardOf);
-  const answers = new Map();
-  const refused = {};
-  let todo = plan.jobs;
-  for (let attempt = 0; attempt < 2 && todo.length; attempt++) {
-    for (let i = 0; i < todo.length; i += batch) {
-      const part = todo.slice(i, i + batch);
-      const got = parseAnswers(await ask(groundingRequest(part), attempt));
-      for (const j of part) {
-        const why = got.has(j.n) ? rewriteProblem(got.get(j.n), j.line, j.card) : "no answer";
-        if (!why) answers.set(j.n, got.get(j.n));
-        else if (attempt === 1) refused[why] = (refused[why] || 0) + 1;
-      }
+export function finishParagraph(job, read, { mustKeep, seq = 0, single = new Map() } = {}) {
+  const stats = { rewritten: 0, quoted: 0 };
+  const out = [];
+  const done = new Set();
+  const cite = (text, sid) => `${text.replace(/[.!?\s]+$/, "")} (sid: ${sid}).`;
+  const quote = (n) => {
+    done.add(n);
+    if (single.has(n)) {
+      stats.rewritten++;
+      out.push(cite(single.get(n), job.facts[n - 1].sid));
+      return;
     }
-    todo = todo.filter((j) => !answers.has(j.n));
-  }
-  const render = (keep) => {
-    const r = renderSection(plan, answers, keep);
-    return { md: r.md, stats: { kept: plan.kept, ...r.stats, refused } };
+    stats.quoted++;
+    out.push(cite(quoteLine(job.facts[n - 1].line, seq + n), job.facts[n - 1].sid));
   };
-  return { ...render(), withProse: () => render(keepProse) };
+  // nothing usable came back: the old paragraph's own uncited sentences carry it
+  const items = read.items.length
+    ? read.items
+    : job.old.filter((s) => !sidsIn(s).length).map((text) => ({ text, why: null }));
+  for (const x of items) {
+    if (!x.fact) {
+      if (!x.why) out.push(x.text);
+    } else if (!x.why) {
+      done.add(x.fact);
+      stats.rewritten++;
+      out.push(cite(x.text, job.facts[x.fact - 1].sid));
+    } else if (read.missing.includes(x.fact) && !done.has(x.fact)) quote(x.fact);
+  }
+  for (const n of read.missing) if (!done.has(n)) quote(n);
+  if (mustKeep && mustKeep.test(job.text) && !mustKeep.test(out.join(" "))) {
+    const s = job.old.map(plain).find((x) => mustKeep.test(x) && !specifics(x).length);
+    if (s) out.unshift(/[.!?…]["”']?$/.test(s) ? s : `${s}.`);
+  }
+  // a concept or document citation goes back to the sentence that still says the same
+  for (const s of job.old)
+    for (const c of s.match(OTHER_CITE) || []) {
+      const at = out.findIndex((x) => !sidsIn(x).length && covered(plain(s), x) >= 0.5);
+      if (at >= 0 && !out[at].includes(c)) out[at] = out[at].replace(/([.!?]["”']?)?$/, ` ${c}$1`);
+    }
+  return { md: out.join(" "), stats };
+}
+
+/**
+ * Ground one section. ask(request, attempt) → the model's text. Two asks per paragraph at most; the
+ * better answer is used. Facts it still tells wrongly get one plain ask (attempt "facts"). Returns the
+ * new text and counts only.
+ */
+export async function groundSection(md, { cardOf, ask, mustKeep, ...choice }) {
+  const plan = planSection(md, cardOf, choice);
+  const title = (/^\s*#+\s*(.+)$/m.exec(md) || [, "(untitled)"])[1].trim();
+  const stats = { kept: plan.kept, rewritten: 0, quoted: 0, removed: plan.removed, retried: 0 };
+  let seq = 0;
+  for (const job of plan.jobs) {
+    const at = plan.blocks.indexOf(job.block);
+    const prev = at > 0 && isProse(plan.blocks[at - 1].raw) ? plain(plan.blocks[at - 1].raw) : "";
+    let best = null;
+    for (let attempt = 0; attempt < 2 && (!best || best.problems.length); attempt++) {
+      const fix = best
+        ? `YOUR LAST VERSION:\n${best.answer}\n\nFIX THESE PROBLEMS:\n- ${best.problems.join("\n- ")}`
+        : "";
+      if (best) stats.retried++;
+      const answer = await ask(groundingRequest(job, title, prev, fix), attempt);
+      const read = { answer, ...readAnswer(answer, job, { mustKeep }) };
+      const better = (a, b) =>
+        a.missing.length - b.missing.length || a.problems.length - b.problems.length;
+      if (!best || (read.items.length && better(read, best) < 0)) best = read;
+    }
+    const single = best.missing.length
+      ? readFacts(await ask(factRequest(job, best.missing), "facts"), job, best.missing)
+      : new Map();
+    const r = finishParagraph(job, best, { mustKeep, seq, single });
+    seq += job.facts.length;
+    stats.rewritten += r.stats.rewritten;
+    stats.quoted += r.stats.quoted;
+    job.block.raw = r.md;
+  }
+  return {
+    md: plan.blocks
+      .map((b) => b.raw)
+      .filter(Boolean)
+      .join("\n\n"),
+    stats
+  };
 }

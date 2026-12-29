@@ -49,12 +49,28 @@ const cardOf = (sid) => cards[sid] || null;
 const GOOD = `The backup script copied 42 folders to the spare drive and checked every checksum (sid: ${A}).`;
 const BAD = `The engineer felt the whole company tremble as revenue collapsed (sid: ${A}).`;
 
-await check("A2: a supported claim is kept as it is; an unsupported one becomes a job", () => {
-  const p = G.planSection(`${GOOD} ${BAD}`, cardOf);
-  assert.equal(p.kept, 1);
-  assert.equal(p.jobs.length, 1);
-  assert.match(p.jobs[0].claim, /revenue collapsed/);
-  assert.ok(G.renderSection(p, new Map()).md.startsWith(GOOD));
+const FACT = Object.fromEntries(Object.entries(cards).map(([id, c]) => [id, G.cardFacts(c)]));
+const uncite = (t) => t.replace(/\s*\(sid:[^)]*\)/g, "");
+/** Every cited sentence of a text must be backed by its own card. */
+const allBacked = (md) => {
+  for (const p of md.split(/\n\s*\n/))
+    for (const s of G.sentences(p))
+      for (const id of G.sidsIn(s)) assert.ok(G.backed(uncite(s), cards[id]), s);
+};
+/** A model that does as asked: each fact in its own marked sentence, with a line in between. */
+const facts = (req) => [...req.matchAll(/^\[(\d+)\] (.+) \(project: .*\)$/gm)];
+const good = async (req) =>
+  `The vampire waited in the quiet house. ${facts(req)
+    .map((m) => `${m[2]} [${m[1]}].`)
+    .join(" ")} That is how the hunger was held in check that week.`;
+
+await check("a paragraph whose citations are all backed is not touched or sent", async () => {
+  const r = await G.groundSection(`Calm words first. ${GOOD}`, {
+    cardOf,
+    ask: async () => assert.fail("no call")
+  });
+  assert.equal(r.md, `Calm words first. ${GOOD}`);
+  assert.equal(r.stats.kept, 1);
 });
 
 await check(
@@ -68,101 +84,201 @@ await check(
   }
 );
 
+await check("verifier P1: a number must match whole, not as part of a longer one", () => {
+  const claim = "The backup script copied 2 folders to the spare drive and verified every checksum";
+  assert.equal(G.backed(claim, cards[A]), false);
+  assert.match(G.rewriteProblem(claim, FACT[A][0], { period: "2026-12" }), /number/);
+});
+
 await check("words spread over many lines do not back a claim: one line must", () => {
   const spread = "Photos and a laptop copied to folders, a nightly weekend, a restore letter";
   assert.ok(G.covered(spread, G.cardText(cards[A])) > 0.5);
   assert.equal(G.backed(spread, cards[A]), false);
 });
 
-await check(
-  "a rewrite that adds a number, a citation, a second sentence or a story is refused",
-  () => {
-    const line = cards[A].outcomes[0];
-    const why = (t) => G.rewriteProblem(t, line, cards[A]);
-    assert.equal(
-      why("The agent's backup script copied 42 folders and verified every checksum."),
-      null
-    );
-    assert.match(why("The backup script copied 99 folders and verified every checksum."), /number/);
-    assert.match(
-      why(`The backup script copied 42 folders and verified them (sid: ${B}).`),
-      /citation/
-    );
-    assert.match(
-      why("The backup script copied 42 folders. Every checksum was verified."),
-      /more than/
-    );
-    assert.match(
-      why("The engineer trembled while the backup dreamed of colder and darker winters."),
-      /beyond/
-    );
-    assert.match(why("Backup done."), /short/);
-  }
-);
+await check("a sentence that adds a number, name, cause, citation or story is refused", () => {
+  const line = cards[A].outcomes[0];
+  const why = (t) => G.rewriteProblem(t, line, cards[A]);
+  assert.equal(
+    why("The agent's backup script copied 42 folders and verified every checksum."),
+    null
+  );
+  assert.match(why("The backup script copied 99 folders and verified every checksum."), /number/);
+  assert.match(
+    why("The backup script that Alice wrote copied 42 folders and verified them."),
+    /name/
+  );
+  assert.match(
+    why("The backup script copied 42 folders and verified every checksum because it was late."),
+    /cause/
+  );
+  assert.match(
+    why(`The backup script copied 42 folders and verified them (sid: ${B}).`),
+    /citation/
+  );
+  assert.match(
+    why("The backup script copied 42 folders. Every checksum was verified."),
+    /more than/
+  );
+  assert.match(
+    why("The engineer trembled while the backup dreamed of colder and darker winters."),
+    /beyond/
+  );
+  assert.match(why("Backup done."), /short/);
+});
 
-await check(
-  "two sessions in one sentence become one sentence each, with their own facts",
-  async () => {
-    const md = `Everything everywhere changed at once (sid: ${A}) and nobody noticed (sid: ${B}).`;
-    const r = await G.groundSection(md, { cardOf, ask: async () => "" });
-    const s = G.sentences(r.md);
-    assert.deepEqual(s.map(G.sidsIn), [[A], [B]]);
-    for (const x of s) assert.ok(G.backed(x.replace(/\(sid:[^)]*\)/g, ""), cards[G.sidsIn(x)[0]]));
-  }
-);
-
-await check(
-  "the model gets two tries; what stays wrong is quoted from the card, never shipped",
-  async () => {
-    let asks = 0;
-    const lies = async (req) => {
-      asks++;
-      return [...req.matchAll(/^(\d+)\.$/gm)]
-        .map((m) => `${m[1]}. The sky fell on 900 people.`)
-        .join("\n");
-    };
-    const r = await G.groundSection(BAD, { cardOf, ask: lies });
-    assert.equal(asks, 2);
-    assert.equal(r.stats.quoted, 1);
-    assert.doesNotMatch(r.md, /900|revenue/);
-    assert.ok(G.backed(r.md.replace(/\(sid:[^)]*\)/g, ""), cards[A]));
-  }
-);
-
-await check(
-  "headings, lists, tables, code and uncited prose are left alone; other citations stay",
-  async () => {
-    const md = [
-      "### Title",
-      "No citation here. It stays.",
-      "- a list item",
-      "```mermaid\nA --> B\n```",
-      `The grid sang of (concept: Backup) forever (sid: ${A}).`
-    ].join("\n\n");
-    const r = await G.groundSection(md, { cardOf, ask: async () => "" });
-    assert.ok(r.md.startsWith(md.split("\n\n").slice(0, 4).join("\n\n")));
-    assert.match(r.md, /\(concept: Backup\) \(sid: aaaaaaaa\)\.$/);
-  }
-);
-
-await check("a session without a card loses its citation; nothing is invented for it", async () => {
-  const r = await G.groundSection(`Something vague happened there once (sid: cccccccc).`, {
-    cardOf,
-    ask: async () => "1. Something."
-  });
-  assert.equal(r.stats.removed, 1);
-  assert.doesNotMatch(r.md, /cccccccc/);
+await check("verifier P4: a number from ANOTHER line of the same card is refused", () => {
+  const card = {
+    outcomes: [cards[A].outcomes[0]],
+    decisions: ["The service now listens on port 9999 only"]
+  };
+  assert.match(
+    G.rewriteProblem(
+      "The backup script copied 42 folders to the spare drive on port 9999.",
+      card.outcomes[0],
+      card
+    ),
+    /number/
+  );
 });
 
 await check(
-  "a theme sentence can stay, but only without its citation and without numbers",
+  "the section keeps its sessions, and each fact goes where the text talks about it",
+  () => {
+    const md = [
+      `The outline of the book grew strange and wild over the eras (sid: ${A}).`,
+      `Folders and drives and checksums sang in the dark (sid: ${B}).`
+    ].join("\n\n");
+    const p = G.planSection(md, cardOf);
+    assert.deepEqual(
+      p.jobs.map((j) => j.facts.map((f) => f.sid)),
+      [[B], [A]]
+    );
+  }
+);
+
+await check(
+  "a good answer: every fact told, cited and backed; the argument is the model's",
   async () => {
-    const md = `The vampire fed on 12 tokens (sid: ${A}). The vampire fed on attention (sid: ${A}).`;
-    const r = await G.groundSection(md, { cardOf, ask: async () => "", keepProse: () => true });
-    const alt = r.withProse();
-    assert.equal(alt.stats.uncited, 1);
-    assert.match(alt.md, /The vampire fed on attention\. /);
-    assert.doesNotMatch(alt.md, /12 tokens/);
+    const md = `### T\n\nEverything changed at once (sid: ${A}) and nobody noticed (sid: ${B}).`;
+    const r = await G.groundSection(md, { cardOf, ask: good });
+    assert.deepEqual(G.sidsIn(r.md).sort(), [A, B]);
+    assert.deepEqual([r.stats.rewritten, r.stats.quoted, r.stats.retried], [2, 0, 0]);
+    assert.match(r.md, /^### T\n\nThe vampire waited/);
+    assert.doesNotMatch(r.md, /nobody noticed|\[\d\]/);
+    allBacked(r.md);
+  }
+);
+
+await check(
+  "two asks at most; what is still wrong is quoted from the card, never shipped",
+  async () => {
+    const asked = [];
+    const lies = async (req) => {
+      asked.push(req);
+      return "The sky fell on 900 people that day [1]. Then 77 dragons came over the hill.";
+    };
+    const r = await G.groundSection(BAD, { cardOf, ask: lies });
+    assert.equal(asked.length, 3, "two tries, then one plain ask for the facts");
+    assert.match(asked[1], /FIX THESE PROBLEMS/);
+    assert.deepEqual([r.stats.rewritten, r.stats.quoted], [0, 1]);
+    assert.doesNotMatch(r.md, /900|77|revenue/);
+    allBacked(r.md);
+  }
+);
+
+await check(
+  "a fact the model leaves out is quoted; a fact told twice or two in one is refused",
+  async () => {
+    const md = `Everything changed at once (sid: ${A}) and nobody noticed (sid: ${B}).`;
+    const r = await G.groundSection(md, {
+      cardOf,
+      ask: async () => "The house was quiet that night."
+    });
+    assert.deepEqual(G.sidsIn(r.md).sort(), [A, B]);
+    assert.equal(r.stats.quoted, 2);
+    const job = G.planSection(BAD, cardOf).jobs[0];
+    const l = job.facts[0].line;
+    assert.match(G.readAnswer(`${l} [1]. ${l} [1].`, job).problems.join(), /twice/);
+    assert.match(G.readAnswer(`${l} [1] and more [2].`, job).problems.join(), /two facts/);
+  }
+);
+
+await check(
+  "a fact told wrongly gets one plain sentence before it is quoted; a bad one is not used",
+  async () => {
+    const ask = (line) => async (req, attempt) =>
+      attempt === "facts"
+        ? `[1] ${line}`
+        : "The sky fell on everyone that day [1]. The house was still.";
+    const plain = "The agent's backup script copied 42 folders and verified every checksum.";
+    const r = await G.groundSection(BAD, { cardOf, ask: ask(plain) });
+    assert.deepEqual([r.stats.rewritten, r.stats.quoted], [1, 0]);
+    allBacked(r.md);
+    const bad = await G.groundSection(BAD, {
+      cardOf,
+      ask: ask("The backup copied 900 folders and verified them all.")
+    });
+    assert.deepEqual([bad.stats.rewritten, bad.stats.quoted], [0, 1]);
+  }
+);
+
+await check(
+  "a session cited nowhere else stays; another may give way to one the search found",
+  () => {
+    const md = `Five eras of the home estate and an outline, all in one book (sid: ${A}).`;
+    const pick = (o) => G.planSection(md, cardOf, o).jobs.flatMap((j) => j.facts.map((f) => f.sid));
+    assert.deepEqual(pick({ found: [B], must: new Set() }), [B]);
+    assert.ok(pick({ found: [B], must: new Set([A]) }).includes(A));
+    assert.ok(pick({ found: [B], must: new Set(), oneOf: [A] }).includes(A), "the arc stays cited");
+  }
+);
+
+await check("loose notes are told only when the card has nothing better", () => {
+  const note = "Maybe look at the backup folders and drives again some day";
+  const near = `Perhaps the 3 backup folders and drives deserve a look some day (sid: ${A}).`;
+  const of = (card) => G.planSection(near, () => card).jobs[0].facts.map((f) => f.line);
+  assert.ok(!of({ ...cards[A], open_threads: [note] }).includes(note));
+  assert.deepEqual(of({ project: "x", open_threads: [note] }), [note]);
+});
+
+await check("an empty answer: the old uncited sentences stay, the facts are quoted", async () => {
+  const r = await G.groundSection(`A calm start to the day. ${BAD}`, {
+    cardOf,
+    ask: async () => ""
+  });
+  assert.match(r.md, /^A calm start to the day\. /);
+  assert.equal(r.stats.quoted, 1);
+  allBacked(r.md);
+});
+
+await check("headings, lists, tables, code and uncited prose are left alone", async () => {
+  const md = [
+    "### Title",
+    "No citation here. It stays.",
+    "- a list item",
+    "```mermaid\nA --> B\n```",
+    BAD
+  ].join("\n\n");
+  const r = await G.groundSection(md, { cardOf, ask: good });
+  assert.ok(r.md.startsWith(md.split("\n\n").slice(0, 4).join("\n\n")));
+});
+
+await check("a session without a card loses its citation; nothing is invented for it", async () => {
+  const md = `Something vague happened there once (sid: cccccccc) and once more (sid: ${A}).`;
+  const r = await G.groundSection(md, { cardOf, ask: good });
+  assert.equal(r.stats.removed, 1);
+  assert.deepEqual(G.sidsIn(r.md), [A]);
+});
+
+await check(
+  "the theme is asked for, and kept without a citation when the model drops it",
+  async () => {
+    const md = `The vampire fed on attention (sid: ${A}).`;
+    const dull = async (req) => `${facts(req)[0][2]} [1]. ${"It was a plain day. ".repeat(3)}`;
+    const r = await G.groundSection(md, { cardOf, ask: dull, mustKeep: /vampir/i });
+    assert.equal(r.stats.retried, 1);
+    assert.match(r.md, /^The vampire fed on attention\. /);
   }
 );
 
@@ -210,9 +326,7 @@ let sent = [];
 globalThis.fetch = async (url, init) => {
   sent.push(String(url));
   const user = JSON.parse(init.body).messages.at(-1).content;
-  const content = [...user.matchAll(/^(\d+)\.$/gm)]
-    .map((m) => `${m[1]}. The engineer chose to keep the nightly backup window at two hours.`)
-    .join("\n");
+  const content = await good(user);
   const body = { choices: [{ message: { content }, finish_reason: "stop" }], usage: {} };
   return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) };
 };
@@ -239,13 +353,14 @@ await check(
       const md = fs.readFileSync(path.join(out, "sections", `p${n}s1.md`), "utf8");
       const meta = JSON.parse(fs.readFileSync(path.join(out, "sections", `p${n}s1.meta.json`)));
       assert.equal(fs.readFileSync(path.join(seed, "sections", `p${n}s1.md`), "utf8"), seedText);
-      assert.match(md, /The engineer chose to keep the nightly backup window/);
-      assert.equal(md.match(/42 folders/g).length, 1, "a fact already told is not told twice");
+      assert.match(md, /The vampire waited/);
+      allBacked(md);
       assert.doesNotMatch(md, /revenue/);
       assert.deepEqual(meta.cited_sids, [A]);
       assert.deepEqual(meta.evidence_sources, ["x.md"], "the evidence record is the champion's");
       assert.equal(meta.seed, "iterations/v33");
-      assert.deepEqual([meta.grounding.kept, meta.grounding.rewritten], [1, 1]);
+      assert.ok(meta.grounding.rewritten >= 1);
+      assert.equal(meta.grounding.quoted, 0);
     }
     assert.ok(
       sent.every((u) => !u.includes("/api/rag/query")),
@@ -254,6 +369,24 @@ await check(
     assert.ok(fs.existsSync(path.join(out, "THE-AI-VAMPIRE.md")));
   }
 );
+
+await check("the last section that cites a session never gives it away", async () => {
+  for (const n of [1, 2, 3]) {
+    const f = path.join(seed, "sections", `p${n}s1.meta.json`);
+    const m = JSON.parse(fs.readFileSync(f, "utf8"));
+    fs.writeFileSync(f, JSON.stringify({ ...m, evidence_sources: [`longview_card_${B}.md`] }));
+    fs.writeFileSync(
+      f.replace(".meta.json", ".md"),
+      `### T\n\nThe vampire read five eras of the home estate in the book outline (sid: ${A}).`
+    );
+    for (const x of [".md", ".meta.json"]) fs.rmSync(path.join(out, "sections", `p${n}s1${x}`));
+  }
+  await runOpus();
+  const now = [1, 2, 3].map((n) =>
+    G.sidsIn(fs.readFileSync(path.join(out, "sections", `p${n}s1.md`), "utf8"))
+  );
+  assert.deepEqual(now, [[B], [B], [A]]);
+});
 
 await check("a rerun resumes: finished sections are not sent to the model again", async () => {
   fs.rmSync(path.join(out, "sections", "p2s1.md"));
