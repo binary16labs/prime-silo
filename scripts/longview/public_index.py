@@ -83,7 +83,11 @@ def main() -> int:
             out.update(mg.move_graph_nodes(a.workspace, a.target, plan, errors))
             if chunks["ids"] and not errors:
                 dst = mg.get_knowledge_collection(mg.get_chromadb_client(a.target))
-                out["chunks_moved"] = mg.move_chunks(col, dst, chunks, errors)
+                try:
+                    out["chunks_moved"] = mg.move_chunks(col, dst, chunks, errors)
+                finally:  # T-084: a running server must drop its old index, also after half a move
+                    mg.mark_store_changed(a.workspace)
+                    mg.mark_store_changed(a.target)
         if not errors:
             p = {"ws": a.workspace, "dst": a.target, "names": names}
             with mg.read_session() as s:

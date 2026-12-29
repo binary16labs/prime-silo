@@ -17,7 +17,8 @@ const R = await import("../scripts/longview/lib/retrieve.mjs");
 const { needsEmbed, probeEmbed } = await import("../scripts/longview/lib/embed_probe.mjs");
 const { stateDir, workspaceDir } = await import("../scripts/longview/lib/config.mjs");
 const { BOOK_MEDIA_METHOD, MEDIA_SCHEMA } = await import("../scripts/longview/lib/media.mjs");
-const { hasUnwrittenSections, runOpus } = await import("../scripts/longview/lib/opus.mjs");
+const { hasUnwrittenSections, runOpus, sectionIsBlind } =
+  await import("../scripts/longview/lib/opus.mjs");
 R.setRetryWaits([0, 0]);
 
 let pass = 0;
@@ -181,6 +182,17 @@ await check("a finished book needs no search; a chapter without planned sections
   put(outline((n) => (n === 2 ? [] : [{ id: `p${n}s1` }])));
   assert.equal(hasUnwrittenSections(dir), true);
   assert.equal(hasUnwrittenSections(path.join(dir, "nowhere")), true);
+});
+
+await check("T-084: a section record with no search source is blind; an old record is not", () => {
+  const meta = (id, o) => json(path.join(dir, "sections", `${id}.meta.json`), o);
+  meta("blind", { evidence_sources: [] });
+  meta("fine", { evidence_sources: ["a.md"] });
+  meta("old", { gate: "ok" });
+  assert.deepEqual(
+    ["blind", "fine", "old", "nowhere"].map((id) => sectionIsBlind(id, dir)),
+    [true, false, false, false]
+  );
 });
 
 await check("pipeline: opus needs the embedder, and only a real vector counts", async () => {

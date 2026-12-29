@@ -1060,6 +1060,16 @@ async def _background_ingest_files(
         _ingestion_events.pop(run_id, None)
 
 
+def _store_concept_embeddings(embeddings: dict, workspace: str) -> int:
+    """Save real vectors only. A failed one comes back as zeros; saving it hides the concept."""
+    stored = 0
+    for concept_name, emb in embeddings.items():
+        if not _is_failed_embedding(emb):
+            set_concept_embedding(concept_name, emb, workspace)
+            stored += 1
+    return stored
+
+
 async def _process_content_to_graph(
     text: str,
     source_name: str,
@@ -1297,6 +1307,8 @@ async def _process_content_to_graph(
 
     # Step 5: Embed concepts (batch mode)
     embedded_count = 0
+    not_embedded = 0
+    vector_sync_error = None
     if embed:
         all_concepts = set()
         for t in triples:
@@ -1322,10 +1334,10 @@ async def _process_content_to_graph(
             event_callback=event_callback if event_callback else None,
         )
 
-        for concept_name, emb in embeddings.items():
-            if emb:
-                set_concept_embedding(concept_name, emb, workspace)
-                embedded_count += 1
+        embedded_count = _store_concept_embeddings(embeddings, workspace)
+        not_embedded = len(all_concepts) - embedded_count
+        if not_embedded:
+            logger.warning("%d of %d concepts have no embedding", not_embedded, len(all_concepts))
 
         # Step 5b: Sync to ChromaDB for semantic search (Snapshotted)
         try:
@@ -1345,6 +1357,7 @@ async def _process_content_to_graph(
                 collection.add(documents=chunks, metadatas=batch_metadatas, ids=batch_ids)
                 logger.info(f"Synced {len(chunks)} chunks to ChromaDB (Nexus: {run_id})")
         except Exception as e:
+            vector_sync_error = str(e)
             logger.warning(f"Failed to sync to ChromaDB: {e}")
 
     # Step 6: Update Graph Centrality for visual sizing
@@ -1369,6 +1382,8 @@ async def _process_content_to_graph(
         "triples_stored": stored_result.get("count", 0),
         "conflicts_detected": len(conflicts),
         "concepts_embedded": embedded_count,
+        "concepts_not_embedded": not_embedded,
+        "vector_sync_error": vector_sync_error,
         "triples": triple_dicts,
         "conflicts": conflicts,
     }

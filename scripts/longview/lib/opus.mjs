@@ -681,6 +681,16 @@ export function hasUnwrittenSections(dir = opusDir()) {
   }
 }
 
+/** True when the section's own record says the search returned nothing. No record = cannot tell. */
+export function sectionIsBlind(id, dir = opusDir()) {
+  try {
+    const m = JSON.parse(fs.readFileSync(path.join(dir, "sections", `${id}.meta.json`), "utf8"));
+    return Array.isArray(m.evidence_sources) && m.evidence_sources.length === 0;
+  } catch {
+    return false;
+  }
+}
+
 export async function runOpus({ interrupted = () => false } = {}) {
   // Fail before any GPU call, not after hours of drafting (writeEdition would refuse it at the end).
   if (!BOOK_METHOD)
@@ -1023,6 +1033,8 @@ function writeCoverage(outline, sections, words) {
     gateFail = 0,
     missing = 0,
     reflections = 0;
+  // T-084: a section the search gave nothing to. 14 of these were promoted in C5 public.
+  const blind = [];
   for (const { s } of sections) {
     const f = opusDir("sections", `${s.id}.md`);
     if (!fs.existsSync(f)) {
@@ -1030,6 +1042,7 @@ function writeCoverage(outline, sections, words) {
       continue;
     }
     if (s.reflection) reflections++;
+    if (sectionIsBlind(s.id)) blind.push(s.id);
     const g = sectionGate(fs.readFileSync(f, "utf8"));
     if (g.errs.length === 0) pass++;
     else gateFail++;
@@ -1044,6 +1057,7 @@ function writeCoverage(outline, sections, words) {
     `- words: ${words} (~${Math.round(words / 350)} pages)`,
     `- sections: ${pass} pass gate, ${gateFail} gate-fail (kept best draft), ${missing} missing`,
     `- chapters with no planned sections: ${holes.length}${holes.length ? ` (${holes.map(({ part, ch }) => (ch ? `p${part.n}c${ch.n}` : `p${part.n}`)).join(", ")}) — rerun opus to plan them` : ""}`,
+    `- sections written without any search source: ${blind.length}${blind.length ? ` (${blind.join(", ")}) — delete them and rerun opus` : ""}`,
     `- reflection interludes: ${reflections}`,
     `- distinct sessions cited: ${sids.size} of ${totalCards} cards (${(coverage * 100).toFixed(1)}%)`,
     `- dossiers referenced in text: ${dossiersReferenced} of ${dossiers.length}`,
@@ -1059,6 +1073,7 @@ function writeCoverage(outline, sections, words) {
     sections_gate_fail: gateFail,
     sections_missing: missing,
     chapters_unplanned: holes.length,
+    sections_without_sources: blind.length,
     reflections,
     sessions_cited: sids.size,
     cards_total: totalCards,

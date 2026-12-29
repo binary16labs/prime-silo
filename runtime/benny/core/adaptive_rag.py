@@ -15,10 +15,10 @@ from typing import List, Literal, Optional, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from ..core.embeddings import EmbeddingUnavailable
+from ..core.embeddings import SearchUnavailable
 from ..core.graph_db import multi_hop_traversal  # For multi-hop traversal
 from ..core.models import call_model
-from ..tools.knowledge import get_chromadb_client, get_knowledge_collection
+from ..tools.knowledge import get_chromadb_client, get_knowledge_collection, query_collection
 
 logger = logging.getLogger(__name__)
 
@@ -238,7 +238,7 @@ async def retrieve_single_step(state: AdaptiveRAGState) -> dict:
         client = get_chromadb_client(workspace)
         collection = get_knowledge_collection(client)
 
-        results = collection.query(query_texts=[query], n_results=10)
+        results = query_collection(workspace, collection, query_texts=[query], n_results=10)
 
         documents = []
         if results and results["documents"] and results["documents"][0]:
@@ -255,7 +255,7 @@ async def retrieve_single_step(state: AdaptiveRAGState) -> dict:
             "documents": documents,
             "execution_trace": state.get("execution_trace", []) + ["retrieve_single_step"],
         }
-    except EmbeddingUnavailable:
+    except SearchUnavailable:
         raise
     except Exception as e:
         logger.error(f"Retrieval failed: {e}")
@@ -277,7 +277,7 @@ async def retrieve_multi_hop(state: AdaptiveRAGState) -> dict:
     try:
         client = get_chromadb_client(workspace)
         collection = get_knowledge_collection(client)
-        results = collection.query(query_texts=[query], n_results=10)
+        results = query_collection(workspace, collection, query_texts=[query], n_results=10)
         if results and results["documents"] and results["documents"][0]:
             for doc, meta in zip(results["documents"][0], results["metadatas"][0]):
                 chroma_docs.append(
@@ -287,7 +287,7 @@ async def retrieve_multi_hop(state: AdaptiveRAGState) -> dict:
                         "relevance_score": 0.0,
                     }
                 )
-    except EmbeddingUnavailable:
+    except SearchUnavailable:
         raise
     except Exception as e:
         logger.error(f"ChromaDB retrieval failed in multi-hop: {e}")

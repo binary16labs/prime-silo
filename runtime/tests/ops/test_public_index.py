@@ -179,3 +179,24 @@ def test_a_failed_graph_move_leaves_vectors_and_links_alone(env):
     env.mg.move_chunks = lambda *a: env.g.writes.append("chunks") or 1
     assert env.run() == 1
     assert env.g.writes == [] and len(env.g.links) == 3
+
+
+@pytest.mark.parametrize("breaks", [False, True])
+def test_t084_both_stores_are_marked_changed_even_after_half_a_move(env, breaks):
+    (env.tmp / "no-vectors").mkdir()
+    marked = []
+
+    def move(*_):
+        if breaks:
+            raise RuntimeError("stopped halfway")
+        return 1
+
+    env.mg.get_chromadb_client = lambda ws: ws
+    env.mg.get_knowledge_collection = lambda c: types.SimpleNamespace(
+        get=lambda include: {"metadatas": [{"source": card(GONE)}]})
+    env.mg.detect_source_key = lambda col, names: "source"
+    env.mg.fetch_matching_chunks = lambda col, key, names, errors: {"ids": ["c1"]}
+    env.mg.move_chunks = move
+    env.mg.mark_store_changed = marked.append
+    assert env.run() == (1 if breaks else 0)
+    assert marked == [WS, DST]

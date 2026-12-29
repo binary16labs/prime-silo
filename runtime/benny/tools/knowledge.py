@@ -3,25 +3,99 @@ Knowledge Tools - ChromaDB-based semantic search capabilities
 """
 
 import logging
+import os
+import threading
+import time
 from typing import List, Optional
 
 import chromadb
 from chromadb.config import Settings
 from langchain_core.tools import tool
 
-from ..core.embeddings import LocalEmbeddingFunction
+from ..core.embeddings import LocalEmbeddingFunction, SearchUnavailable
 from ..core.workspace import get_workspace_path, smart_output
 
 logger = logging.getLogger(__name__)
+
+
+class StaleIndex(SearchUnavailable):
+    """The store changed under this process and reopening it did not help (T-084)."""
+
+
+# T-084: ChromaDB keeps the vector index of an open store in memory. When another process
+# changes the store, this process keeps finding deleted rows and never finds new ones, and
+# opening the client again returns the same cached index. A tool that changes a store from
+# outside the server calls mark_store_changed(); the next open here then drops the old index.
+STORE_CHANGED_FILE = "store-changed.txt"
+_seen_change: dict = {}
+_seen_lock = threading.Lock()
+
+
+def _change_stamp(chromadb_path) -> str:
+    try:
+        return (chromadb_path / STORE_CHANGED_FILE).read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def mark_store_changed(workspace_id: str) -> None:
+    """Call after changing a workspace's vectors from a process that is not the server."""
+    chromadb_path = get_workspace_path(workspace_id, "chromadb")
+    if not chromadb_path.exists():
+        return
+    tmp = chromadb_path / f"{STORE_CHANGED_FILE}.{os.getpid()}"
+    tmp.write_text(f"{os.getpid()} {time.time_ns()}", encoding="utf-8")
+    os.replace(tmp, chromadb_path / STORE_CHANGED_FILE)
+
+
+def _drop_cached_store(chromadb_path) -> None:
+    """Forget the cached index of ONE store. Handles already in use keep working until released."""
+    from chromadb.api.shared_system_client import SharedSystemClient
+
+    with SharedSystemClient._refcount_lock:
+        SharedSystemClient._identifier_to_system.pop(str(chromadb_path), None)
+        SharedSystemClient._identifier_to_refcount.pop(str(chromadb_path), None)
 
 
 def get_chromadb_client(workspace_id: str = "default") -> chromadb.PersistentClient:
     """Get ChromaDB client for workspace"""
     chromadb_path = get_workspace_path(workspace_id, "chromadb")
     chromadb_path.mkdir(parents=True, exist_ok=True)
+    key, stamp = str(chromadb_path), _change_stamp(chromadb_path)
+    with _seen_lock:
+        if _seen_change.setdefault(key, stamp) != stamp:
+            logger.info(
+                "Vector store of %s was changed outside this process: reopening", workspace_id
+            )
+            _drop_cached_store(chromadb_path)
+            _seen_change[key] = stamp
     return chromadb.PersistentClient(
         path=str(chromadb_path), settings=Settings(anonymized_telemetry=False)
     )
+
+
+def query_collection(workspace_id: str, collection, **kwargs) -> dict:
+    """collection.query() that never returns a hit whose record is gone (T-084).
+
+    A missing record means this process holds an old index. Reopen the store and ask once more;
+    if records are still missing, raise. Dropping such hits would hide that the rest is old too.
+    """
+
+    def gone(result) -> bool:
+        return any(doc is None for docs in (result.get("documents") or []) for doc in docs)
+
+    result = collection.query(**kwargs)
+    if not gone(result):
+        return result
+    logger.warning("Search in %s found deleted records: reopening the vector store", workspace_id)
+    _drop_cached_store(get_workspace_path(workspace_id, "chromadb"))
+    fresh = get_chromadb_client(workspace_id).get_collection(
+        collection.name, embedding_function=getattr(collection, "_embedding_function", None)
+    )
+    result = fresh.query(**kwargs)
+    if gone(result):
+        raise StaleIndex(f"the search index of '{workspace_id}' points to records that are gone")
+    return result
 
 
 def get_knowledge_collection(
@@ -166,7 +240,7 @@ def search_knowledge_workspace(
         if active_nexus_id and active_nexus_id.strip() and active_nexus_id != "neural_nexus":
             query_params["where"] = {"run_id": active_nexus_id.strip()}
 
-        results = collection.query(**query_params)
+        results = query_collection(workspace, collection, **query_params)
 
         if not results["documents"][0]:
             return "No relevant documents found."

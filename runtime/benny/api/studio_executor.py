@@ -31,7 +31,7 @@ from ..governance.lineage import (
     track_workflow_complete,
     track_workflow_start,
 )
-from ..tools.knowledge import get_chromadb_client, get_knowledge_collection
+from ..tools.knowledge import get_chromadb_client, get_knowledge_collection, query_collection
 
 router = APIRouter()
 
@@ -208,7 +208,9 @@ async def execute_data_node(node: StudioNode, context: Dict, workspace: str) -> 
                     "message": "Knowledge base empty — please ingest documents first",
                 }
 
-            results = collection.query(query_texts=[query], n_results=min(5, collection.count()))
+            results = query_collection(
+                workspace, collection, query_texts=[query], n_results=min(5, collection.count())
+            )
 
             formatted = []
             context_text = ""

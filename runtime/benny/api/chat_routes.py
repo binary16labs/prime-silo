@@ -11,12 +11,12 @@ from typing import List, Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from ..core.embeddings import EmbeddingUnavailable
+from ..core.embeddings import SearchUnavailable
 from ..core.manifest import should_trigger_swarm
 from ..core.models import call_model, get_active_model
 from ..core.workspace import get_workspace_path
 from ..governance.lineage import track_workflow_complete, track_workflow_start
-from ..tools.knowledge import get_chromadb_client
+from ..tools.knowledge import get_chromadb_client, query_collection
 
 router = APIRouter()
 
@@ -121,7 +121,9 @@ def retrieve_context(
             k_per_source = max(3, top_k // len(mentioned_sources))
             for source in mentioned_sources:
                 try:
-                    res = collection.query(
+                    res = query_collection(
+                        workspace,
+                        collection,
                         query_texts=[query],
                         n_results=min(k_per_source, collection.count()),
                         where={"source": source},
@@ -131,35 +133,38 @@ def retrieve_context(
                             res["documents"][0], res["metadatas"][0], res["distances"][0]
                         ):
                             results_list.append((doc, meta, distance))
-                except EmbeddingUnavailable:
+                except SearchUnavailable:
                     raise
                 except Exception:
                     pass
 
             try:
-                gen_res = collection.query(
-                    query_texts=[query], n_results=min(3, collection.count())
+                gen_res = query_collection(
+                    workspace, collection, query_texts=[query], n_results=min(3, collection.count())
                 )
                 if gen_res["documents"] and gen_res["documents"][0]:
                     for doc, meta, distance in zip(
                         gen_res["documents"][0], gen_res["metadatas"][0], gen_res["distances"][0]
                     ):
                         results_list.append((doc, meta, distance))
-            except EmbeddingUnavailable:
+            except SearchUnavailable:
                 raise
             except Exception:
                 pass
         else:
             try:
-                res = collection.query(
-                    query_texts=[query], n_results=min(top_k, collection.count())
+                res = query_collection(
+                    workspace,
+                    collection,
+                    query_texts=[query],
+                    n_results=min(top_k, collection.count()),
                 )
                 if res["documents"] and res["documents"][0]:
                     for doc, meta, distance in zip(
                         res["documents"][0], res["metadatas"][0], res["distances"][0]
                     ):
                         results_list.append((doc, meta, distance))
-            except EmbeddingUnavailable:
+            except SearchUnavailable:
                 raise
             except Exception:
                 pass
@@ -180,7 +185,7 @@ def retrieve_context(
 
         return citations
 
-    except EmbeddingUnavailable:
+    except SearchUnavailable:
         raise  # T-080: an answer without its documents must not look like a normal answer
     except Exception as e:
         print(f"Error retrieving context: {e}")
@@ -316,7 +321,7 @@ async def query_chat(request: ChatRequest, workspace: str = "default"):
             swarm_reason=swarm_reason if consider_swarm else None,
         )
 
-    except EmbeddingUnavailable as e:
+    except SearchUnavailable as e:
         raise HTTPException(503, str(e))
     except Exception as e:
         raise HTTPException(500, f"Chat query failed: {str(e)}")

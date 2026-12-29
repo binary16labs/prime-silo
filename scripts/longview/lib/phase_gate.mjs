@@ -128,6 +128,14 @@ const CONTRACTS = {
           check: "chapters planned",
           why: `${coverage.chapters_unplanned} chapter(s) have no sections — rerun opus to plan them`
         });
+      // T-084: a section written with zero search sources is a failed section. Records from
+      // before this check lack the field and are judged as before.
+      if (coverage.sections_without_sources > 0)
+        checks.push({
+          ok: false,
+          check: "sections have sources",
+          why: `${coverage.sections_without_sources} section(s) were written without any search source`
+        });
       if (!coverage.ok)
         checks.push({
           ok: false,

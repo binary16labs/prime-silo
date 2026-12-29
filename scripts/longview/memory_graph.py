@@ -54,7 +54,11 @@ except ImportError:
 
 from benny.core.graph_db import read_session, write_session  # noqa: E402
 from benny.core.workspace import get_workspace_path  # noqa: E402
-from benny.tools.knowledge import get_chromadb_client, get_knowledge_collection  # noqa: E402
+from benny.tools.knowledge import (  # noqa: E402
+    get_chromadb_client,
+    get_knowledge_collection,
+    mark_store_changed,
+)
 
 BATCH_SIZE = 200
 LOCK_RETRIES = 3
@@ -348,7 +352,11 @@ def main() -> int:
             result["chunks_moved"] = len(chunks["ids"])
         elif chunks["ids"]:
             dst_collection = get_knowledge_collection(get_chromadb_client(dst_ws))
-            result["chunks_moved"] = move_chunks(src_collection, dst_collection, chunks, errors)
+            try:
+                result["chunks_moved"] = move_chunks(src_collection, dst_collection, chunks, errors)
+            finally:  # T-084: a running server must drop its old index, also after half a move
+                mark_store_changed(src_ws)
+                mark_store_changed(dst_ws)
     except StopIteration:
         pass  # missing source chromadb — already logged, chunks stay 0
     except Exception as e:

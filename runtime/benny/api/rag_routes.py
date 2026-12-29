@@ -17,7 +17,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
-from ..core.embeddings import EmbeddingUnavailable, LocalEmbeddingFunction
+from ..core.embeddings import LocalEmbeddingFunction, SearchUnavailable
 from ..core.event_bus import event_bus
 from ..core.extraction import extract_structured_text
 from ..core.ingest_registry import ingest_registry
@@ -36,6 +36,7 @@ from ..tools.knowledge import (
     get_chromadb_client,
     get_knowledge_collection,
     heal_collection_dimension,
+    query_collection,
 )
 
 logger = logging.getLogger(__name__)
@@ -1235,8 +1236,11 @@ async def query_rag(request: QueryRequest):
         if collection.count() == 0:
             return {"results": [], "message": "Knowledge base is empty"}
 
-        results = collection.query(
-            query_texts=[request.query], n_results=min(request.top_k, collection.count())
+        results = query_collection(
+            request.workspace,
+            collection,
+            query_texts=[request.query],
+            n_results=min(request.top_k, collection.count()),
         )
 
         formatted_results = []
@@ -1257,7 +1261,7 @@ async def query_rag(request: QueryRequest):
             "count": len(formatted_results),
         }
 
-    except EmbeddingUnavailable as e:
+    except SearchUnavailable as e:
         raise HTTPException(503, str(e))
     except Exception as e:
         raise HTTPException(500, f"Query failed: {str(e)}")
@@ -1270,7 +1274,7 @@ def embed_check():
 
     try:
         vector = get_embedding_sync("ping")
-    except EmbeddingUnavailable as e:
+    except SearchUnavailable as e:
         raise HTTPException(503, str(e))
     return {"ok": True, "dimensions": len(vector), "model": current_embedding_model_id()}
 
@@ -1550,7 +1554,9 @@ async def chat_rag(request: QueryRequest):
                 k_per_source = max(3, request.top_k // len(mentioned_sources))
                 for source in mentioned_sources:
                     try:
-                        res = collection.query(
+                        res = query_collection(
+                            request.workspace,
+                            collection,
                             query_texts=[request.query],
                             n_results=min(k_per_source, collection.count()),
                             where={"source": source},
@@ -1558,31 +1564,36 @@ async def chat_rag(request: QueryRequest):
                         if res["documents"] and res["documents"][0]:
                             for doc, meta in zip(res["documents"][0], res["metadatas"][0]):
                                 results_list.append((doc, meta))
-                    except EmbeddingUnavailable:
+                    except SearchUnavailable:
                         raise
                     except Exception:
                         pass
                 try:
-                    gen_res = collection.query(
-                        query_texts=[request.query], n_results=min(3, collection.count())
+                    gen_res = query_collection(
+                        request.workspace,
+                        collection,
+                        query_texts=[request.query],
+                        n_results=min(3, collection.count()),
                     )
                     if gen_res["documents"] and gen_res["documents"][0]:
                         for doc, meta in zip(gen_res["documents"][0], gen_res["metadatas"][0]):
                             results_list.append((doc, meta))
-                except EmbeddingUnavailable:
+                except SearchUnavailable:
                     raise
                 except Exception:
                     pass
             else:
                 try:
-                    res = collection.query(
+                    res = query_collection(
+                        request.workspace,
+                        collection,
                         query_texts=[request.query],
                         n_results=min(request.top_k, collection.count()),
                     )
                     if res["documents"] and res["documents"][0]:
                         for doc, meta in zip(res["documents"][0], res["metadatas"][0]):
                             results_list.append((doc, meta))
-                except EmbeddingUnavailable:
+                except SearchUnavailable:
                     raise
                 except Exception:
                     pass
@@ -1709,7 +1720,7 @@ async def chat_rag(request: QueryRequest):
 
     except HTTPException:
         raise
-    except EmbeddingUnavailable as e:
+    except SearchUnavailable as e:
         track_workflow_fail(run_id, "chat_system", request.workspace, str(e))
         raise HTTPException(503, str(e))
     except Exception as e:
@@ -1827,7 +1838,7 @@ async def adaptive_rag_query(request: AdaptiveRAGRequest, response: Response):
             hallucination_check=result.get("hallucination_check"),
             answer_quality=result.get("answer_quality"),
         )
-    except EmbeddingUnavailable as e:
+    except SearchUnavailable as e:
         raise HTTPException(503, str(e))
     except Exception as e:
         raise HTTPException(500, f"Adaptive RAG failed: {str(e)}")

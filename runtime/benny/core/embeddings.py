@@ -11,7 +11,11 @@ import httpx
 logger = logging.getLogger(__name__)
 
 
-class EmbeddingUnavailable(RuntimeError):
+class SearchUnavailable(RuntimeError):
+    """A search could not be answered. Never the same thing as "nothing was found"."""
+
+
+class EmbeddingUnavailable(SearchUnavailable):
     """No embedding provider returned a usable vector (T-080).
 
     This used to be a vector of zeros. A search with zeros answers 200 with the same few
