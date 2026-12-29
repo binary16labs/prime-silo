@@ -94,6 +94,32 @@ FRAMEWORK_SPECS = {
 # LLM access — direct OpenAI-compatible call to the pinned endpoint (simple,
 # observable, and identical to what the bench measures).
 # ---------------------------------------------------------------------------
+# T-073: LM Studio reports a dropped engine channel as HTTP 400, so the status alone cannot tell a bad
+# request (never retried) from a dropped call (retried). C5 lost its SAD to ONE dropped call at 00:12Z.
+_DROPPED = re.compile(r"channel error|engine protocol|predict request failed|fetch failed", re.I)
+LLM_RETRY_WAITS_S = (15, 60, 180)
+
+
+def _post_with_retry(url: str, body: dict, timeout: float = 420):
+    """POST; retry only a dropped call (transport error, 5xx, or a 400 naming the engine channel)."""
+    import httpx
+
+    for wait in (*LLM_RETRY_WAITS_S, None):
+        try:
+            r = httpx.post(url, json=body, timeout=timeout)
+            dropped = r.status_code >= 500 or (r.status_code == 400 and _DROPPED.search(r.text or ""))
+            if not dropped or wait is None:
+                r.raise_for_status()
+                return r
+            why = f"HTTP {r.status_code}"
+        except httpx.TransportError as e:
+            if wait is None:
+                raise
+            why = type(e).__name__
+        print(f"[llm] call dropped ({why}); retrying in {wait} s", flush=True)
+        time.sleep(wait)
+
+
 def llm(prompt: str, max_tokens: int = 900, temperature: float = 0.4) -> str:
     """Direct OpenAI-compatible call with THINKING SUPPRESSED.
 
@@ -105,8 +131,6 @@ def llm(prompt: str, max_tokens: int = 900, temperature: float = 0.4) -> str:
     still comes back with empty content but non-empty reasoning, salvage the
     reasoning text rather than silently returning nothing.
     """
-    import httpx
-
     base_url = os.environ.get("BENNY_LMSTUDIO_ENDPOINTS", "").split(",")[0].rstrip("/")
     if not base_url:
         raise SystemExit("BENNY_LMSTUDIO_ENDPOINTS is required for v3 (section writing)")
@@ -115,13 +139,11 @@ def llm(prompt: str, max_tokens: int = 900, temperature: float = 0.4) -> str:
     # content, 0 reasoning tokens. "low", /no_think and chat_template_kwargs
     # are all ignored by this LM Studio build — the model otherwise consumes
     # the ENTIRE budget thinking, whatever the cap is.
-    r = httpx.post(base_url + "/chat/completions",
-                   json={"model": model,
-                         "messages": [{"role": "user", "content": prompt}],
-                         "max_tokens": max_tokens, "temperature": temperature,
-                         "reasoning_effort": "none"},
-                   timeout=420)
-    r.raise_for_status()
+    r = _post_with_retry(base_url + "/chat/completions",
+                         {"model": model,
+                          "messages": [{"role": "user", "content": prompt}],
+                          "max_tokens": max_tokens, "temperature": temperature,
+                          "reasoning_effort": "none"})
     msg = r.json()["choices"][0]["message"]
     content = (msg.get("content") or "").strip()
     if not content:

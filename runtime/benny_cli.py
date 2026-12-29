@@ -382,6 +382,7 @@ async def _await_server_task(
 
 def _task_getter(client, api_base: str, headers: Dict[str, str], task_id: str):
     """Build get_task() for _await_server_task against GET /api/tasks/{task_id}."""
+    import httpx  # T-073: was missing, so one slow poll raised NameError instead of being retried
 
     async def _get_task():
         try:
@@ -415,20 +416,27 @@ async def _wait_code_scan(client, api_base: str, headers: Dict[str, str], worksp
     """
     if not scan_run_id:
         return None
+    import httpx
+
     get_scan = _task_getter(client, api_base, headers, scan_run_id)
     code, _first = await get_scan()
     if code == 404:
         return None
     print(f"  code_scan: waiting for server task {scan_run_id} (scan, clustering, naming, layout)…", flush=True)
     td = await _await_server_task(get_scan, scan_run_id, **{**_task_wait_limits(), **limits})
-    gr = await client.get(f"{api_base}/api/graph/code", headers=headers, params={"workspace": workspace}, timeout=60.0)
+    done = {"run_id": scan_run_id, "status": "complete", "message": td.get("message", "")}
+    # T-073: the scan's own task already ended "completed"; this GET only counts nodes for the summary.
+    # It returns the whole graph (28 MB, 59-64 s measured on 2026-12-28), so a 60 s limit failed scans
+    # that had finished (C4 once, C5 three times). A slow count is reported, never a failed scan.
+    # An HTTP error still raises: a graph the server cannot read is a real fault.
+    count_s = float(os.environ.get("BENNY_CODE_COUNT_TIMEOUT_S", "300"))
+    try:
+        gr = await client.get(f"{api_base}/api/graph/code", headers=headers, params={"workspace": workspace}, timeout=count_s)
+    except httpx.TimeoutException:
+        print(f"  code_scan: finished; node count skipped (no answer in {int(count_s)} s)", flush=True)
+        return done
     gr.raise_for_status()
-    return {
-        "code_nodes": len((gr.json() or {}).get("nodes", [])),
-        "run_id": scan_run_id,
-        "status": "complete",
-        "message": td.get("message", ""),
-    }
+    return {"code_nodes": len((gr.json() or {}).get("nodes", [])), **done}
 
 
 async def _follow_correlate(client, api_base: str, headers: Dict[str, str], body: Dict[str, Any], **limits):
