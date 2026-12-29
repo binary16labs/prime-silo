@@ -15,8 +15,10 @@ import { BOOK_ERA_METHOD } from "./eras.mjs";
 // challenger seeds from the champion's sections, so the comparison isolates this one change.
 export const BOOK_GENESIS_METHOD = "ai_vampire_v3_2";
 // T-058: V3.3 = V3.2 + era recaps + interludes (media.mjs owns that change).
-export const ERA_BOOK_METHODS = new Set([BOOK_ERA_METHOD, BOOK_GENESIS_METHOD, "ai_vampire_v3_3"]);
-export const GENESIS_BOOK_METHODS = new Set([BOOK_GENESIS_METHOD, "ai_vampire_v3_3"]);
+// T-070: V3.4 = V3.3 + citation grounding, so it keeps the eras, the genesis and the media parts.
+export const MEDIA_BOOK_METHODS = new Set(["ai_vampire_v3_3", "ai_vampire_v3_4"]);
+export const GENESIS_BOOK_METHODS = new Set([BOOK_GENESIS_METHOD, ...MEDIA_BOOK_METHODS]);
+export const ERA_BOOK_METHODS = new Set([BOOK_ERA_METHOD, ...GENESIS_BOOK_METHODS]);
 
 /** The estate record written by the V8 SAD harvest, or null with a reason. */
 export function loadEstateRecord(file, read = (p) => fs.readFileSync(p, "utf8")) {

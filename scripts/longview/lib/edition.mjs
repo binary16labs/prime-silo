@@ -62,7 +62,16 @@ export const RETIRED_METHODS = {
 // one (ONE change class each, from the C6 plan). Until then a challenger SAD or book run is refused.
 // The C4 challengers were: sad togaf_epic_v8_1, book ai_vampire_v3_3 (T-058: V3.2 + era recaps +
 // interludes).
-export const CHALLENGER_METHODS = {};
+// T-070 (2026-12-29): the C6 book challenger is V3.4 = V3.3 + ONE change class, "citation grounding"
+// (every cited sentence is backed by a line of the cited card). It starts from the champion's finished
+// sections of the same cycle (LONGVIEW_BOOK_SEED_DIR). There is no SAD challenger: the SAD cites no
+// sessions, so this change has nothing to act on there.
+export const CHALLENGER_METHODS = {
+  book: {
+    id: "ai_vampire_v3_4",
+    label: "The AI Vampire — V3.4 every citation backed by its session card (challenger)"
+  }
+};
 export const ROLES = ["champion", "challenger"];
 
 // Which generator writes each SAD method, and the files it leaves in data_out. The ROLE picks

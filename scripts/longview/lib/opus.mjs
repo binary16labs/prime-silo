@@ -10,12 +10,14 @@ import { fileURLToPath } from "url";
 import { config, workspaceDir, stateDir } from "./config.mjs";
 import { chat, lastBalancedJson, repairTruncatedJson } from "./llm.mjs";
 import { appendLedger, writeStatus } from "./ledger.mjs";
+import { BOOK_GROUNDED_METHOD, groundSection } from "./citation_grounding.mjs";
 import { SearchUnavailable, assertSearchWorks, evidenceForWithSources } from "./retrieve.mjs";
 import { buildArcs, arcsForChapter, arcBriefs } from "./arcs.mjs";
 import { CHALLENGER_METHODS, METHODS } from "./edition.mjs";
 import {
   knownSids,
   shownSids,
+  citedSids,
   checkCitations,
   stripInvalidCitations,
   allowedBlock
@@ -26,6 +28,7 @@ import { chunkTag, eraCounts, eraOutline, loadEras, scopeChunks, sessionIndex } 
 import {
   GENESIS_BOOK_METHODS,
   ERA_BOOK_METHODS,
+  MEDIA_BOOK_METHODS,
   eraRecordBlock,
   eraRecordFacts,
   genesisBlock,
@@ -154,7 +157,7 @@ async function buildOutline(interrupted) {
       ? o.parts.filter((p) => p && typeof p === "object" && typeof p.title === "string")
       : [];
   let outline = null;
-  if (GENESIS_MODE && process.env.LONGVIEW_BOOK_SEED_DIR) {
+  if (GENESIS_MODE && !GROUND_MODE && process.env.LONGVIEW_BOOK_SEED_DIR) {
     const seeded = seedFromEdition(
       workspaceDir("data_out", ...process.env.LONGVIEW_BOOK_SEED_DIR.split("/")),
       opusDir()
@@ -454,7 +457,9 @@ const ERA_MODE = ERA_BOOK_METHODS.has((BOOK_METHOD || {}).id);
 // T-056: V3.2 = V3 + genesis prologue + era records (read from the V8.1 SAD's estate record).
 const GENESIS_MODE = GENESIS_BOOK_METHODS.has((BOOK_METHOD || {}).id);
 // T-058: V3.3 = V3.2 + era recaps + interludes, read from <ws>/longview/media/record.json.
-const MEDIA_MODE = (BOOK_METHOD || {}).id === BOOK_MEDIA_METHOD;
+const MEDIA_MODE = MEDIA_BOOK_METHODS.has((BOOK_METHOD || {}).id);
+// T-070: V3.4 rewrites the citations of a finished V3.3 book; it never drafts a section itself.
+const GROUND_MODE = (BOOK_METHOD || {}).id === BOOK_GROUNDED_METHOD;
 let MEDIA_REC = null;
 const mediaRec = () => {
   if (MEDIA_REC) return MEDIA_REC;
@@ -681,6 +686,124 @@ export function hasUnwrittenSections(dir = opusDir()) {
   }
 }
 
+/** 8-character id → card, for the workspace this book is for (the public one holds redacted cards). */
+function cardsBySid() {
+  const by = new Map();
+  for (const f of fs.readdirSync(stateDir("cards")).sort())
+    if (f.endsWith(".json") && !f.endsWith(".meta.json") && !by.has(f.slice(0, 8)))
+      by.set(f.slice(0, 8).toLowerCase(), path.join(stateDir("cards"), f));
+  const read = new Map();
+  return (sid) => {
+    if (!read.has(sid))
+      read.set(sid, by.has(sid) ? JSON.parse(fs.readFileSync(by.get(sid), "utf8")) : null);
+    return read.get(sid);
+  };
+}
+
+/**
+ * T-070: write every section of the V3.4 book from the finished champion section, changing only its
+ * citations. Resumes like the writer does (a section on disk is done). False = interrupted.
+ */
+async function groundBook(interrupted) {
+  const seedName = process.env.LONGVIEW_BOOK_SEED_DIR;
+  if (!seedName)
+    throw new Error("V3.4 needs LONGVIEW_BOOK_SEED_DIR: the finished champion edition");
+  const seed = workspaceDir("data_out", ...seedName.split("/"));
+  if (path.resolve(seed) === path.resolve(opusDir()))
+    throw new Error("V3.4 must not write into the champion edition it starts from");
+  if (hasUnwrittenSections(seed))
+    throw new Error(`the champion edition ${seedName} is not finished`);
+  fs.mkdirSync(opusDir("sections"), { recursive: true });
+  for (const f of ["outline.json", "arcs.json"])
+    if (!fs.existsSync(opusDir(f))) fs.copyFileSync(path.join(seed, f), opusDir(f));
+  const outline = JSON.parse(fs.readFileSync(opusDir("outline.json"), "utf8"));
+  const arcs = JSON.parse(fs.readFileSync(opusDir("arcs.json"), "utf8")).arcs || [];
+  const known = knownSessionIds();
+  const cardAt = cardsBySid();
+  const cardOf = (sid) => (known.has(sid) ? cardAt(sid) : null); // a quarantined card is never read
+  const ids = [...new Map(allSections(outline).map((x) => [x.s.id, x])).values()];
+  const total = { kept: 0, rewritten: 0, quoted: 0, uncited: 0, removed: 0 };
+  let n = 0;
+  for (const { ch, s } of ids) {
+    n++;
+    const file = opusDir("sections", `${s.id}.md`);
+    if (fs.existsSync(file)) continue;
+    if (interrupted()) return false;
+    const started = Date.now();
+    const tokens = { prompt: 0, completion: 0 };
+    const meta = JSON.parse(
+      fs.readFileSync(path.join(seed, "sections", `${s.id}.meta.json`), "utf8")
+    );
+    const before = fs.readFileSync(path.join(seed, "sections", `${s.id}.md`), "utf8");
+    const arcSids = meta.arc_sids || [];
+    const ask = async (request, attempt) => {
+      const res = await chat({
+        system: prompt("vampire_ground"),
+        user: request,
+        maxTokens: 900,
+        temperature: attempt === 0 ? 0.3 : 0.1
+      });
+      tokens.prompt += res.prompt_tokens || 0;
+      tokens.completion += res.completion_tokens || 0;
+      return res.content;
+    };
+    const carriesTheme = (claim) => themeHits(claim).hits > 0;
+    const grounded = await groundSection(before, { cardOf, ask, keepProse: carriesTheme });
+    const old = sectionGate(before, arcSids, known).errs.length;
+    let out = grounded;
+    let gate = sectionGate(out.md, arcSids, known);
+    if (gate.errs.length > old) {
+      // the rewrite took the theme (or the length) with it: keep those sentences, without a citation
+      const alt = grounded.withProse();
+      const g = sectionGate(alt.md, arcSids, known);
+      if (g.errs.length < gate.errs.length) [out, gate] = [alt, g];
+    }
+    const arcList = arcs.filter((a) => (meta.arcs || []).includes(a.title));
+    const critique = await critiqueSection(arcList, out.md); // T-060: judge the text that ships
+    for (const k of Object.keys(total)) total[k] += out.stats[k];
+    fs.writeFileSync(file, out.md);
+    fs.writeFileSync(
+      opusDir("sections", `${s.id}.meta.json`),
+      JSON.stringify(
+        {
+          ...meta,
+          seed: seedName,
+          connects: critique.connects,
+          cited_sids: checkCitations(out.md, known).valid,
+          cites_before: citedSids(before).length,
+          grounding: out.stats,
+          tokens,
+          gate,
+          model: config.LONGVIEW_MODEL,
+          ts: new Date().toISOString()
+        },
+        null,
+        2
+      )
+    );
+    appendLedger({
+      phase: "opus",
+      artifact: `section:${s.id}`,
+      ms: Date.now() - started,
+      prompt_tokens: tokens.prompt,
+      completion_tokens: tokens.completion,
+      words: gate.words,
+      citations: gate.cites,
+      grounding: out.stats,
+      ok: gate.errs.length === 0,
+      ...(gate.errs.length ? { gate_errors: gate.errs } : {})
+    });
+    const g = out.stats;
+    console.log(
+      `[opus] ${s.id} grounded (${n}/${ids.length}, ${((Date.now() - started) / 1000).toFixed(0)}s): ${g.kept} kept, ${g.rewritten} rewritten, ${g.quoted} quoted, ${g.removed} removed (ch ${ch.n})`
+    );
+    writeStatus({ phase: "opus", opus_sections_done: n, opus_sections_total: ids.length });
+  }
+  appendLedger({ phase: "opus", artifact: "grounding", ok: true, ...total });
+  console.log(`[opus] V3.4 grounding: ${JSON.stringify(total)}`);
+  return true;
+}
+
 /** True when the section's own record says the search returned nothing. No record = cannot tell. */
 export function sectionIsBlind(id, dir = opusDir()) {
   try {
@@ -700,7 +823,9 @@ export async function runOpus({ interrupted = () => false } = {}) {
   if (ERA_MODE) era(); // V3 needs the five eras: refuse now if they are missing
   if (GENESIS_MODE) estateRec(); // V3.2 needs the estate record: refuse before any GPU call
   if (MEDIA_MODE) mediaRec(); // V3.3 needs the media record: refuse before any GPU call
-  if (hasUnwrittenSections()) await assertSearchWorks(); // T-080: never write blind
+  if (GROUND_MODE) {
+    if (!(await groundBook(interrupted))) return;
+  } else if (hasUnwrittenSections()) await assertSearchWorks(); // T-080: never write blind
   fs.mkdirSync(opusDir("sections"), { recursive: true });
   const outline = await buildOutline(interrupted);
   // Timeline-walked arcs: the cross-project through-lines every chapter draws on.

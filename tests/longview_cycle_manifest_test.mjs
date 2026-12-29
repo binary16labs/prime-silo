@@ -257,7 +257,7 @@ try {
       const before = JSON.parse(fs.readFileSync(latestPath, "utf8"));
       assert.equal(before.sad.edition, "2026-11-22-t480");
       assert.equal(before.sad.role, "champion");
-      // T-068: no challenger method is registered after the C4 promotion — the run is refused
+      // No SAD challenger method is registered (T-070 registers a book one only) — the run is refused
       // before anything is written; the fold itself still lists a challenger beside the champion.
       assert.throws(
         () =>

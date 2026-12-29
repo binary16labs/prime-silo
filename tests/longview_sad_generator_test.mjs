@@ -37,8 +37,8 @@ check("T-068: champion runs v8.1 with a fresh V7 base step (no V7 PDF) and a fre
   assert.equal(g.champion, undefined, "the registry's champion block is not leaked as a field");
 });
 
-check("T-068: no challenger until C6 registers one — a challenger SAD run is refused", () => {
-  assert.deepEqual(CHALLENGER_METHODS, {});
+check("T-070: C6 registers a book challenger only — a challenger SAD run is refused", () => {
+  assert.deepEqual(Object.keys(CHALLENGER_METHODS), ["book"]);
   assert.throws(() => sadGenerator("challenger"), /no challenger method for sad/);
   // retired + earlier generators stay registered exactly as they ran (lineage + one-line rollback)
   assert.deepEqual(SAD_GENERATORS.togaf_epic_v7.args, []);
