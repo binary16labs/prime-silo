@@ -18,7 +18,8 @@
 // Counts only on stdout (R31): no file content, no hit text.
 import fs from "fs";
 import path from "path";
-import { MACHINE_RULES, PUBLIC_FORBIDDEN, scanPublic } from "./audience.mjs";
+import { MACHINE_RULES, PUBLIC_FORBIDDEN, privateSidPattern, scanPublic } from "./audience.mjs";
+import { withoutLibrary } from "./vendored.mjs";
 
 // Same targets as REDACTIONS in audience.mjs, but path matches stop at markup (<, >) and markdown
 // emphasis (*) so a scrub never swallows a closing tag or a mermaid label.
@@ -37,33 +38,38 @@ const SCRUB = [
   [new RegExp(PUBLIC_FORBIDDEN.source, "gi"), "[private topic]"]
 ];
 
-export function scrubText(s) {
+/** `sids`: the pattern from privateSidPattern(ids, "gi") (T-081), or null. */
+export function scrubText(s, sids = null) {
   let out = String(s);
+  if (sids) out = out.replace(sids, "[private session]");
   for (const [re, to] of SCRUB) out = out.replace(re, to);
   return out;
 }
 
-export function scrubDeep(x) {
-  if (typeof x === "string") return scrubText(x);
-  if (Array.isArray(x)) return x.map(scrubDeep);
+export function scrubDeep(x, sids = null) {
+  if (typeof x === "string") return scrubText(x, sids);
+  if (Array.isArray(x)) return x.map((v) => scrubDeep(v, sids));
   if (x && typeof x === "object")
-    return Object.fromEntries(Object.entries(x).map(([k, v]) => [scrubText(k), scrubDeep(v)]));
+    return Object.fromEntries(
+      Object.entries(x).map(([k, v]) => [scrubText(k, sids), scrubDeep(v, sids)])
+    );
   return x;
 }
 
 /** Scrub one file body by type. JSON is parsed and rebuilt so an escaped path can never break it. */
-export function scrubBody(name, body) {
+export function scrubBody(name, body, privateSids = []) {
+  const sids = privateSidPattern(privateSids, "gi");
   if (/\.json$/i.test(name)) {
     try {
       const j = JSON.parse(body);
-      const k = scrubDeep(j);
+      const k = scrubDeep(j, sids);
       // untouched JSON keeps its bytes (no reformat, no needless move)
       return JSON.stringify(k) === JSON.stringify(j) ? body : JSON.stringify(k, null, 1);
     } catch {
       /* not valid JSON (partial write) — fall through to text */
     }
   }
-  return scrubText(body);
+  return scrubText(body, sids);
 }
 
 const TEXT = /\.(md|html|json|txt)$/i;
@@ -95,7 +101,14 @@ function moveAside(file, root, withheldRoot) {
  * Scrub a public data_out in place. `print({kind, md, html, pdf})` reprints one deliverable and returns
  * {ok, bytes}; it is injected so tests run without a browser. Returns counts only.
  */
-export function scrubWorkspace({ root, withheldRoot, print, dryRun = false }) {
+export function scrubWorkspace({
+  root,
+  withheldRoot,
+  print,
+  dryRun = false,
+  privateSids = [],
+  library = null
+}) {
   const [w, r] = [path.resolve(withheldRoot), path.resolve(root)];
   // equal, inside, or a parent of the public tree: all refused (antigravity minor, T-067 verify)
   if (w === r || w.startsWith(r + path.sep) || r.startsWith(w + path.sep))
@@ -117,15 +130,19 @@ export function scrubWorkspace({ root, withheldRoot, print, dryRun = false }) {
   // (a second move would overwrite the withheld original with the scrubbed copy).
   const rebuilt = new Set(printed.map((md) => md.replace(/\.md$/, ".html")));
   const leakyHtml = new Set(
-    [...rebuilt].filter((h) => fs.existsSync(h) && scanPublic(fs.readFileSync(h, "utf8")).length)
+    [...rebuilt].filter(
+      (h) =>
+        fs.existsSync(h) &&
+        scanPublic(withoutLibrary(h, fs.readFileSync(h, "utf8"), library), privateSids).length
+    )
   );
   for (const f of all.filter((p) => TEXT.test(p) && !rebuilt.has(p))) {
     res.files++;
     const body = fs.readFileSync(f, "utf8");
-    for (const h of scanPublic(body))
+    for (const h of scanPublic(body, privateSids))
       res.kinds_before[h.kind] = (res.kinds_before[h.kind] || 0) + 1;
-    const next = scrubBody(f, body);
-    for (const h of scanPublic(next))
+    const next = scrubBody(f, body, privateSids);
+    for (const h of scanPublic(next, privateSids))
       res.residual_kinds[h.kind] = (res.residual_kinds[h.kind] || 0) + 1;
     if (next === body) continue;
     res.changed++;

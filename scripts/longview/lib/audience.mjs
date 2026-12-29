@@ -151,18 +151,29 @@ const PUBLIC_LEAKS = [
   [PUBLIC_FORBIDDEN, "private topic"]
 ];
 
+/**
+ * T-081: matches the short code of any private session wherever it stands. The first check looked only on
+ * lines containing "sid", so "(handoff (1a2b3c4d)" and "card_1a2b3c4d.md" passed (C5 public, 12-29).
+ * Null when there is nothing private to look for. Codes that are not 8 hex characters are ignored.
+ */
+export function privateSidPattern(privateSids = [], flags = "i") {
+  const codes = [...new Set(privateSids.map((s) => String(s).slice(0, 8).toLowerCase()))].filter(
+    (c) => /^[0-9a-f]{8}$/.test(c)
+  );
+  return codes.length
+    ? new RegExp(`(?<![0-9a-f])(?:${codes.join("|")})[0-9a-f]*(?:-[0-9a-f]{4,12})*`, flags)
+    : null;
+}
+
 /** Fail-closed public check over deliverable text: [{line, kind}] (kinds only; the hit itself is not echoed). */
 export function scanPublic(textBody, privateSids = []) {
   const hits = [];
-  const sidRe = privateSids.length
-    ? new RegExp(`\\b(${privateSids.map((s) => s.slice(0, 8)).join("|")})`, "i")
-    : null;
+  const sidRe = privateSidPattern(privateSids);
   String(textBody)
     .split(/\r?\n/)
     .forEach((line, i) => {
       for (const [re, kind] of PUBLIC_LEAKS) if (re.test(line)) hits.push({ line: i + 1, kind });
-      if (sidRe && /sid/i.test(line) && sidRe.test(line))
-        hits.push({ line: i + 1, kind: "private session id" });
+      if (sidRe && sidRe.test(line)) hits.push({ line: i + 1, kind: "private session id" });
     });
   return hits;
 }

@@ -14,6 +14,7 @@ import { hostRole, publicSlice, redact, redactDeep, scanPublic } from "./lib/aud
 import { publicMediaView } from "./lib/media.mjs";
 import { scrubWorkspace } from "./lib/audience_scrub.mjs";
 import { writeAddendum } from "./lib/edition_addendum.mjs";
+import { trustedLibrary, withoutLibrary } from "./lib/vendored.mjs";
 import { mdToHtml, htmlToPdf } from "./lib/book_pdf.mjs";
 import { spawnSync } from "child_process";
 import { fileURLToPath } from "url";
@@ -31,6 +32,16 @@ const read = (p, d) => {
 const write = (p, x) => {
   fs.mkdirSync(path.dirname(p), { recursive: true });
   fs.writeFileSync(p, typeof x === "string" ? x : JSON.stringify(x, null, 1));
+};
+
+/** Every session of the private workspace that is not in the public one. Refuses an empty inventory. */
+const privateSidsOf = (ws, from) => {
+  const all = read(wsDir(from, "longview", "inventory.json"), []).map((i) => i.id);
+  if (!all.length) throw new Error(`no inventory in ${from}: private sessions cannot be checked`);
+  const pub = new Set(read(wsDir(ws, "longview", "inventory.json"), []).map((i) => i.id));
+  // quarantined sessions are no longer in the inventory, and are the most private of all
+  const held = (read(wsDir(from, "longview", "quarantine.json"), {}) || {}).sids || [];
+  return [...new Set([...all.filter((id) => !pub.has(id)), ...held])];
 };
 
 if (args[0] === "public") {
@@ -99,10 +110,8 @@ if (args[0] === "public") {
 } else if (args[0] === "check") {
   const ws = opt("--workspace", "longview_public");
   const from = read(wsDir(ws, "longview", "audience.json"), {})?.from || "longview_v5";
-  const pubSids = new Set(read(wsDir(ws, "longview", "inventory.json"), []).map((i) => i.id));
-  const privateSids = read(wsDir(from, "longview", "inventory.json"), [])
-    .map((i) => i.id)
-    .filter((id) => !pubSids.has(id));
+  const privateSids = privateSidsOf(ws, from);
+  const library = trustedLibrary();
   const root = wsDir(ws, "data_out");
   const files = [];
   const walk = (d) => {
@@ -115,7 +124,7 @@ if (args[0] === "public") {
   walk(root);
   const hits = [];
   for (const f of files)
-    for (const h of scanPublic(fs.readFileSync(f, "utf8"), privateSids))
+    for (const h of scanPublic(withoutLibrary(f, fs.readFileSync(f, "utf8"), library), privateSids))
       hits.push({ file: path.relative(root, f), ...h });
   const kinds = {};
   for (const h of hits) kinds[h.kind] = (kinds[h.kind] || 0) + 1;
@@ -160,6 +169,8 @@ if (args[0] === "public") {
     root: wsDir(ws, "data_out"),
     withheldRoot: wsDir(to, "data_out", "withheld-public", stamp),
     print,
+    privateSids: privateSidsOf(ws, to),
+    library: trustedLibrary(),
     dryRun: args.includes("--dry-run")
   });
   console.log(
@@ -181,12 +192,14 @@ if (args[0] === "public") {
   if (from === ws) throw new Error("--withheld-from must be the private workspace");
   const root = wsDir(ws, "data_out", "iterations");
   const only = opt("--edition", null);
+  const privateSids = privateSidsOf(ws, from);
   let bad = 0;
   for (const e of fs.existsSync(root) ? fs.readdirSync(root).sort() : []) {
     if ((only && e !== only) || !fs.existsSync(path.join(root, e, "MANIFEST.json"))) continue;
     const r = writeAddendum({
       editionDir: path.join(root, e),
       withheldRoot: wsDir(from, "data_out", "withheld-public"),
+      privateSids,
       dryRun: args.includes("--dry-run")
     });
     bad += r.unexplained.length;

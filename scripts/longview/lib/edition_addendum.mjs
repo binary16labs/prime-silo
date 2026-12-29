@@ -27,21 +27,33 @@ function originalsOf(withheldRoot, edition, name) {
     .map((o) => ({ stamp: o.stamp, body: fs.readFileSync(o.file) }));
 }
 
-/** Follow recorded → scrubbed → scrubbed again … to the bytes on disk. Null when any link is missing. */
-export function proveScrub(name, recordedSha, currentSha, originals) {
+/**
+ * Follow recorded → scrubbed → scrubbed again … to the bytes on disk. Null when any link is missing.
+ * T-081: the scrub also removes private session codes, and that set grows. Each link is therefore tested
+ * with the codes the next copy no longer has: one still present there was not private yet.
+ */
+export function proveScrub(name, recordedSha, current, originals, privateSids = []) {
+  const copies = originals.map((o) => ({ ...o, text: o.body.toString("utf8") }));
+  const end = { text: current.toString("utf8"), sha: sha256(current) };
   let want = recordedSha;
   const stamps = [];
-  for (const o of originals) {
-    if (sha256(o.body) !== want) continue;
-    want = sha256(Buffer.from(scrubBody(name, o.body.toString("utf8")), "utf8"));
-    stamps.push(o.stamp);
-    if (want === currentSha) return stamps;
+  for (let i = 0; i < copies.length; i++) {
+    if (sha256(copies[i].body) !== want) continue;
+    const later = [...copies.slice(i + 1).map((c) => ({ text: c.text, sha: sha256(c.body) })), end];
+    const next = later.find((n) => {
+      const gone = privateSids.filter((s) => !n.text.includes(String(s).slice(0, 8)));
+      return sha256(Buffer.from(scrubBody(name, copies[i].text, gone), "utf8")) === n.sha;
+    });
+    if (!next) return null;
+    want = next.sha;
+    stamps.push(copies[i].stamp);
+    if (want === end.sha) return stamps;
   }
   return null;
 }
 
 /** Pure of writes: what changed in one edition since its manifest, and what is proven. */
-export function compareEdition({ editionDir, withheldRoot }) {
+export function compareEdition({ editionDir, withheldRoot, privateSids = [] }) {
   const manifestBytes = fs.readFileSync(path.join(editionDir, "MANIFEST.json"));
   const manifest = JSON.parse(manifestBytes.toString("utf8"));
   const edition = path.basename(editionDir);
@@ -61,7 +73,8 @@ export function compareEdition({ editionDir, withheldRoot }) {
       res.unexplained.push({ name: f.name, why: "missing" });
       continue;
     }
-    const now = print(fs.readFileSync(p));
+    const bytes = fs.readFileSync(p);
+    const now = print(bytes);
     if (now.sha256 === f.sha256) {
       res.same++;
       okText.add(f.name);
@@ -70,7 +83,7 @@ export function compareEdition({ editionDir, withheldRoot }) {
     const originals = originalsOf(withheldRoot, edition, f.name);
     const from = { bytes: f.bytes, sha256: f.sha256 };
     if (!isPdf) {
-      const stamps = proveScrub(f.name, f.sha256, now.sha256, originals);
+      const stamps = proveScrub(f.name, f.sha256, bytes, originals, privateSids);
       if (stamps) {
         okText.add(f.name);
         res.proven.push({ name: f.name, from, to: now, proof: "scrubbed", scrubs: stamps });
@@ -98,8 +111,14 @@ export function compareEdition({ editionDir, withheldRoot }) {
 }
 
 /** Write (or refresh) the addendum of one edition. Nothing is written when nothing changed. */
-export function writeAddendum({ editionDir, withheldRoot, dryRun = false, now = new Date() }) {
-  const r = compareEdition({ editionDir, withheldRoot });
+export function writeAddendum({
+  editionDir,
+  withheldRoot,
+  privateSids = [],
+  dryRun = false,
+  now = new Date()
+}) {
+  const r = compareEdition({ editionDir, withheldRoot, privateSids });
   if (!dryRun && (r.proven.length || r.unexplained.length))
     fs.writeFileSync(
       path.join(editionDir, ADDENDUM),
