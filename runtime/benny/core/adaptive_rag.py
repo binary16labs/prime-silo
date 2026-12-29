@@ -15,6 +15,7 @@ from typing import List, Literal, Optional, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
+from ..core.embeddings import EmbeddingUnavailable
 from ..core.graph_db import multi_hop_traversal  # For multi-hop traversal
 from ..core.models import call_model
 from ..tools.knowledge import get_chromadb_client, get_knowledge_collection
@@ -254,6 +255,8 @@ async def retrieve_single_step(state: AdaptiveRAGState) -> dict:
             "documents": documents,
             "execution_trace": state.get("execution_trace", []) + ["retrieve_single_step"],
         }
+    except EmbeddingUnavailable:
+        raise
     except Exception as e:
         logger.error(f"Retrieval failed: {e}")
         return {
@@ -284,6 +287,8 @@ async def retrieve_multi_hop(state: AdaptiveRAGState) -> dict:
                         "relevance_score": 0.0,
                     }
                 )
+    except EmbeddingUnavailable:
+        raise
     except Exception as e:
         logger.error(f"ChromaDB retrieval failed in multi-hop: {e}")
 

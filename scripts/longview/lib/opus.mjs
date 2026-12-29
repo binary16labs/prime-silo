@@ -10,7 +10,7 @@ import { fileURLToPath } from "url";
 import { config, workspaceDir, stateDir } from "./config.mjs";
 import { chat, lastBalancedJson, repairTruncatedJson } from "./llm.mjs";
 import { appendLedger, writeStatus } from "./ledger.mjs";
-import { evidenceForWithSources } from "./retrieve.mjs";
+import { SearchUnavailable, assertSearchWorks, evidenceForWithSources } from "./retrieve.mjs";
 import { buildArcs, arcsForChapter, arcBriefs } from "./arcs.mjs";
 import { CHALLENGER_METHODS, METHODS } from "./edition.mjs";
 import {
@@ -667,6 +667,20 @@ function allSections(outline) {
   return list;
 }
 
+/** True unless a complete outline exists and every section in it is already on disk. */
+export function hasUnwrittenSections(dir = opusDir()) {
+  try {
+    const outline = JSON.parse(fs.readFileSync(path.join(dir, "outline.json"), "utf8"));
+    const chapters = outline.parts.flatMap((p) => p.chapters || []);
+    if (!chapters.length || chapters.some((ch) => !ch.sections?.length)) return true;
+    return allSections(outline).some(
+      ({ s }) => !fs.existsSync(path.join(dir, "sections", `${s.id}.md`))
+    );
+  } catch {
+    return true;
+  }
+}
+
 export async function runOpus({ interrupted = () => false } = {}) {
   // Fail before any GPU call, not after hours of drafting (writeEdition would refuse it at the end).
   if (!BOOK_METHOD)
@@ -676,6 +690,7 @@ export async function runOpus({ interrupted = () => false } = {}) {
   if (ERA_MODE) era(); // V3 needs the five eras: refuse now if they are missing
   if (GENESIS_MODE) estateRec(); // V3.2 needs the estate record: refuse before any GPU call
   if (MEDIA_MODE) mediaRec(); // V3.3 needs the media record: refuse before any GPU call
+  if (hasUnwrittenSections()) await assertSearchWorks(); // T-080: never write blind
   fs.mkdirSync(opusDir("sections"), { recursive: true });
   const outline = await buildOutline(interrupted);
   // Timeline-walked arcs: the cross-project through-lines every chapter draws on.
@@ -936,6 +951,11 @@ export async function runOpus({ interrupted = () => false } = {}) {
         error: String(e.message)
       });
       console.log(`[opus] ${s.id} FAILED — ${e.message} (rerun resumes here)`);
+      // T-080: every later section would be written without evidence. Stop; a rerun resumes here.
+      if (e instanceof SearchUnavailable) {
+        writeStatus({ phase: "opus", opus_failed: failed, current_section: s.id });
+        throw e;
+      }
     }
     writeStatus({
       phase: "opus",

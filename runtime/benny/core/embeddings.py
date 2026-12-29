@@ -10,6 +10,23 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
+
+class EmbeddingUnavailable(RuntimeError):
+    """No embedding provider returned a usable vector (T-080).
+
+    This used to be a vector of zeros. A search with zeros answers 200 with the same few
+    cards for every question, and an index with zeros looks full and finds nothing, so a
+    whole book was written from 39 sources. A failure is now an error: search routes
+    answer 503 and an ingest reports the file as not indexed. ChromaDB re-raises with
+    ``type(e)(message)``, so this must stay constructible from one string.
+    """
+
+
+UNAVAILABLE_MSG = (
+    "Embedding provider unavailable: no local server returned a vector, so search cannot "
+    "work. Load the embedding model (LM Studio / Lemonade / Ollama) and retry."
+)
+
 # Use shared client for performance
 _async_client: Optional[httpx.AsyncClient] = None
 _sync_client: Optional[httpx.Client] = None
@@ -131,9 +148,6 @@ def _resolve_embedding_model(
     return model
 
 
-# Embedding dimension we pad to when every provider fails (nomic-embed = 768).
-_EMBED_DIM = 768
-
 # Max chars sent to an embedding model. Local embedders have a hard TOKEN limit:
 # lemonade's nomic-embed runs llama-server with physical batch size 512, so any
 # input over ~512 tokens 500s ("input (525 tokens) is too large to process") and
@@ -149,7 +163,7 @@ _EMBED_MAX_CHARS = 1200
 def _extract_embedding(data) -> List[float]:
     """Pull the vector out of an OpenAI-/Ollama-style embeddings response.
 
-    Returns [] when the response carries no usable vector so the caller can
+    Returns [] when the response carries no usable vector (none, or all zeros) so the caller can
     fall through to the next provider instead of handing ChromaDB an empty
     embedding (which 1.x rejects, failing the entire add).
     """
@@ -157,10 +171,10 @@ def _extract_embedding(data) -> List[float]:
         arr = data.get("data")
         if isinstance(arr, list) and arr:
             emb = arr[0].get("embedding")
-            if emb:
+            if emb and any(emb):
                 return emb
         emb = data.get("embedding")
-        if emb:
+        if emb and any(emb):
             return emb
     except Exception:
         pass
@@ -219,9 +233,7 @@ async def get_embedding_async(
             continue
 
     logger.error("All local embedding providers failed (ConnectError/Timeout).")
-    return [
-        0.0
-    ] * _EMBED_DIM  # Fallback to a consistent-dimension zero vector to prevent a batch crash
+    raise EmbeddingUnavailable(UNAVAILABLE_MSG)
 
 
 def get_embedding_sync(
@@ -282,7 +294,7 @@ def get_embedding_sync(
             continue
 
     logger.error("All sync local embedding providers failed.")
-    return [0.0] * _EMBED_DIM
+    raise EmbeddingUnavailable(UNAVAILABLE_MSG)
 
 
 # =============================================================================

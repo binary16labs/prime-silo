@@ -17,6 +17,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
+from ..core.embeddings import EmbeddingUnavailable, LocalEmbeddingFunction
 from ..core.event_bus import event_bus
 from ..core.extraction import extract_structured_text
 from ..core.ingest_registry import ingest_registry
@@ -470,9 +471,8 @@ async def _ingest_run(request: IngestRequest, run_id: str):
 
         # Preflight: the knowledge collection embeds via the local HTTP provider
         # (LocalEmbeddingFunction → LM Studio / Lemonade / Ollama). If that
-        # provider is down, every upsert silently stores zero-vectors (see
-        # core/embeddings.py) and search returns garbage. Probe once and fail
-        # fast with an actionable message instead of a hollow success.
+        # provider is down, every file would fail to index. Probe once and fail
+        # fast with an actionable message.
         from ..core.embeddings import get_embedding_sync
 
         try:
@@ -615,6 +615,12 @@ async def _ingest_run(request: IngestRequest, run_id: str):
                             },
                         )
 
+                        # T-080: make every vector BEFORE the old ones go, so an embedding
+                        # failure leaves the file searchable as it was.
+                        vectors = await anyio.to_thread.run_sync(
+                            lambda: LocalEmbeddingFunction()(chunks)
+                        )
+
                         # 1. DELETE old entries for this source to ensure fresh start
                         logger.info(
                             f"Clearing old vectors for {file_path.name} to ensure fresh ingestion."
@@ -644,6 +650,7 @@ async def _ingest_run(request: IngestRequest, run_id: str):
                             await anyio.to_thread.run_sync(
                                 lambda: collection.add(
                                     documents=batch_chunks,
+                                    embeddings=vectors[i : i + len(batch_chunks)],
                                     metadatas=batch_metadatas,
                                     ids=batch_ids,
                                 )
@@ -653,7 +660,7 @@ async def _ingest_run(request: IngestRequest, run_id: str):
                         # vectors — surface it instead of reporting clean success.
                         # Most common cause: the embedding provider (LM Studio /
                         # Lemonade / Ollama) is down, so LocalEmbeddingFunction
-                        # returns zero-vectors or Chroma raises.
+                        # raises EmbeddingUnavailable (T-080).
                         index_error = str(index_e)
                         logger.error(f"Vector Indexing error for {file_path.name}: {index_e}")
                         task_manager.add_aer_entry(
@@ -1250,8 +1257,22 @@ async def query_rag(request: QueryRequest):
             "count": len(formatted_results),
         }
 
+    except EmbeddingUnavailable as e:
+        raise HTTPException(503, str(e))
     except Exception as e:
         raise HTTPException(500, f"Query failed: {str(e)}")
+
+
+@router.get("/rag/embed-check")
+def embed_check():
+    """Prove search can work: one real vector through the same path a query uses (T-080)."""
+    from ..core.embeddings import current_embedding_model_id, get_embedding_sync
+
+    try:
+        vector = get_embedding_sync("ping")
+    except EmbeddingUnavailable as e:
+        raise HTTPException(503, str(e))
+    return {"ok": True, "dimensions": len(vector), "model": current_embedding_model_id()}
 
 
 @router.post("/rag/chat")
@@ -1537,6 +1558,8 @@ async def chat_rag(request: QueryRequest):
                         if res["documents"] and res["documents"][0]:
                             for doc, meta in zip(res["documents"][0], res["metadatas"][0]):
                                 results_list.append((doc, meta))
+                    except EmbeddingUnavailable:
+                        raise
                     except Exception:
                         pass
                 try:
@@ -1546,6 +1569,8 @@ async def chat_rag(request: QueryRequest):
                     if gen_res["documents"] and gen_res["documents"][0]:
                         for doc, meta in zip(gen_res["documents"][0], gen_res["metadatas"][0]):
                             results_list.append((doc, meta))
+                except EmbeddingUnavailable:
+                    raise
                 except Exception:
                     pass
             else:
@@ -1557,6 +1582,8 @@ async def chat_rag(request: QueryRequest):
                     if res["documents"] and res["documents"][0]:
                         for doc, meta in zip(res["documents"][0], res["metadatas"][0]):
                             results_list.append((doc, meta))
+                except EmbeddingUnavailable:
+                    raise
                 except Exception:
                     pass
 
@@ -1682,6 +1709,9 @@ async def chat_rag(request: QueryRequest):
 
     except HTTPException:
         raise
+    except EmbeddingUnavailable as e:
+        track_workflow_fail(run_id, "chat_system", request.workspace, str(e))
+        raise HTTPException(503, str(e))
     except Exception as e:
         import traceback
 
@@ -1797,6 +1827,8 @@ async def adaptive_rag_query(request: AdaptiveRAGRequest, response: Response):
             hallucination_check=result.get("hallucination_check"),
             answer_quality=result.get("answer_quality"),
         )
+    except EmbeddingUnavailable as e:
+        raise HTTPException(503, str(e))
     except Exception as e:
         raise HTTPException(500, f"Adaptive RAG failed: {str(e)}")
 

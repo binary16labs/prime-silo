@@ -2701,6 +2701,7 @@ async function runManifest() {
     } catch (e) {
       const error = String((e && e.message) || e);
       appendLedger({ phase: ph.id, action: "phase_error", ok: false, error });
+      if (e?.code === "SEARCH_UNAVAILABLE") throw e; // T-080: later phases would print a blind book
       console.log(`[run] phase ${ph.id} FAILED — ${error} (continuing with remaining phases)`);
     }
   }

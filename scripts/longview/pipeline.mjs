@@ -47,7 +47,7 @@
  *   --allow-model-mix    forward to map: top up a card set that already holds another model's cards (ledger-recorded)
  *   --privacy <mode>     content-level privacy gate before model/graph: enforce (default, auto-quarantine) | gate (halt for review) | report
  *   --auto-resume        self-heal transient wedges: waits at preflight for missing infra (LM host,
- *                        benny/Neo4j, and the EMBEDDER when the plan has model/enrich), and if a phase
+ *                        benny/Neo4j, and the EMBEDDER when the plan has model/enrich/opus), and if a phase
  *                        later fails while a needed service is DOWN, waits for it and retries (resume-safe).
  *                        A failure while everything it needs is healthy still stops (real error).
  *                        Embedder config: BENNY_EMBED_MODEL + BENNY_EMBED_BASE_URL (defaults to the gen host).
@@ -82,6 +82,7 @@ import { writeEdition, sadGenerator } from "./lib/edition.mjs";
 import { buildCycle } from "./lib/cycle.mjs";
 import { promptVersion } from "./lib/provenance.mjs";
 import { checkPhase } from "./lib/phase_gate.mjs";
+import { needsEmbed, probeEmbed } from "./lib/embed_probe.mjs";
 import { checkRuntimePython } from "./lib/runtime_py.mjs";
 import { readLedger } from "./lib/ledger.mjs";
 import {
@@ -208,29 +209,6 @@ async function probe(url, ms = 4000) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Probe the embedding model the model/enrich phases depend on. An actual
-// /embeddings call is the only reliable check — LM Studio may list a model it
-// hasn't loaded, and a missing embedder is the silent "Embedding provider
-// unreachable" that empties an ingest. ok:true when unconfigured (never gate).
-async function probeEmbed(agent, ms = 6000) {
-  if (!agent.embed_model) return { ok: true };
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), ms);
-  try {
-    const res = await fetch(`${agent.embed_base.replace(/\/+$/, "")}/embeddings`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: agent.embed_model, input: "probe" }),
-      signal: ctrl.signal
-    });
-    return { ok: res.ok, status: res.status };
-  } catch (e) {
-    return { ok: false, error: String(e.message || e) };
-  } finally {
-    clearTimeout(t);
-  }
-}
-
 // Infra health for preflight + --auto-resume classification. A phase that dies
 // while a needed service is DOWN is a transient wedge (LM box drops, embedder
 // not loaded, ingest stalls) — wait and retry (every phase is resume-safe). A
@@ -243,8 +221,7 @@ async function probeInfra(agent) {
 }
 
 // Ready = generation host + benny up, plus the embedder IFF this run needs it
-// (model/enrich). A graph-only or sad-only run is not gated on embeddings.
-const needsEmbed = (id) => id === "model" || id === "enrich";
+// (model/enrich/opus, lib/embed_probe.mjs). A graph-only or sad-only run is not gated on embeddings.
 const infraReady = (h, needEmbed) => h.lm && h.benny && (!needEmbed || h.embed);
 
 // Poll until infra is ready (embedder included when needed), or give up.
@@ -411,7 +388,7 @@ async function main() {
   );
   console.log(`  LM endpoint  : ${agent.endpoint}`);
   console.log(
-    `  embedder     : ${agent.embed_model || "(unset)"}${planNeedsEmbed ? "  [needed: model/enrich]" : "  [not needed by this plan]"}`
+    `  embedder     : ${agent.embed_model || "(unset)"}${planNeedsEmbed ? "  [needed: model/enrich/opus]" : "  [not needed by this plan]"}`
   );
   console.log(`  workspace    : ${agent.workspace}`);
   console.log(`  benny API    : ${agent.benny_api}`);
@@ -426,8 +403,8 @@ async function main() {
   }
 
   // Preflight reachability — LM host (serves the agent), benny/Neo4j (model/
-  // graph/enrich/sad), and the embedder (model/enrich; a missing one silently
-  // no-ops an ingest). With --auto-resume the pipeline WAITS for whatever the
+  // graph/enrich/sad), and the embedder (model/enrich/opus; a missing one silently
+  // no-ops an ingest and blanks the book's evidence). With --auto-resume the pipeline WAITS for whatever the
   // plan needs instead of failing — load the embedder / start a host whenever
   // and the run proceeds on its own. Without it, a missing dependency stops now.
   const infra = await probeInfra(agent);
@@ -438,7 +415,7 @@ async function main() {
     `  benny/Neo4j  : ${infra.benny ? "\x1b[32mreachable ✓\x1b[0m" : "\x1b[33munreachable\x1b[0m"}`
   );
   console.log(
-    `  embedder     : ${!planNeedsEmbed ? "\x1b[2mnot needed by this plan\x1b[0m" : infra.embed ? "\x1b[32mserved ✓\x1b[0m" : `\x1b[31mNOT SERVED (${agent.embed_model}) — model/enrich need it\x1b[0m`}`
+    `  embedder     : ${!planNeedsEmbed ? "\x1b[2mnot needed by this plan\x1b[0m" : infra.embed ? "\x1b[32mserved ✓\x1b[0m" : `\x1b[31mNOT SERVED (${agent.embed_model || "no model set"}) — model/enrich/opus need it\x1b[0m`}`
   );
   if (!infraReady(infra, planNeedsEmbed)) {
     const missing = [

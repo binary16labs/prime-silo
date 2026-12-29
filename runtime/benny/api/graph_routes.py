@@ -21,6 +21,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from ..core.embeddings import UNAVAILABLE_MSG, EmbeddingUnavailable
 from ..core.extraction import extract_structured_text
 from ..core.graph_db import (
     add_analogy,
@@ -55,6 +56,7 @@ from ..governance.lineage import (
 )
 from ..graph.code_analyzer import CodeGraphAnalyzer, get_workspace_graph, list_workspace_dirs
 from ..synthesis.engine import (
+    _is_failed_embedding,
     batch_embed_concepts,
     compute_cluster_similarities,
     cross_domain_analogy,
@@ -1556,8 +1558,12 @@ async def embed_concept(request: EmbedConceptRequest):
     """Compute and store an embedding for a concept."""
     try:
         emb = await get_embedding(request.concept, provider=request.provider, model=request.model)
+        if _is_failed_embedding(emb):
+            raise EmbeddingUnavailable(UNAVAILABLE_MSG)
         set_concept_embedding(request.concept, emb, request.workspace)
         return {"status": "embedded", "concept": request.concept, "dimensions": len(emb)}
+    except EmbeddingUnavailable as e:
+        raise HTTPException(503, str(e))
     except Exception as e:
         raise HTTPException(500, f"Embedding failed: {str(e)}")
 
@@ -1569,8 +1575,12 @@ async def semantic_search(request: VectorSearchRequest):
         query_emb = await get_embedding(
             request.query, provider=request.provider, model=request.model
         )
+        if _is_failed_embedding(query_emb):
+            raise EmbeddingUnavailable(UNAVAILABLE_MSG)
         results = vector_search(query_emb, request.workspace, request.top_k)
         return {"query": request.query, "results": results}
+    except EmbeddingUnavailable as e:
+        raise HTTPException(503, str(e))
     except Exception as e:
         raise HTTPException(500, f"Vector search failed: {str(e)}")
 

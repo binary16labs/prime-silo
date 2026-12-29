@@ -194,7 +194,8 @@ def search_similar_concepts(
         # We need an embedding for the query — try local first
         import asyncio
 
-        from ..synthesis.engine import get_embedding
+        from ..core.embeddings import UNAVAILABLE_MSG
+        from ..synthesis.engine import _is_failed_embedding, get_embedding
 
         try:
             loop = asyncio.get_event_loop()
@@ -205,6 +206,8 @@ def search_similar_concepts(
             pass
 
         emb = asyncio.run(get_embedding(query, provider="local"))
+        if _is_failed_embedding(emb):
+            return f"❌ Similarity search error: {UNAVAILABLE_MSG}"
         results = vector_search(emb, workspace, top_k, run_id=active_nexus_id)
 
         if not results:

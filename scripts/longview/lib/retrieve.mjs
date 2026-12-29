@@ -1,6 +1,8 @@
 // Retrieval seams for the weave/opus phases: semantic chunks from the
-// workspace vector store, and concept context from the Neo4j graph. All
-// best-effort — a down endpoint degrades to "no context", never a crash.
+// workspace vector store, and concept context from the Neo4j graph.
+// The graph context is best-effort. The SEARCH is not (T-080): when it fails, or answers
+// the same thing to every question, the run stops. The C5 private book was written blind
+// from 39 sources because a failed search used to look like "no evidence".
 import { config } from "./config.mjs";
 
 async function bennyGet(path) {
@@ -12,26 +14,93 @@ async function bennyGet(path) {
   return res.json();
 }
 
-export async function ragQuery(query, topK = 5) {
-  try {
-    const res = await fetch(`${config.BENNY_API_BASE}/api/rag/query`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Benny-API-Key": config.BENNY_API_KEY },
-      body: JSON.stringify({ workspace: config.WORKSPACE, query, top_k: topK }),
-      signal: AbortSignal.timeout(120000)
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
-    const rows = Array.isArray(data) ? data : data.results || data.documents || [];
-    return rows
-      .map((r) => ({
-        text: r.text || r.content || "",
-        source: r.source || r.metadata?.source || ""
-      }))
-      .filter((r) => r.text);
-  } catch {
-    return [];
+export class SearchUnavailable extends Error {
+  constructor(why) {
+    super(`search is not working: ${why}`);
+    this.name = "SearchUnavailable";
+    this.code = "SEARCH_UNAVAILABLE";
   }
+}
+
+// One dropped call must not end a run (T-073), so a search is tried three times. A 4xx is an
+// answer (wrong key, wrong route), so it is not retried.
+let retryWaits = [2000, 8000];
+/** Tests only. */
+export const setRetryWaits = (w) => (retryWaits = w);
+
+export async function ragQuery(query, topK = 5) {
+  let why = "";
+  for (let attempt = 0; attempt <= retryWaits.length; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, retryWaits[attempt - 1]));
+    let res;
+    try {
+      res = await fetch(`${config.BENNY_API_BASE}/api/rag/query`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Benny-API-Key": config.BENNY_API_KEY },
+        body: JSON.stringify({ workspace: config.WORKSPACE, query, top_k: topK }),
+        signal: AbortSignal.timeout(120000)
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const all = Array.isArray(data) ? data : data.results || data.documents || [];
+        const rows = all
+          .map((r) => ({
+            text: r.text || r.content || "",
+            source: r.source || r.metadata?.source || ""
+          }))
+          .filter((r) => r.text);
+        noteAnswer(query, rows, topK);
+        return rows;
+      }
+      why = `the server answered ${res.status}${await detailOf(res)}`;
+    } catch (e) {
+      if (e instanceof SearchUnavailable) throw e;
+      why = String(e.message || e);
+    }
+    if (res && res.status >= 400 && res.status < 500) break;
+  }
+  throw new SearchUnavailable(why);
+}
+
+async function detailOf(res) {
+  try {
+    const d = (await res.json()).detail;
+    return typeof d === "string" ? ` (${d.slice(0, 200)})` : "";
+  } catch {
+    return "";
+  }
+}
+
+// The blank-search signature: different questions, exactly the same leading results in the same
+// order. A server from before T-080 still answers 200 like that when its embedder is down.
+const SAME_ANSWER_LIMIT = 3;
+const LEAD = 5;
+let last = { sig: null, queries: new Set() };
+export const resetSearchMemory = () => (last = { sig: null, queries: new Set() });
+
+function noteAnswer(query, rows, topK) {
+  // A tiny library can honestly return everything it has every time, so only a full answer counts.
+  if (rows.length < LEAD || rows.length < topK) return;
+  const sig = JSON.stringify(rows.slice(0, LEAD).map((r) => [r.source, r.text.slice(0, 200)]));
+  if (sig !== last.sig) last = { sig, queries: new Set() };
+  last.queries.add(query);
+  if (last.queries.size >= SAME_ANSWER_LIMIT)
+    throw new SearchUnavailable(
+      `${last.queries.size} different questions got exactly the same answer (is the embedding model loaded?)`
+    );
+}
+
+/** Before any writing: three unrelated questions must be answered, and not all the same way. */
+export async function assertSearchWorks() {
+  resetSearchMemory();
+  for (const q of [
+    "a failing test and how it was fixed",
+    "backup drive folders and photos",
+    "design of the user interface"
+  ])
+    if (!(await ragQuery(q, 10)).length)
+      throw new SearchUnavailable(`the search index of '${config.WORKSPACE}' is empty`);
+  resetSearchMemory();
 }
 
 // Top concepts in the workspace graph — the weave phase samples these to keep

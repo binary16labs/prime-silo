@@ -11,6 +11,7 @@ from typing import List, Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from ..core.embeddings import EmbeddingUnavailable
 from ..core.manifest import should_trigger_swarm
 from ..core.models import call_model, get_active_model
 from ..core.workspace import get_workspace_path
@@ -130,6 +131,8 @@ def retrieve_context(
                             res["documents"][0], res["metadatas"][0], res["distances"][0]
                         ):
                             results_list.append((doc, meta, distance))
+                except EmbeddingUnavailable:
+                    raise
                 except Exception:
                     pass
 
@@ -142,6 +145,8 @@ def retrieve_context(
                         gen_res["documents"][0], gen_res["metadatas"][0], gen_res["distances"][0]
                     ):
                         results_list.append((doc, meta, distance))
+            except EmbeddingUnavailable:
+                raise
             except Exception:
                 pass
         else:
@@ -154,6 +159,8 @@ def retrieve_context(
                         res["documents"][0], res["metadatas"][0], res["distances"][0]
                     ):
                         results_list.append((doc, meta, distance))
+            except EmbeddingUnavailable:
+                raise
             except Exception:
                 pass
 
@@ -173,6 +180,8 @@ def retrieve_context(
 
         return citations
 
+    except EmbeddingUnavailable:
+        raise  # T-080: an answer without its documents must not look like a normal answer
     except Exception as e:
         print(f"Error retrieving context: {e}")
         return []
@@ -307,6 +316,8 @@ async def query_chat(request: ChatRequest, workspace: str = "default"):
             swarm_reason=swarm_reason if consider_swarm else None,
         )
 
+    except EmbeddingUnavailable as e:
+        raise HTTPException(503, str(e))
     except Exception as e:
         raise HTTPException(500, f"Chat query failed: {str(e)}")
 
