@@ -181,7 +181,7 @@ await check("T-085: the writer's (id) and [id] citations are counted, not lost",
   json(path.join(dir, "arcs.json"), {
     arcs: [{ title: "a", thread: "t", sids: [id], projects: [] }]
   });
-  const draft = `### t\n\n${"The vampire was hungry and it drained the quiet hours. ".repeat(50)}\nOne (${id}). Two [${id}]. Three [longview_card_${id}.md]. Four (sid: ${id}).`;
+  const draft = `### t\n\n${"The vampire was hungry and it drained the quiet hours. ".repeat(50)}\nOne (${id}). Two [${id}]. Three [longview_card_${id}.md]. Four (sid: ${id}). Five ran (sid: ${id.slice(0, 5)}`;
   serve((u, b) =>
     u.includes("/chat/")
       ? [200, { choices: [{ message: { content: draft }, finish_reason: "stop" }], usage: {} }]
@@ -192,6 +192,8 @@ await check("T-085: the writer's (id) and [id] citations are counted, not lost",
   const meta = JSON.parse(fs.readFileSync(path.join(dir, "sections", "p1s1.meta.json"), "utf8"));
   assert.deepEqual([meta.gate.cites, meta.gate.errs, meta.cited_sids], [4, [], [id]]);
   assert.ok(meta.cite_fixes >= 3);
+  const md = fs.readFileSync(path.join(dir, "sections", "p1s1.md"), "utf8");
+  assert.ok(md.endsWith(`Four (sid: ${id}).`), "T-086: the cut-off end is trimmed by the writer");
   fs.rmSync(path.join(dir, "sections"), { recursive: true });
   fs.mkdirSync(path.join(dir, "sections"));
 });

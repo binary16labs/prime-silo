@@ -9,6 +9,7 @@ import {
   checkCitations,
   stripInvalidCitations,
   normaliseCitations,
+  trimCutEnd,
   allowedBlock
 } from "../scripts/longview/lib/citations.mjs";
 import { sectionGate } from "../scripts/longview/lib/opus.mjs";
@@ -129,6 +130,31 @@ assert.match(allowedBlock(new Set()), /never write a \(sid: …\)/);
   const shown = new Set(["059b4293"]);
   assert.deepEqual(checkCitations("x [7a1c0e55]", shown).invalid, [], "the old blind spot");
   assert.deepEqual(checkCitations(n("x [7a1c0e55]"), shown).invalid, ["7a1c0e55"]);
+}
+
+// ── T-086: a draft cut off by the length limit ends at its last full sentence ──
+{
+  const a = "### T\n\nOne ran (sid: 059b4293). Two ran";
+  assert.equal(trimCutEnd(`${a} (sid: 05`), "### T\n\nOne ran (sid: 059b4293).");
+  assert.equal(trimCutEnd(a), "### T\n\nOne ran (sid: 059b4293).");
+  assert.equal(trimCutEnd("### T\n\nFull one.\n\nNo end here"), "### T\n\nFull one.");
+  assert.equal(trimCutEnd("Full. - x\n\n- item (sid: 05"), "Full. - x");
+  for (const whole of [
+    "All good. The end (sid: 059b4293)",
+    "All good. The end (sid: 059b4293).",
+    'He said "stop."',
+    "**What held it?**",
+    "Text.\n\n- a list item",
+    "Text.\n\n| a | b |",
+    "Text.\n\n```\ncode\n```"
+  ])
+    assert.equal(trimCutEnd(whole), whole);
+  const two = `${trimCutEnd("A (sid: 059b")}\n\nNext (concept: X).`;
+  assert.equal(
+    checkCitations(two, new Set()).invalid.length,
+    0,
+    "no bracket runs into the next part"
+  );
 }
 
 console.log("longview_citations_test: all assertions passed");

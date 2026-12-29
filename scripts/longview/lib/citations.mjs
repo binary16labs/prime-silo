@@ -33,6 +33,27 @@ export function knownSids({ inventory = [], quarantined = [], superseded = [] } 
 }
 
 /**
+ * T-086: a draft that hits its length limit stops mid-sentence, sometimes inside "(sid: 1a2b". In the
+ * assembled book that open bracket runs on to the next ")" and reads as an unknown session. A last
+ * prose paragraph without a sentence end is cut back to its last full sentence; with none, it goes.
+ */
+export function trimCutEnd(text) {
+  const t = String(text || "").trimEnd();
+  const at = t.lastIndexOf("\n\n") + 2;
+  const head = at > 1 ? t.slice(0, at) : "";
+  const last = at > 1 ? t.slice(at) : t;
+  const open = /\((?:sid|concept|doc):[^)]*$/i.test(last);
+  if (!open && (/^\s*(#|```|~~~|\||>|[-*+]\s|\d+\.\s)/.test(last) || last.includes("```")))
+    return t;
+  if (!open && /[.!?…:]["”’'*_)\]]*(?:\s*\([^)]*\)|\s*\[[^\]]*\])*["”’'*_.]*$/.test(last)) return t;
+  if (!open && /\((?:sid|concept|doc):[^)]*\)\s*$/i.test(last)) return t;
+  const ends = [...last.matchAll(/[.!?…]["”’'*_)\]]*(?=\s)/g)];
+  const end = ends.pop();
+  const kept = end ? last.slice(0, end.index + end[0].length) : "";
+  return (head + kept).trimEnd();
+}
+
+/**
  * T-085: the model often cites a real session in the wrong form: "(1a2b3c4d)", "[1a2b3c4d]",
  * "[longview_card_1a2b3c4d.md]", "[sid: 1a2b3c4d]". The gate reads "(sid: X)" only, so the citation
  * counted as none, and an id outside the evidence was never checked. Every bracket that holds nothing

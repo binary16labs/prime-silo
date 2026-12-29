@@ -21,6 +21,7 @@ import {
   checkCitations,
   stripInvalidCitations,
   normaliseCitations,
+  trimCutEnd,
   allowedBlock
 } from "./citations.mjs";
 import { repairMarkdown } from "./md_fences.mjs";
@@ -986,7 +987,7 @@ export async function runOpus({ interrupted = () => false } = {}) {
         const fenced = repairMarkdown(res.content.trim());
         fenceFixes += fenced.fixes.length;
         // T-085: a real citation in the wrong brackets is put in the one form the gate reads.
-        const cited = normaliseCitations(fenced.md.trim(), known);
+        const cited = normaliseCitations(trimCutEnd(fenced.md.trim()), known);
         citeFixes += cited.changed;
         const text = cited.text;
         const g = sectionGate(text, arcSids, allowed);
