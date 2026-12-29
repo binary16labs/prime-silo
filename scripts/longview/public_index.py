@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import memory_graph as mg  # noqa: E402
 
 CARD = re.compile(r"^longview_card_([0-9a-f]{8})", re.I)
+SID = re.compile(r"^[0-9a-f]{8}", re.I)
 
 # After the move: links between a public node and a withdrawn one, and public-public links a stale card made.
 CUT = (
@@ -28,15 +29,23 @@ CUT = (
 
 
 def stale_names(names, public_ids) -> list:
-    pub = {str(i)[:8].lower() for i in public_ids}
+    pub = {m.group(0).lower() for i in public_ids if (m := SID.match(str(i or "")))}
     if not pub:
-        raise ValueError("the public list is empty: refusing to call every card stale")
+        raise ValueError("the public list has no session id: refusing to call every card stale")
     return sorted({n for n in names if (m := CARD.match(n or "")) and m.group(1).lower() not in pub})
 
 
 def graph_sources(ws: str) -> list:
     with mg.read_session() as s:
         return [r["n"] for r in s.run("MATCH (s:Source {workspace: $ws}) RETURN s.name AS n", ws=ws)]
+
+
+def link_sources(ws: str) -> list:
+    """Cards named on links inside ws: these outlive their Source node when a run stops before the cut."""
+    with mg.read_session() as s:
+        return [r["n"] for r in s.run(
+            "MATCH ({workspace: $ws})-[r]->({workspace: $ws}) WHERE r.source_file IS NOT NULL "
+            "RETURN DISTINCT r.source_file AS n", ws=ws)]
 
 
 def main() -> int:
@@ -49,7 +58,7 @@ def main() -> int:
     a = ap.parse_args()
     errors: list = []
     out = {"ok": False, "dry_run": a.dry_run, "stale_sources": 0, "stale_chunks": 0, "sources_moved": 0,
-           "concepts_moved": 0, "chunks_moved": 0, "links_cut": 0, "errors": errors}
+           "concepts_moved": 0, "chunks_moved": 0, "links_found": 0, "links_cut": 0, "errors": errors}
     try:
         if a.workspace == a.target:
             raise ValueError("--workspace and --target must differ")
@@ -61,24 +70,27 @@ def main() -> int:
             key = mg.detect_source_key(col, g_stale)
             metas = col.get(include=["metadatas"])["metadatas"] or []
             v_stale = stale_names([(m or {}).get(key) for m in metas], ids)
-        names = sorted(set(g_stale) | set(v_stale))
+        # A run that stopped halfway leaves no stale Source here: its cards are found again on the links they made,
+        # and among the Sources it already moved (their ideas may still be here).
+        left = stale_names(link_sources(a.workspace), ids) + stale_names(graph_sources(a.target), ids)
+        names = sorted(set(g_stale) | set(v_stale) | set(left))
         out["stale_sources"] = len(g_stale)
         plan = mg.classify_graph(a.workspace, a.target, names)
         out["concepts_moved"] = len(plan["exclusive_concepts"])
         chunks = mg.fetch_matching_chunks(col, key, names, errors) if (col is not None and names) else {"ids": []}
         out["stale_chunks"] = len(chunks["ids"])
-        # links from an earlier, interrupted run are found again here: the cut does not depend on this run's moves
         if not a.dry_run and not errors:
             out.update(mg.move_graph_nodes(a.workspace, a.target, plan, errors))
-            if chunks["ids"]:
+            if chunks["ids"] and not errors:
                 dst = mg.get_knowledge_collection(mg.get_chromadb_client(a.target))
                 out["chunks_moved"] = mg.move_chunks(col, dst, chunks, errors)
-        if not a.dry_run and not errors:
+        if not errors:
             p = {"ws": a.workspace, "dst": a.target, "names": names}
             with mg.read_session() as s:
                 links = s.run(CUT + "RETURN elementId(r) AS id, type(r) AS type, a.name AS from, a.workspace AS from_ws, "
                               "b.name AS to, b.workspace AS to_ws, properties(r) AS props", **p).data()
-            if links:
+            out["links_found"] = len(links)
+            if links and not a.dry_run:
                 Path(a.journal).parent.mkdir(parents=True, exist_ok=True)
                 Path(a.journal).write_text(json.dumps(links, default=str), encoding="utf-8")
                 with mg.write_session() as s:

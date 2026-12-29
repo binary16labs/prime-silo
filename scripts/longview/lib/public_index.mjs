@@ -9,7 +9,15 @@ const CARD = /^longview_card_([0-9a-f]{8})/i;
 
 /** Card documents whose session is not public now. Refuses an empty public list: everything would look stale. */
 export function staleSources(names, publicIds) {
-  const pub = new Set([...publicIds].map((id) => String(id).slice(0, 8).toLowerCase()));
+  const pub = new Set(
+    [...publicIds]
+      .map((id) =>
+        String(id ?? "")
+          .slice(0, 8)
+          .toLowerCase()
+      )
+      .filter((id) => /^[0-9a-f]{8}$/.test(id))
+  );
   if (!pub.size)
     throw new Error("the public inventory is empty: refusing to call every card stale");
   return [

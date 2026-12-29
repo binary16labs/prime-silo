@@ -52,7 +52,8 @@ check("only card documents of sessions that are not public now are stale", () =>
   assert.deepEqual(staleSources(names, [PUB]), [card(GONE)]);
 });
 check("an empty public list is refused, never read as 'everything left'", () => {
-  assert.throws(() => staleSources([card(PUB)], []), /empty/);
+  for (const none of [[], [""], [null], ["not-an-id"]])
+    assert.throws(() => staleSources([card(PUB)], none), /empty/);
 });
 check("rollups in both spellings lose the withdrawn session and keep the rest", () => {
   assert.deepEqual(pruneRollup(["aaaaaaaa", GONE], [PUB]), { kept: ["aaaaaaaa"], removed: 1 });
@@ -80,7 +81,13 @@ check("when the graph or the vectors fail, files and rollups stay so the check s
 });
 check("a dry run counts and writes nothing", () => {
   const w = make();
+  const lists = () =>
+    ["ingested", "graph_upserted", "vectors_ingested"].map((f) =>
+      fs.readFileSync(path.join(w.root, "longview/rollups", `${f}.json`), "utf8")
+    );
+  const before = lists();
   const { res } = run(w, { dryRun: true });
+  assert.deepEqual(lists(), before); // M6: a dry run must not rewrite the lists
   assert.equal(res.files, 1);
   assert.equal(res.rollups["graph_upserted.json"], 1);
   assert.deepEqual(staleFiles(w.root, w.ids), [card(GONE)]);

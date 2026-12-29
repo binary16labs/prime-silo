@@ -177,8 +177,13 @@ if (args[0] === "public") {
     for (const h of scanPublic(withoutLibrary(f, fs.readFileSync(f, "utf8"), library), privateSids))
       hits.push({ file: path.relative(root, f), ...h });
   // T-082: a private session still indexed here is a hit, even when no file prints its code
-  for (const f of staleFiles(wsDir(ws), publicIdsOf(ws)))
-    hits.push({ file: f, line: 0, kind: "private session still in the public search" });
+  hits.push(
+    ...staleFiles(wsDir(ws), publicIdsOf(ws)).map(() => ({
+      file: "(card, name withheld)",
+      line: 0,
+      kind: "private session still in the public search"
+    }))
+  );
   const kinds = {};
   for (const h of hits) kinds[h.kind] = (kinds[h.kind] || 0) + 1;
   console.log(
