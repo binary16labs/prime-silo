@@ -65,7 +65,8 @@ export function cardFacts(card) {
       const text = (typeof x === "string" ? x : Object.values(x || {}).join(" — "))
         .replace(/\s+/g, " ")
         .trim();
-      if (text.split(" ").length >= 5) out.push(text);
+      // "None; every part was built" says there is nothing to tell
+      if (text.split(" ").length >= 5 && !/^none\b/i.test(text)) out.push(text);
     }
   }
   return [...new Set(out)];
@@ -150,6 +151,8 @@ export const attachCites = (p) =>
 const isProse = (b) => !/^\s*(#|```|~~~|\||>|[-*+]\s|\d+\.\s)/.test(b);
 const wordCount = (t) => t.split(/\s+/).filter(Boolean).length;
 const MAX_FACTS = 4;
+const CLEAR_FIT = 1; // shared rare words between a card line and the paragraph
+const OWN_PULL = 1.25; // measured on the C6 book: fewest unrelated facts (47 → 38 of 1380)
 
 /**
  * What must change: { blocks, jobs, kept, removed }. A job is one paragraph and the card lines its new
@@ -192,7 +195,14 @@ export function planSection(md, cardOf, { found = [], must = null, oneOf = [] } 
     }
     const mine = sidsIn(b.raw);
     for (const s of mine) sids.add(s);
-    jobs.push({ block: b, old: all, text: plain(b.raw), size: mine.length, facts: [] });
+    jobs.push({
+      block: b,
+      old: all,
+      text: plain(b.raw),
+      size: mine.length,
+      own: new Set(mine),
+      facts: []
+    });
   }
   if (!jobs.length) return { blocks, jobs, kept, removed };
   const lines = [];
@@ -225,6 +235,11 @@ export function planSection(md, cardOf, { found = [], must = null, oneOf = [] } 
   };
   const size = (j) => Math.min(j.size, MAX_FACTS);
   const stays = (sid) => cited.has(sid) && !keptSids.has(sid) && (!must || must.has(sid));
+  // First every paragraph gets the line that suits it best, with some preference for a session it cited
+  // itself. Before this, a session that must stay could take the only place of a much better source.
+  const pull = (p) => p.score * (p.j.own.has(p.l.sid) ? OWN_PULL : 1);
+  for (const p of [...pairs].sort((a, b) => pull(b) - pull(a)))
+    if (p.score > CLEAR_FIT && !p.j.facts.length && !usedLine.has(p.l.sid + p.l.line)) take(p);
   // the sessions that must stay, each in the paragraph it suits best (within its old size if it can)
   for (const room of [size, () => MAX_FACTS, () => Infinity])
     for (const p of pairs)
@@ -238,7 +253,8 @@ export function planSection(md, cardOf, { found = [], must = null, oneOf = [] } 
   for (const p of pairs) if (!usedSid.has(p.l.sid) && p.j.facts.length < size(p.j)) take(p);
   // then a second line of a session, only where it clearly belongs
   for (const p of pairs)
-    if (p.j.facts.length < size(p.j) && !usedLine.has(p.l.sid + p.l.line) && p.score > 1) take(p);
+    if (p.j.facts.length < size(p.j) && !usedLine.has(p.l.sid + p.l.line) && p.score > CLEAR_FIT)
+      take(p);
   return { blocks, jobs, kept, removed };
 }
 

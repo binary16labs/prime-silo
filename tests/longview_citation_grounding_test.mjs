@@ -234,6 +234,28 @@ await check(
   }
 );
 
+await check("a session that must stay does not push out the source a paragraph is about", () => {
+  const card = (line) => ({ outcomes: [line] });
+  const by = {
+    aaaaaaaa: card("Connected the OpenCode editor to a local Ollama model as a custom provider"),
+    bbbbbbbb: card("Restarted the agent server after the project embeddings were updated")
+  };
+  // the 12-30 shape: the staying session suits the first paragraph better than its own
+  const swap =
+    "Connecting OpenCode with Ollama felt like giving our memory store some first real source of data, " +
+    "yet every variable and address was still mapped by hand on the server (sid: aaaaaaaa).\n\n" +
+    "Something else entirely happened that quiet evening (sid: bbbbbbbb).";
+  const p = G.planSection(swap, (x) => by[x], { must: new Set(["bbbbbbbb"]) });
+  assert.equal(p.jobs[0].facts[0].sid, "aaaaaaaa");
+  assert.ok(p.jobs.some((j) => j.facts.some((f) => f.sid === "bbbbbbbb")));
+  // "None; ..." in a card means there is nothing to tell
+  const none = {
+    outcomes: ["Copied the folders to the spare drive"],
+    failures: ["None; all parts were built"]
+  };
+  assert.deepEqual(G.cardFacts(none), ["Copied the folders to the spare drive"]);
+});
+
 await check("loose notes are told only when the card has nothing better", () => {
   const note = "Maybe look at the backup folders and drives again some day";
   const near = `Perhaps the 3 backup folders and drives deserve a look some day (sid: ${A}).`;
@@ -385,7 +407,8 @@ await check("the last section that cites a session never gives it away", async (
   const now = [1, 2, 3].map((n) =>
     G.sidsIn(fs.readFileSync(path.join(out, "sections", `p${n}s1.md`), "utf8"))
   );
-  assert.deepEqual(now, [[B], [B], [A]]);
+  assert.deepEqual(now.slice(0, 2), [[B], [B]]);
+  assert.ok(now[2].includes(A), "beside the best fit, the last citation of A stays");
 });
 
 await check("a rerun resumes: finished sections are not sent to the model again", async () => {
