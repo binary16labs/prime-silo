@@ -138,6 +138,14 @@ export function sadGenerator(role = process.env.LONGVIEW_EDITION_ROLE || "champi
   return { ...g, champion: undefined, chain, flow: m.id, label: m.label, role };
 }
 
+/**
+ * Which SAD files a run looks at. A challenger that covers the book only has no SAD method of its
+ * own: it reads the champion's names. Making a SAD still goes through sadGenerator, which refuses.
+ */
+export function sadForLookup(role = process.env.LONGVIEW_EDITION_ROLE || "champion") {
+  return sadGenerator(role === "challenger" && !CHALLENGER_METHODS.sad ? "champion" : role);
+}
+
 export function methodFor(kind, role = "champion") {
   if (!ROLES.includes(role))
     throw new Error(`edition role must be champion|challenger, got ${role}`);

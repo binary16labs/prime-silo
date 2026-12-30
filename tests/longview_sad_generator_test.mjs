@@ -10,6 +10,7 @@ import {
   CHALLENGER_METHODS,
   RETIRED_METHODS,
   SAD_GENERATORS,
+  sadForLookup,
   sadGenerator,
   moveStaleSeed,
   staleSeedState,
@@ -46,6 +47,22 @@ check("T-070: C6 registers a book challenger only — a challenger SAD run is re
   assert.equal(RETIRED_METHODS.sad[0].id, "togaf_epic_v7");
   assert.equal(RETIRED_METHODS.sad[0].by, "C4 promotion");
 });
+
+check(
+  "T-070: a book-only challenger can look up the SAD files, and still cannot make a SAD",
+  () => {
+    assert.equal(sadForLookup("challenger").base, sadGenerator("champion").base);
+    assert.equal(sadForLookup("champion").flow, sadGenerator("champion").flow);
+    assert.throws(() => sadForLookup("auditor"), /champion\|challenger/);
+    assert.throws(() => sadGenerator("challenger"), /no challenger method for sad/);
+    // the C6 stop of 2026-12-30: the pipeline asked for the generator just to name a file
+    const pipeline = fs.readFileSync(
+      new URL("../scripts/longview/pipeline.mjs", import.meta.url),
+      "utf8"
+    );
+    assert.ok(!/sadGenerator\(/.test(pipeline));
+  }
+);
 
 check("NEGATIVE: unknown role refused; the champion method has a generator", () => {
   assert.throws(() => sadGenerator("auditor"), /champion\|challenger/);

@@ -78,7 +78,7 @@ import {
   envValue
 } from "./lib/config.mjs";
 import { checkModelPins, pinLabel } from "./lib/model_pin.mjs";
-import { writeEdition, sadGenerator } from "./lib/edition.mjs";
+import { writeEdition, sadForLookup } from "./lib/edition.mjs";
 import { buildCycle } from "./lib/cycle.mjs";
 import { promptVersion } from "./lib/provenance.mjs";
 import { checkPhase } from "./lib/phase_gate.mjs";
@@ -570,9 +570,9 @@ async function main() {
   // cycles; the V8 carry-forward ledger (EP-Y Y3) reads from here.
   const opusSeg = config.OPUS_DIR.split("/");
   const gatePaths = {
-    sadMd: workspaceDir("data_out", `${sadGenerator().base}.md`),
-    sadPdf: workspaceDir("data_out", `${sadGenerator().base}.pdf`),
-    sadFlow: sadGenerator().flow,
+    sadMd: workspaceDir("data_out", `${sadForLookup().base}.md`),
+    sadPdf: workspaceDir("data_out", `${sadForLookup().base}.pdf`),
+    sadFlow: sadForLookup().flow,
     bookMd: workspaceDir("data_out", ...opusSeg, "THE-AI-VAMPIRE.md"),
     bookPdf: workspaceDir("data_out", ...opusSeg, "THE-AI-VAMPIRE.pdf")
   };
@@ -834,7 +834,7 @@ async function main() {
   // passed (foldDeliverable, T-032) — a deliverable counts only if its own phase passed here.
   record.deliverables = {
     data_out: workspaceDir("data_out"),
-    sad_pdf: workspaceDir("data_out", `${sadGenerator().base}.pdf`),
+    sad_pdf: workspaceDir("data_out", `${sadForLookup().base}.pdf`),
     book_dir: workspaceDir("data_out", config.OPUS_DIR)
   };
   persist();
