@@ -274,9 +274,20 @@ def test_media_table_and_public_redaction():
     r = parts.redact_public({"t480": "built on T480 and optimus at 100.85.1.2, C:\\Users\\nsdha\\x via tailscale",
                              "n": [("optimus", 3)], "k": 5})
     flat = json.dumps(r)
-    for bad in ("t480", "T480", "optimus", "100.85", "nsdha", "tailscale"):
+    for bad in ("100.85", "nsdha", "tailscale"):
         assert bad not in flat, bad
-    assert r["k"] == 5 and "the workstation" in flat and "the desktop" in flat
+    # T-068 (owner 2026-12-27): machine names are allowed in public
+    assert parts.PUBLIC_MACHINE_NAMES_ALLOWED and "T480" in flat and "optimus" in flat
+    assert r["k"] == 5
+
+
+def test_t088_redact_public_removes_every_spelling_of_a_local_path():
+    paths = ["C:\\Users\\x\\a.md", "C:/Users/x/a.md", "f:/backup/one", "C:/Users/[user]/b/c.mjs", "C%3A%5CUsers%5Cx",
+             "/c/Users/x", "/mnt/c/x/y", "/f/backup/x", "/Users/x/Downloads", "\\\\host\\share\\x"]
+    for p in paths:
+        assert parts.redact_public(f"see `{p}` here") == "see `[path]` here", p
+    for s in ["https://example.org/a/b", "src/lib/a.mjs and/or C: is full", "app/L0/_all/mod"]:
+        assert parts.redact_public(s) == s
 
 
 if __name__ == "__main__":
@@ -287,4 +298,3 @@ if __name__ == "__main__":
             n += 1
             print("  ok ", name)
     print(f"PASS {n} tests")
-

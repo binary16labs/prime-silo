@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   MACHINE_NAME_RULES,
+  PATH_RULES,
   MACHINE_RULES,
   PUBLIC_MACHINE_NAMES_ALLOWED,
   hostRole,
@@ -45,7 +46,7 @@ check("NEGATIVE: everything else is still removed and still withholds", () => {
     scanPublic(leaky)
       .map((h) => h.kind)
       .sort(),
-    ["address", "email", "user folder", "windows path"]
+    ["address", "email", "local path", "user folder"]
   );
   const out = scrubText(leaky);
   assert.deepEqual(scanPublic(out), []);
@@ -57,8 +58,14 @@ check("the Python mirror (public SAD estate record) has the same switch and the 
   const sw = py.match(/^PUBLIC_MACHINE_NAMES_ALLOWED = (True|False)$/m);
   assert.ok(sw, "togaf_epic_v8_parts.py lost its PUBLIC_MACHINE_NAMES_ALLOWED line");
   assert.equal(sw[1] === "True", PUBLIC_MACHINE_NAMES_ALLOWED, "JS and Python switches differ");
-  assert.match(py, /_REDACT = \(\[\] if PUBLIC_MACHINE_NAMES_ALLOWED else _MACHINE_RULES\) \+ \[/);
-  const block = py.slice(py.indexOf("_MACHINE_RULES = ["), py.indexOf("_REDACT = ("));
+  assert.match(
+    py,
+    /_REDACT = _PATH_RULES \+ \(\[\] if PUBLIC_MACHINE_NAMES_ALLOWED else _MACHINE_RULES\) \+ \[/
+  );
+  const block = py.slice(
+    py.indexOf("_MACHINE_RULES = ["),
+    py.indexOf("# T-088: the same path list")
+  );
   const pySources = [...block.matchAll(/re\.compile\(r"([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(
     pySources,
@@ -66,8 +73,20 @@ check("the Python mirror (public SAD estate record) has the same switch and the 
     "the Python machine-name rules differ from the JS ones"
   );
   // no machine-name rule may sit in the always-on part of _REDACT
-  const always = py.slice(py.indexOf("_REDACT = ("), py.indexOf("def redact_public"));
+  const always = py.slice(py.indexOf("_REDACT = _PATH_RULES"), py.indexOf("def redact_public"));
   assert.doesNotMatch(always, /t480|optimus|vivobook/);
+});
+
+check("T-088: the Python path list is the JS path list", () => {
+  const py = fs.readFileSync(path.join(ROOT, "runtime/scripts/togaf_epic_v8_parts.py"), "utf8");
+  const block = py.slice(py.indexOf("_PATH_REST = "), py.indexOf("_PATH_RULES = "));
+  const [rest, ...starts] = [...block.matchAll(/r"""([\s\S]*?)"""/g)].map((m) => m[1]);
+  const js = PATH_RULES.map(([re]) => re.source.replace(/(?<!\\)\\\//g, "/"));
+  assert.equal(js.length, 5);
+  assert.deepEqual(
+    starts.map((s) => s + rest),
+    js
+  );
 });
 
 console.log(`PASS ${pass} checks`);

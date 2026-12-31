@@ -9,6 +9,7 @@ import {
   redactDeep,
   scanPublic
 } from "../scripts/longview/lib/audience.mjs";
+import { scrubText } from "../scripts/longview/lib/audience_scrub.mjs";
 
 let pass = 0;
 const check = (name, fn) => {
@@ -90,7 +91,7 @@ check("scanPublic: every leak kind is caught, kinds only; clean text passes", ()
   const kinds = (t, sids) => scanPublic(t, sids).map((h) => h.kind);
   assert.deepEqual(kinds("built on the t480 and optimus"), [], "T-068: machine names are allowed");
   assert.deepEqual(kinds("at 192.168.68.125"), ["address"]);
-  assert.deepEqual(kinds("C:\\Users\\x"), ["windows path"]);
+  assert.deepEqual(kinds("C:\\Users\\x"), ["local path"]);
   assert.deepEqual(kinds("mail a@b.co"), ["email"]);
   assert.deepEqual(kinds("my CV"), ["private topic"]);
   assert.deepEqual(kinds("as shown (sid: deadbeef)", ["deadbeef00112233"]), ["private session id"]);
@@ -98,6 +99,70 @@ check("scanPublic: every leak kind is caught, kinds only; clean text passes", ()
     kinds("the workstation ran a child process; the model family; a memory bank"),
     []
   );
+});
+
+// T-088: three separate path lists had drifted apart. Every spelling must be caught by the check AND leave
+// nothing behind after the card redaction and after the output scrub.
+const PATHS = [
+  "C:\\Users\\x\\notes.md",
+  "C:/Users/x/notes.md",
+  "f:/backup/one/two",
+  "D:/a",
+  "C:/Users/[user]/OneDrive/a/b/c.mjs",
+  "file:///C:/Users/x/a.html",
+  "C%3A%5CUsers%5Cx",
+  "c%3A/Users/x",
+  "/c/Users/x/a.md",
+  "/mnt/c/Users/x",
+  "/f/backup/x",
+  "/Users/x/Downloads",
+  "\\\\host\\share\\x"
+];
+check(
+  "T-088: every spelling of a local path is caught, redacted and scrubbed by the same list",
+  () => {
+    for (const p of PATHS)
+      for (const wrap of [
+        (x) => x,
+        (x) => `see ${x} for it`,
+        (x) => `[a](${x})`,
+        (x) => `<code>${x}</code>`
+      ]) {
+        const s = wrap(p);
+        assert.ok(
+          scanPublic(s).some((h) => h.kind === "local path"),
+          `check misses ${s}`
+        );
+        for (const [name, fn] of [
+          ["redact", redact],
+          ["scrub", scrubText]
+        ]) {
+          const out = fn(s);
+          assert.deepEqual(scanPublic(out), [], `${name} leaves a hit in ${s}`);
+          assert.equal(
+            out,
+            s
+              .replace(/^(.*?)(?:file:\/\/\/)?$/s, "$1")
+              .replace(p, p.startsWith("file:") ? "file:///[path]" : "[path]"),
+            `${name}: ${s}`
+          );
+        }
+      }
+  }
+);
+check("T-088: ordinary text and web links are not paths", () => {
+  for (const s of [
+    "https://example.org/a/b",
+    "http://localhost:8080/x",
+    "ratio 16:/9, and/or, src/lib/a.mjs, option A: yes",
+    "app/L0/_all/mod",
+    '{"note":"step a:"}',
+    "drive C: is full"
+  ]) {
+    assert.deepEqual(scanPublic(s), [], s);
+    assert.equal(redact(s), s);
+    assert.equal(scrubText(s), s);
+  }
 });
 
 console.log(`PASS ${pass} checks`);

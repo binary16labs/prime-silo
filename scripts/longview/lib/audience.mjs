@@ -76,15 +76,29 @@ export function isPublicCard(card) {
   return p === "binary16" && PUBLIC_ANCHOR.test(t);
 }
 
+/**
+ * T-088: every way a local path is written. The card redaction, the output scrub and the final check all
+ * use THIS list. Each had its own before: none knew "C:/x", and the check knew less than the scrub, so
+ * paths with forward slashes stayed in the C4, C5 and C6 public editions and the check said "clean".
+ * A path runs on through a placeholder ("C:/Users/[user]/x"), so an older scrub leaves no tail behind.
+ */
+const PATH_REST = "(?:\\[[a-z ]+\\]|[^\\s\"'`|)\\]<>*])+";
+const PATH_STARTS = [
+  "(?<![A-Za-z0-9])[A-Za-z]:[\\\\/]", // C:\x  C:/x  file:///C:/x
+  "(?<![A-Za-z0-9])[A-Za-z]%3A(?:%5C|%2F|[\\\\/])", // the same, URL-encoded
+  "/(?:mnt/)?[cdf]/", // Git Bash and WSL
+  "/Users/",
+  "\\\\\\\\[A-Za-z0-9.-]+\\\\" // \\\\host\share
+];
+export const PATH_RULES = PATH_STARTS.map((s) => [new RegExp(s + PATH_REST, "gi"), "[path]"]);
+
 // Machine names → roles (only while not allowed, see above); addresses, paths, emails and the user
-// folder → placeholders.
+// folder → placeholders. Paths first: nothing may split a path before it is matched.
 const REDACTIONS = [
+  ...PATH_RULES,
   ...MACHINE_RULES,
   [/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[address]"],
   [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]"],
-  [/\b[A-Za-z]:\\[^\s"'`|)\]]*/g, "[path]"],
-  [/\/(?:c|d|f)\/[^\s"'`|)\]]*/gi, "[path]"],
-  [/\\\\[A-Za-z0-9.-]+\\[^\s"'`|)\]]*/g, "[path]"],
   [/\bnsdha\b/gi, "[user]"],
   [/\btailscale\b/gi, "the private network"],
   [/\btailnet\b/gi, "the private network"]
@@ -146,7 +160,7 @@ const PUBLIC_LEAKS = [
   ...MACHINE_RULES.map(([re]) => [new RegExp(re.source, "i"), "machine name"]),
   [/\b(?:\d{1,3}\.){3}\d{1,3}\b/, "address"],
   [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/, "email"],
-  [/\b[A-Za-z]:\\\\?[A-Za-z]/, "windows path"],
+  ...PATH_RULES.map(([re]) => [new RegExp(re.source, "i"), "local path"]),
   [/\bnsdha\b/i, "user folder"],
   [PUBLIC_FORBIDDEN, "private topic"]
 ];

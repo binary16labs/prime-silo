@@ -18,16 +18,20 @@
 // Counts only on stdout (R31): no file content, no hit text.
 import fs from "fs";
 import path from "path";
-import { MACHINE_RULES, PUBLIC_FORBIDDEN, privateSidPattern, scanPublic } from "./audience.mjs";
+import {
+  MACHINE_RULES,
+  PATH_RULES,
+  PUBLIC_FORBIDDEN,
+  privateSidPattern,
+  scanPublic
+} from "./audience.mjs";
 import { withoutLibrary } from "./vendored.mjs";
 
-// Same targets as REDACTIONS in audience.mjs, but path matches stop at markup (<, >) and markdown
-// emphasis (*) so a scrub never swallows a closing tag or a mermaid label.
+// Same targets as REDACTIONS in audience.mjs. Path matches stop at markup (<, >) and markdown emphasis (*)
+// so a scrub never swallows a closing tag or a mermaid label; the path list is shared (T-088).
 const SCRUB = [
   // paths first: a machine name inside a path must not split the path match
-  [/\b[A-Za-z]:\\[^\s"'`|)\]<>*]*/g, "[path]"],
-  [/\/(?:c|d|f)\/[^\s"'`|)\]<>*]*/gi, "[path]"],
-  [/\\\\[A-Za-z0-9.-]+\\[^\s"'`|)\]<>*]*/g, "[path]"],
+  ...PATH_RULES,
   [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]"],
   [/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[address]"],
   // T-068: machine names follow the one switch in audience.mjs (allowed in public since 2026-12-27)

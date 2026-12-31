@@ -313,10 +313,20 @@ def media_table(est: dict) -> str:
 PUBLIC_MACHINE_NAMES_ALLOWED = True
 _MACHINE_RULES = [(re.compile(r"\bt480\b", re.I), "the workstation"), (re.compile(r"\boptimus\b", re.I), "the desktop"),
                   (re.compile(r"\b(asus|vivobook)\b", re.I), "the laptop")]
-_REDACT = ([] if PUBLIC_MACHINE_NAMES_ALLOWED else _MACHINE_RULES) + [
+# T-088: the same path list as PATH_RULES in lib/audience.mjs (the test compares them one by one).
+_PATH_REST = r"""(?:\[[a-z ]+\]|[^\s"'`|)\]<>*])+"""
+_PATH_STARTS = [
+    r"""(?<![A-Za-z0-9])[A-Za-z]:[\\/]""",
+    r"""(?<![A-Za-z0-9])[A-Za-z]%3A(?:%5C|%2F|[\\/])""",
+    r"""/(?:mnt/)?[cdf]/""",
+    r"""/Users/""",
+    r"""\\\\[A-Za-z0-9.-]+\\""",
+]
+_PATH_RULES = [(re.compile(s + _PATH_REST, re.I), "[path]") for s in _PATH_STARTS]
+_REDACT = _PATH_RULES + ([] if PUBLIC_MACHINE_NAMES_ALLOWED else _MACHINE_RULES) + [
            (re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "[address]"),
            (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), "[email]"),
-           (re.compile(r"\b[A-Za-z]:\\[^\s\"'`|)\]]*"), "[path]"), (re.compile(r"\bnsdha\b", re.I), "[user]"),
+           (re.compile(r"\bnsdha\b", re.I), "[user]"),
            (re.compile(r"\btail(?:scale|net)\b", re.I), "the private network")]
 
 
