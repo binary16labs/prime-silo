@@ -192,7 +192,7 @@ export function readTrial(text) {
 export function factOutline(
   outline,
   layers,
-  { trial = null, musts = {}, isFixed = () => false, withIds, ...o } = {}
+  { trial = null, musts = {}, isFixed = () => false, withIds, byLine = null, ...o } = {}
 ) {
   const factById = new Map(layers.facts.map((f) => [f.id, f]));
   const perSession = new Map();
@@ -211,6 +211,7 @@ export function factOutline(
   }
   const per = trial || sectionsPerEra(eras, { ...PLAN, ...o });
   const used = new Set();
+  const newest = outline.parts.filter((x) => x.era).at(-1)?.era;
   let n = 1;
   const parts = [];
   for (const p of outline.parts) {
@@ -220,26 +221,28 @@ export function factOutline(
     }
     if (trial && !trial[p.era]) continue;
     const thin = eras[p.era].facts < (o.thin || PLAN.thin);
+    const rich = (layers.tissue[p.era] || []).map((g) => ({
+      ...g,
+      kinds: g.facts.map((id) => factById.get(id)?.kind),
+      rich: g.sessions.reduce((a, x) => a + (perSession.get(x) || 0), 0)
+    }));
+    const opts = { ...o, used, musts: (musts[p.era] || []).map((m) => (g) => m(textOf(g), g)) };
+    // T-100: by plot line where the era holds enough for it, else by date as before
+    const lined =
+      !thin && byLine
+        ? byLine(rich, per[p.era], textOf, { ...opts, newest: p.era === newest })
+        : null;
     const groups = thin
       ? [smallGroups(of(p.era), per[p.era])].filter((c) => c.length)
-      : selectTissueForBook(
-          (layers.tissue[p.era] || []).map((g) => ({
-            ...g,
-            kinds: g.facts.map((id) => factById.get(id)?.kind),
-            rich: g.sessions.reduce((a, x) => a + (perSession.get(x) || 0), 0)
-          })),
-          per[p.era],
-          {
-            ...o,
-            used,
-            musts: (musts[p.era] || []).map((m) => (g) => m(textOf(g), g))
-          }
-        );
+      : lined
+        ? lined.map((c) => c.groups)
+        : selectTissueForBook(rich, per[p.era], opts);
     const fixed = trial ? [] : (p.chapters || []).filter(isFixed);
-    const chapters = groups.map((c) => {
+    const chapters = groups.map((c, at) => {
       const ch = {
         n: n++,
-        title: c[0].about.slice(0, 3).join(", ") || p.title,
+        ...(lined && { line: lined[at].line }),
+        title: lined?.[at].title || c[0].about.slice(0, 3).join(", ") || p.title,
         brief: "",
         from_facts: true
       };
@@ -267,7 +270,7 @@ const MONTHS =
   "January February March April May June July August September October November December".split(
     " "
   );
-const spoken = (d) => {
+export const spoken = (d) => {
   const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(d || "");
   return m ? `${+m[3]} ${MONTHS[+m[2] - 1]} ${m[1]}` : "";
 };

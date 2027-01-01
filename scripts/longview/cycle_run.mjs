@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // T-101: `cycle.mjs run` — one whole LONGVIEW cycle, from the newest sessions to the checked books.
-//   node scripts/longview/cycle.mjs run [--dry-run]   start the next cycle, or go on with the open one
+//   node scripts/longview/cycle.mjs run [--dry-run] [--foreground]   start the next cycle, or go on with the open one
 //   node scripts/longview/cycle.mjs status            where it is, what it waits for
 // It works out the cycle number, the code version and the newest export by itself, freezes them in
 // <private workspace>/longview/cycles/run/<C n>.json and keeps going: see lib/cycle_run.mjs.
@@ -106,9 +106,9 @@ if (mode === "status") {
   );
 } else if (args.includes("--inside")) process.exit(await inside());
 else if (args.includes("--supervise")) await overseer();
-else start();
+else await start();
 
-function start() {
+async function start() {
   if (st.finished)
     return console.log(`${id} is finished; the owner decides: ${w.owner.join(", ")}`);
   if (st.pid && alive(st.pid)) return console.log(`${id} is already running (pid ${st.pid})`);
@@ -126,17 +126,21 @@ function start() {
   }
   // a folder of its own, at the frozen code: work on the code goes on beside it
   if (!fs.existsSync(st.tree)) git("worktree", "add", "--detach", st.tree, st.code);
+  const own = path.join(st.tree, "scripts", "longview", "cycle_run.mjs");
+  if (args.includes("--foreground")) {
+    // for a caller that keeps the job itself and wants to hear how it ended
+    save({ ...st, pid: process.pid });
+    const c = spawn(process.execPath, [own, "--supervise"], { cwd: st.tree, stdio: "inherit" });
+    const code = await new Promise((ok) => c.on("exit", ok));
+    process.exit(code ?? 1);
+  }
   const out = fs.openSync(log, "a");
-  const c = spawn(
-    process.execPath,
-    [path.join(st.tree, "scripts", "longview", "cycle_run.mjs"), "--supervise"],
-    {
-      cwd: st.tree,
-      detached: true,
-      stdio: ["ignore", out, out],
-      windowsHide: true
-    }
-  );
+  const c = spawn(process.execPath, [own, "--supervise"], {
+    cwd: st.tree,
+    detached: true,
+    stdio: ["ignore", out, out],
+    windowsHide: true
+  });
   c.unref();
   save({ ...st, pid: c.pid });
   console.log(`${id} started (pid ${c.pid}); log ${log}`);
@@ -166,6 +170,7 @@ async function overseer() {
   delete end.pid;
   save({ ...end, result: why });
   say(`${id}: ${why}`);
+  process.exitCode = why === "finished" ? 0 : 1;
 }
 
 function vars(s) {
@@ -188,6 +193,7 @@ async function inside() {
   const envOf = (s) => ({
     LONGVIEW_WORKSPACE: w.workspaces[s.audience || "private"],
     LONGVIEW_AUDIENCE: s.audience || "private",
+    LONGVIEW_CYCLES_DIR: cyclesDir, // the public book tells of the same cycles
     LONGVIEW_WINDOW_PAUSE_MS: "2000",
     LONGVIEW_PREFLIGHT_RECORD: st.preflight || ""
   });

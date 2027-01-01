@@ -23,6 +23,8 @@ import {
 } from "./fact_book.mjs";
 import { SearchUnavailable, assertSearchWorks, evidenceForWithSources } from "./retrieve.mjs";
 import { buildArcs, arcsForChapter, arcBriefs } from "./arcs.mjs";
+import { chaptersByLine } from "./plot_lines.mjs";
+import { cycleRecords, makingBlock } from "./making.mjs";
 import { CHALLENGER_METHODS, METHODS, namedBookMethod } from "./edition.mjs";
 import {
   knownSids,
@@ -356,6 +358,7 @@ function planFactBook(outline) {
     trial: TRIAL,
     isFixed: isFixedChapter,
     withIds: withSectionIds,
+    byLine: chaptersByLine,
     // the book must tell of the two agents that share one home (C0 did not)
     musts: { "ERA-5": [(t) => /dual[- ]?brain/i.test(t), (t) => /home_code/i.test(t)] }
   });
@@ -1581,6 +1584,7 @@ function assembleBook(outline) {
       parts.push(typeof ch.n === "string" ? `  - ${ch.title}` : `  - Chapter ${ch.n}: ${ch.title}`);
   }
   let words = 0;
+  let made = false;
   // T-031 backstop: every section (including ones written before the citation gate) is
   // re-checked against the known sessions; an unknown id is dropped from the book, counted.
   const known = knownSessionIds();
@@ -1608,6 +1612,17 @@ function assembleBook(outline) {
       parts.push(
         typeof ch.n === "string" ? `\n\n## ${ch.title}\n` : `\n\n## Chapter ${ch.n}: ${ch.title}\n`
       );
+      // T-101: the numbers of the making, once, where that story begins
+      if (ch.line === "making" && !made) {
+        made = true;
+        const block = makingBlock({
+          records: cycleRecords(
+            process.env.LONGVIEW_CYCLES_DIR || workspaceDir("longview", "cycles")
+          ),
+          inventory: JSON.parse(fs.readFileSync(stateDir("inventory.json"), "utf8"))
+        });
+        if (block) parts.push(block);
+      }
       for (const s of ch.sections || []) {
         const file = opusDir("sections", `${s.id}.md`);
         if (fs.existsSync(file)) {
