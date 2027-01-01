@@ -21,7 +21,7 @@ put(
   `${ws}/inventory.json`,
   sessions.map((i) => ({ session_id: sid(i), id: sid(i), sid: sid(i), ts: "2026-05-10T00:00:00Z" }))
 );
-put(`${ws}/quarantine.json`, { sids: [sid(6)] });
+put(`${ws}/quarantine.json`, { sids: [sid(3)] }); // the plan would choose it
 for (const i of sessions) put(`${ws}/cards/${sid(i)}.json`, { session_id: sid(i) });
 const kinds = ["intent", "failure", "decision", "outcome", "outcome"];
 const facts = sessions.flatMap((i) =>
@@ -103,7 +103,7 @@ log(
     again: calls - first,
     titles: all.every((s) => /^Story \d$/.test(s.title) && book.includes(`### ${s.title}`)),
     chapter: outline.parts[0].chapters[0].title,
-    quarantined: (book.match(/6666abcd|6666/g) || []).length,
+    quarantined: (book.match(/3333/g) || []).length,
     records: meta.filter(
       (m) => m.cited_sids.length && m.evidence_sources.length && m.gate.errs.length === 0
     ).length

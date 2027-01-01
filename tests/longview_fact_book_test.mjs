@@ -95,7 +95,7 @@ await check("each chapter is led by a thread; no group twice; same matter waits"
   assert.ok(ch.every((c) => c[0].type === "thread"));
   assert.equal(new Set(ch.flat().map((g) => g.id)).size, 12);
   const graph = ch.flat().filter((g) => g.about.includes("graph"));
-  assert.ok(graph.length <= 2, `${graph.length} threads on one matter`); // one per stretch of time at most
+  assert.equal(graph.length, 1); // six threads on one matter, all stronger, and the book tells it once
   assert.deepEqual(ch, selectTissueForBook(groups, 12)); // the same facts give the same plan
   const must = selectTissueForBook(groups, 4, { musts: [(g) => g.id === "t3"] });
   assert.equal(must[0][0].id, "t3");
