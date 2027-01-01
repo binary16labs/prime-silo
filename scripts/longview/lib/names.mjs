@@ -248,9 +248,9 @@ export function anchorsOf(text) {
 }
 
 const MAKES =
-  /\b(?:add|append|author|creat|rewr|wr(?:ite|ote|itten|iting)|updat|fix|correct|chang|edit|modif|extend|replac|refactor|reformat|implement|remov|delet|patch|renam|introduc|import|insert|repoint|wir(?:e|ed)\b|mov(?:e|ed|ing)\b|buil[dt])\w*/gi;
+  /\b(?:add|append|committ|author|creat|rewr|wr(?:ite|ote|itten|iting)|updat|fix|correct|chang|edit|modif|extend|replac|refactor|reformat|implement|remov|delet|patch|renam|introduc|import|insert|repoint|wir(?:e|ed)\b|mov(?:e|ed|ing)\b|buil[dt])\w*/gi;
 const LEAVES =
-  /\b(?:reads?|reading|reus\w*|us(?:e|es|ed|ing)|existing|confirm\w*|verif\w*|identif\w*|pass(?:es|ed)?|remains?|green|already|instead|without|rather|never|unchanged|untouched|not|no|ran|runs?|execut\w*|mutat\w*|treat|see|per|against|from|tests? for|calls?|propos\w*)\b/i;
+  /\b(?:reads?|reading|reus\w*|us(?:e|es|ed|ing)|existing|confirm\w*|verif\w*|identif\w*|pass(?:es|ed)?|remains?|green|already|instead|without|rather|never|unchanged|untouched|not|no|ran|runs?|execut\w*|mutat\w*|treat|see|per|against|from|(?:tests?|checks?) for|calls?|propos\w*)\b/i;
 /**
  * Does the text say that this file was made or changed? A word of change must stand before the name in
  * the same clause, and between the two nothing that says it was only read, used or checked.
@@ -262,10 +262,13 @@ export function saysChanged(text, name) {
       const at = clause.indexOf(name);
       if (at < 0) return false;
       const before = clause.slice(0, at);
-      const verb = [...before.matchAll(MAKES)].at(-1);
+      // "world-build steps" names a thing, it is not a word of change
+      const verb = [...before.matchAll(MAKES)]
+        .filter((m) => !/[a-z]{3,}-$/i.test(before.slice(0, m.index)))
+        .at(-1);
       if (!verb)
         return new RegExp(
-          `^.{0,4}${name.replace(/\W/g, "\\$&")}\\W{1,3}(?:now|was |is now|updated|created|added|rewritten|fixed|content)`,
+          `^.{0,4}${name.replace(/\W/g, "\\$&")}\\W{1,3}(?:now|was |is now|updated|created|added|rewritten|fixed|content)(?!.{0,20}\\b(?:verified|green|pass|confirmed|clean|valid))`,
           "i"
         ).test(clause.slice(Math.max(0, at - 4)));
       const between = before.slice(verb.index + verb[0].length);
@@ -275,7 +278,7 @@ export function saysChanged(text, name) {
         !LEAVES.test(between) &&
         !/\b(?:us(?:e|es|ing)|reus\w*|existing|propos\w*|plans?)\b/i.test(lead) &&
         !/^ (?:link|tests?)\b/i.test(clause.slice(at + name.length)) &&
-        !/\b(?:not|never|without|instead of|rather than|avoid\w*|before|to be|needs? to|must|should|will)\b[^,]{0,20}$/i.test(
+        !/\b(?:not|never|without|instead of|rather than|avoid\w*|before|to be|need(?:s|ed|ing)?|requir\w*|must|should|will)\b[^,]{0,20}$/i.test(
           lead
         )
       );

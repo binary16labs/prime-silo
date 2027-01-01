@@ -89,7 +89,9 @@ await check("a file is changed only when the text says so", () => {
   for (const t of [
     "Added a timer to lock.mjs",
     "Created a.mjs and updated lib/lock.mjs with a timer",
-    "lock.mjs updated to hold a timer"
+    "lock.mjs updated to hold a timer",
+    "Re-wrote lock.mjs for the new timer",
+    "Committed the content-addressed timer (`lib/lock.mjs`) with its guard"
   ])
     assert.ok(saysChanged(t, "lock.mjs"), t);
   for (const t of [
@@ -100,6 +102,10 @@ await check("a file is changed only when the text says so", () => {
     "Do not change lock.mjs",
     "Added a long and careful note on timers, clocks, holders and the order in which they start, lock.mjs",
     "The gate lock.mjs remains green",
+    // third blind check: a word of change that is not about the file
+    "The gate (lock.mjs) is now VERIFIED GREEN against the live server",
+    "Found the two files that need fixing first: lock.mjs and clock.mjs",
+    "Wrote a check for each of the twelve world-build steps in lock.mjs",
     "Added a tag to the lock.css link in index.html"
   ])
     assert.ok(!saysChanged(t, t.includes("lock.css") ? "lock.css" : "lock.mjs"), t);
@@ -195,7 +201,10 @@ await check("a broad word alone gives no name (second blind check)", () => {
     ["Executing headless HTTP server with multiple fold inputs", "SK-browser"],
     ["Dependency resolution via ticket state", "SK-environment"],
     ["network client writing (http.request)", "SK-network"],
-    ["Reading multiple ticket files for state checks", "SK-tickets"]
+    ["Reading multiple ticket files for state checks", "SK-tickets"],
+    ["Writing an API client with retries", "SK-api"],
+    ["Mapping endpoint names to handlers", "SK-api"],
+    ["Refactoring of the environment setup", "SK-environment"]
   ];
   for (const [line, id] of not) assert.ok(!skillsOf(line, skills).includes(id), line);
   const yes = [
