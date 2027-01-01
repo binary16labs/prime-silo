@@ -285,10 +285,10 @@ export function buildRelations({
       add(sid, k.startsWith("SY-") ? "worked_on" : "used_tool", k, "recorded", `card: ${t}`, date);
   }
   // A video's ideas are worded like no card, so they go through the same rules. What both share must
-  // say something: a skill that more than one session in seven practises ("debugging") does not.
+  // say something: a skill that more than one session in eight practises ("debugging") does not.
   const often = new Map();
   for (const x of out) often.set(x.to, (often.get(x.to) || 0) + 1);
-  const broad = (k) => (often.get(k) || 0) > cards.length / 7;
+  const broad = (k) => (often.get(k) || 0) > cards.length / 8;
   const names = new Map();
   for (const x of out) (names.get(x.from) || names.set(x.from, new Set()).get(x.from)).add(x.to);
   for (const m of moments) {

@@ -162,6 +162,7 @@ await check("a failure is answered only by something that names the same rare th
   );
   const two = fact("o", "s2", "outcome", "2026-06-11", "Use wave for stitching chapters");
   const three = fact("p", "s2", "outcome", "2026-06-12", "ffmpeg stitching for chapters works");
+  assert.equal(answeredBy([words, two]).length, 0); // two shared words are too few
   assert.deepEqual(
     answeredBy([words, two, three]).map((x) => [x.to, x.strength]),
     [["p", "recorded"]]
