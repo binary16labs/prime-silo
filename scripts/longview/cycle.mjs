@@ -16,6 +16,7 @@
 //   node scripts/longview/cycle.mjs carry set <id> carried --cycle C<n+1> --note "<why>"
 //   node scripts/longview/cycle.mjs carry set <id> dropped --signed-quote "<owner's words>"   (owner only)
 //   node scripts/longview/cycle.mjs carry forward C<n> --note "<why>"   # carry every unaccounted C<n> item into C<n+1>
+//   node scripts/longview/cycle.mjs run [--dry-run] | status   # T-101: the whole next cycle by itself (cycle_run.mjs)
 //   node scripts/longview/cycle.mjs close C<n> [--by <who>]  # writes C<n>.closed.json only if the check passes
 //
 // Paths may be absolute or relative to the workspace (LONGVIEW_WORKSPACE under BENNY_HOME).
@@ -166,7 +167,9 @@ function carry(sub) {
   } else throw new Error("carry wants: check | add | set | forward");
 }
 
-if (cmd === "outputs") {
+if (cmd === "run" || cmd === "status") {
+  await import("./cycle_run.mjs");
+} else if (cmd === "outputs") {
   const r = writeOutputsCatalogue(cyclesDir);
   console.log(`${r.wrote ? "wrote" : "unchanged"} ${r.path} sha256 ${r.sha256.slice(0, 12)}`);
 } else if (cmd === "manifest") {

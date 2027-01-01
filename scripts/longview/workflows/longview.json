@@ -1,0 +1,111 @@
+{
+  "schema": "longview.workflow/1",
+  "id": "longview",
+  "what": "One LONGVIEW cycle: pull the newest sessions, write private and public, check both.",
+  "model": "lmstudio/gemma-4-e4b-agent",
+  "tag": "v1.24.8",
+  "workspaces": {
+    "private": "longview_v5",
+    "public": "longview_public"
+  },
+  "steps": [
+    {
+      "id": "preflight",
+      "kind": "preflight",
+      "repair": [
+        ["estate_satellite_merge.mjs", "--host", "optimus"],
+        ["estate_session_closeout.mjs", "--sweep"]
+      ]
+    },
+    {
+      "id": "media-private",
+      "audience": "private",
+      "run": ["media.mjs", "build"]
+    },
+    {
+      "id": "spine-build-private",
+      "audience": "private",
+      "run": ["spine.mjs", "build", "--export", "{export}", "--audience", "private"]
+    },
+    {
+      "id": "spine-verify-private",
+      "audience": "private",
+      "run": ["spine.mjs", "verify", "--root", "{spine}"]
+    },
+    {
+      "id": "weave-private",
+      "audience": "private",
+      "run": ["spine.mjs", "weave", "--root", "{spine}"]
+    },
+    {
+      "id": "sad-private",
+      "kind": "pipeline",
+      "audience": "private",
+      "args": ["--allow-model-mix", "--no-book"],
+      "role": "champion"
+    },
+    {
+      "id": "book-private",
+      "kind": "pipeline",
+      "audience": "private",
+      "role": "challenger",
+      "from": "reduce"
+    },
+    {
+      "id": "media-again",
+      "audience": "private",
+      "run": ["media.mjs", "build"]
+    },
+    {
+      "id": "public-slice",
+      "audience": "public",
+      "run": ["audience.mjs", "public", "--from", "{private}", "--to", "{public}"]
+    },
+    {
+      "id": "public-search-clean",
+      "kind": "stale-check",
+      "audience": "public"
+    },
+    {
+      "id": "spine-build-public",
+      "audience": "public",
+      "run": ["spine.mjs", "build", "--export", "{export}", "--audience", "public"]
+    },
+    {
+      "id": "spine-verify-public",
+      "audience": "public",
+      "run": ["spine.mjs", "verify", "--root", "{spine}"]
+    },
+    {
+      "id": "weave-public",
+      "audience": "public",
+      "run": ["spine.mjs", "weave", "--root", "{spine}"]
+    },
+    {
+      "id": "sad-public",
+      "kind": "pipeline",
+      "audience": "public",
+      "from": "privacy",
+      "role": "champion",
+      "args": ["--no-book"]
+    },
+    {
+      "id": "book-public",
+      "kind": "pipeline",
+      "audience": "public",
+      "role": "challenger",
+      "from": "reduce"
+    },
+    {
+      "id": "scrub-public",
+      "audience": "public",
+      "run": ["audience.mjs", "scrub", "--workspace", "{public}"]
+    },
+    {
+      "id": "check-public",
+      "audience": "public",
+      "run": ["audience.mjs", "check", "--workspace", "{public}"]
+    }
+  ],
+  "owner": ["promote the private edition", "promote the public edition", "publish anything"]
+}
