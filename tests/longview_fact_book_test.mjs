@@ -203,7 +203,7 @@ facts.push({
   id: "plan",
   kind: "next",
   n: 5,
-  text: "Add a check that stops the process behind a lock file." // a plan, not an event
+  text: "Write a report about stale importer runs every single Monday morning." // a plan, not an event
 });
 const ctx = { factById: new Map(facts.map((f) => [f.id, f])), factsOf: new Map() };
 for (const f of facts) (ctx.factsOf.get(f.sid) || ctx.factsOf.set(f.sid, []).get(f.sid)).push(f);
