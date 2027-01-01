@@ -51,6 +51,23 @@ function ledgerResult(entries, phase, isResult = (e) => !e.artifact) {
 const CONTRACTS = {
   code: ({ entries }) => [ledgerResult(entries, "code")],
   enrich: ({ entries }) => [ledgerResult(entries, "enrich")],
+  // T-098: the book and the SAD stand on the facts, so those must be there; the names may lag a run.
+  layers: ({ entries }) => {
+    const names = entries.filter((e) => e.artifact === "names").pop();
+    return [
+      ledgerResult(entries, "layers"),
+      ...(names?.ok
+        ? []
+        : [
+            {
+              ok: false,
+              soft: true,
+              check: "names and relations",
+              why: names ? String(names.error || "failed").slice(0, 300) : "not made by this run"
+            }
+          ])
+    ];
+  },
   sad: ({ entries, stat, paths, startedMs }) => {
     const checks = [
       ledgerResult(entries, "sad", (e) => e.flow === (paths.sadFlow || "togaf_epic_v7")),

@@ -9,10 +9,12 @@ import {
   compileThings,
   confirmedBy,
   plainWords,
+  reviewSkills,
   sharedTerms,
   skillLine,
   skillLines,
   skillsOf,
+  suggestSkills,
   termKey,
   thingOf
 } from "../scripts/longview/lib/names.mjs";
@@ -258,5 +260,64 @@ await check(
     );
   }
 );
+
+await check(
+  "a new skill is suggested once, from five sessions on, and never again once answered",
+  () => {
+    const line = (i) => `Pattern extraction ${i}`;
+    const items = Array.from({ length: 5 }, (_, i) => ({
+      sid: `s${i}`,
+      lines: [line(i), "Debugging"]
+    }));
+    const ask = (list, decided = [], known = skills) =>
+      suggestSkills(list, known, decided).suggestions;
+    const [one, ...rest] = ask(items);
+    assert.deepEqual([one.key, one.sessions, rest.length], ["pattern extraction", 5, 0]);
+    assert.equal(one.examples.length, 3);
+    assert.deepEqual(ask(items.slice(1)), [], "four sessions are not enough");
+    const twice = items.slice(1).concat({ sid: "s1", lines: [line(9)] });
+    assert.deepEqual(ask(twice), [], "the same session twice counts once");
+    assert.deepEqual(ask(items, [{ key: "pattern extraction", answer: "no" }]), []);
+    assert.equal(suggestSkills(items, skills).unnamed, 5, "a named line is never suggested");
+    const long = Array.from({ length: 12 }, (_, i) => ({
+      sid: `s${i}`,
+      lines: ["Colour palette harmony"]
+    }));
+    assert.equal(ask(long).length, 1, "two phrases of one line are one suggestion");
+  }
+);
+
+await check(
+  "the owner's answer joins a phrase to a skill, or makes one; the list itself stays",
+  () => {
+    const key = "pattern extraction";
+    const join = compileSkills(list, [{ key, answer: "join", to: list.skills[0].id }]);
+    assert.deepEqual(skillsOf("Pattern extraction twice", join), [list.skills[0].id]);
+    const made = compileSkills(list, [
+      { key, answer: "new", to: "SK-pattern-extraction", name: "Finding patterns", in: "CRAFT-A" }
+    ]);
+    assert.equal(made.length, list.skills.length + 1);
+    assert.deepEqual(skillsOf("Extracting a pattern; pattern extraction", made), [
+      "SK-pattern-extraction"
+    ]);
+    assert.deepEqual(skillsOf("Cooking", made), [], "the new skill takes only its own phrase");
+    assert.equal(compileSkills(list).length, list.skills.length);
+    assert.throws(
+      () => compileSkills(list, [{ key, answer: "join", to: "SK-nowhere" }]),
+      /not in the list/
+    );
+  }
+);
+
+await check("the list shows what went quiet and what is too wide", () => {
+  const s = (id, sessions, last) => ({ id, sessions, last });
+  assert.deepEqual(
+    reviewSkills([s("a", 50, "2026-12-30"), s("b", 4, "2026-09-01"), s("c", 0, null)], {
+      sessions: 100,
+      today: "2026-12-31"
+    }),
+    { quiet: ["b"], wide: ["a"] }
+  );
+});
 
 console.log(`PASS longview_names (${n})`);

@@ -68,6 +68,7 @@ import { repairMarkdown, fallbackDiagrams } from "./lib/md_fences.mjs";
 import { appendLedger, readLedger, mapVerdicts, writeStatus, readStatus } from "./lib/ledger.mjs";
 import { moveStaleSeed, sadGenerator } from "./lib/edition.mjs";
 import { mergeInventory } from "./lib/spine.mjs";
+import { loadEras } from "./lib/eras.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const prompt = (name) => fs.readFileSync(path.join(__dirname, "prompts", `${name}.md`), "utf8");
@@ -2418,6 +2419,65 @@ function repairAndPrintSad(mdPath, pdfPath, runtimeDir, v7Exit) {
   return { ran: true, ok: !!res.ok, fixes, fallback, res, problem };
 }
 
+// T-098: facts, spine, tissue, then names, relations and new skill suggestions, from the latest cards.
+// No model. A workspace's name says which cards it holds (layers.mjs refuses a mix-up).
+function runLayers() {
+  const audience = /public/i.test(config.WORKSPACE) ? "public" : "private";
+  const step = (script, ...more) => {
+    const r = spawnSync(
+      process.execPath,
+      [
+        path.join(projectRoot, "scripts", "longview", script),
+        "build",
+        "--audience",
+        audience,
+        ...more
+      ],
+      { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, windowsHide: true }
+    );
+    try {
+      if (r.status === 0) return { ok: true, v: JSON.parse(r.stdout) };
+    } catch {
+      /* no result line: reported below */
+    }
+    return { ok: false, error: (r.stderr || "").trim().slice(-300) || `exit ${r.status}` };
+  };
+  const { eras, why } = loadEras();
+  const ids = eras.map((e) => e.era_id).join(",");
+  const a = eras.length
+    ? step("layers.mjs", "--tissue", ids)
+    : { ok: false, error: `no eras: ${why}` };
+  appendLedger({
+    phase: "layers",
+    ok: a.ok,
+    facts: a.v?.facts ?? null,
+    not_placed: a.v?.not_placed ?? null,
+    error: a.error ?? null
+  });
+  if (!a.ok) {
+    console.log(`[layers] FAILED — ${a.error}`);
+    return false;
+  }
+  const b = step("names.mjs", "--era", ids);
+  appendLedger({
+    phase: "layers",
+    artifact: "names",
+    ok: b.ok,
+    skills: b.v?.skills ?? null,
+    concepts: b.v?.concepts ?? null,
+    relations: b.v?.relations ?? null,
+    suggestions: b.v?.suggestions ?? null,
+    error: b.error ?? null
+  });
+  console.log(
+    `[layers] ${a.v.facts} facts` +
+      (b.ok
+        ? `, ${b.v.relations} relations; ${b.v.suggestions} new skill(s) to look at`
+        : `; names FAILED — ${b.error}`)
+  );
+  return true;
+}
+
 // T-094: the short SAD, made from the full one that was just finished (or `longview sad-short`).
 function runSadShort() {
   const r = spawnSync(
@@ -2760,7 +2820,8 @@ const MUTATING_COMMANDS = new Set([
   "reduce",
   "opus",
   "pdf",
-  "sad"
+  "sad",
+  "layers"
 ]);
 
 async function main() {
@@ -2840,6 +2901,9 @@ async function main() {
       break;
     case "sad":
       runSad();
+      break;
+    case "layers":
+      if (!runLayers()) process.exitCode = 1;
       break;
     case "sad-short":
       if (!runSadShort()) process.exitCode = 1;

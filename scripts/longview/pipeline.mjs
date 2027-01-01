@@ -122,6 +122,7 @@ const PHASES = [
   { id: "graph", group: "synthesis", label: "deterministic knowledge graph" },
   { id: "code", group: "codegraph", label: "code graph (Tree-Sitter)" },
   { id: "enrich", group: "correlation", label: "correlation (CORRELATES_WITH + themes)" },
+  { id: "layers", group: "facts", label: "facts, names and relations (no model)" },
   { id: "sad", group: "sad", label: "TOGAF EPIC v7 SAD (regulated: BCBS239 + SS1/23)" },
   { id: "reduce", group: "book", label: "dossiers/themes/report" },
   { id: "opus", group: "book", label: "AI Vampire book V2 (per-section retrieval)" },

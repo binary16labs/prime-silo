@@ -228,7 +228,15 @@ assert.equal(
   "fail",
   "non-zero exit always fails"
 );
-for (const id of ["code", "enrich", "sad", "opus", "pdf"])
+// T-098: no facts stops the run, no names is a warning.
+const facts = { ts: at(1), phase: "layers", ok: true };
+const named = { ts: at(1), phase: "layers", artifact: "names", ok: true };
+assert.equal(run("layers", [facts, named]).verdict, "pass");
+assert.equal(run("layers", [facts]).verdict, "warn");
+assert.equal(run("layers", [facts, { ...named, ok: false }]).verdict, "warn");
+assert.equal(run("layers", [{ ...facts, ok: false }, named]).verdict, "fail");
+assert.equal(run("layers", [named]).verdict, "fail", "names cannot stand in for the facts");
+for (const id of ["code", "enrich", "layers", "sad", "opus", "pdf"])
   assert.ok(PHASES_WITH_CONTRACTS.includes(id), id);
 
 // ── 7. One python: override → bundle → PATH (flagged). ──

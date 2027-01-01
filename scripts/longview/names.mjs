@@ -4,21 +4,27 @@
 //   names.json              the names, with every other wording that joined them
 //   relations-<ERA>.jsonl   { from, rel, to, strength, proof, date }
 //   LONGVIEW_WORKSPACE=longview_v5 node scripts/longview/names.mjs build --audience private --era ERA-4
-//        [--repo <folder with the commits>] [--dry-run]
+//        [--repo <folder with the commits>] [--dry-run]       (--era takes several: ERA-1,ERA-2)
+//   skill-suggestions.json  skills the list does not hold yet, and skills gone quiet or too wide (T-098)
+// The owner's answers are one file for the private and the public set, outside both workspaces
+// (<workspaces>/../skill-decisions.json), and are written only by:
+//   names.mjs decide --key "two words" --answer no | SK-<id of a skill> | "new name" [--in CRAFT-C]
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import { execFileSync } from "child_process";
 import { fileURLToPath } from "url";
-import { config, stateDir } from "./lib/config.mjs";
+import { config, stateDir, workspaceDir } from "./lib/config.mjs";
 import {
   buildRelations,
   compileSkills,
   compileThings,
   sharedTerms,
   skillLine,
+  reviewSkills,
   skillLines,
-  skillsOf
+  skillsOf,
+  suggestSkills
 } from "./lib/names.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -29,13 +35,45 @@ const fail = (why) => {
   process.exit(2);
 };
 const read = (p, d) => (fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, "utf8")) : d);
+const decisionFile =
+  process.env.LONGVIEW_SKILL_DECISIONS ||
+  path.resolve(workspaceDir(), "../../skill-decisions.json");
+const decisions = read(decisionFile, []);
+if (args[0] === "decide") {
+  const key = opt("--key");
+  const answer = opt("--answer");
+  if (!/^[a-z][a-z0-9-]+ [a-z][a-z0-9-]+$/.test(key || "") || !answer)
+    fail('usage: names.mjs decide --key "two words" --answer no|SK-<id>|"new name" [--in CRAFT-C]');
+  const { groups, skills: known } = JSON.parse(
+    fs.readFileSync(path.join(HERE, "names", "skills.json"), "utf8")
+  );
+  const ids = new Set([...known.map((s) => s.id), ...decisions.map((d) => d.to).filter(Boolean)]);
+  const d = { key, at: new Date().toISOString(), answer: "no" };
+  if (/^SK-/.test(answer)) {
+    if (!ids.has(answer)) fail(`no skill ${answer}`);
+    Object.assign(d, { answer: "join", to: answer });
+  } else if (answer !== "no") {
+    if (!groups[opt("--in")]) fail(`--in must be one of ${Object.keys(groups).join(", ")}`);
+    Object.assign(d, {
+      answer: "new",
+      to: `SK-${key.replace(" ", "-")}`,
+      name: answer,
+      in: opt("--in")
+    });
+  }
+  const kept = [...decisions.filter((x) => x.key !== key), d];
+  fs.writeFileSync(`${decisionFile}.tmp`, JSON.stringify(kept, null, 1) + "\n");
+  fs.renameSync(`${decisionFile}.tmp`, decisionFile);
+  console.log(JSON.stringify({ saved: d.answer, decisions: kept.length }));
+  process.exit(0);
+}
 if (args[0] !== "build") fail("usage: names.mjs build --audience private|public --era ERA-4");
 const audience = opt("--audience");
 if (!["private", "public"].includes(audience)) fail("--audience private or public is required");
 if (/public/i.test(config.WORKSPACE) !== (audience === "public"))
   fail(`workspace '${config.WORKSPACE}' does not hold ${audience} cards`);
-const era = opt("--era");
-if (!/^ERA-\d$/.test(era || "")) fail("--era ERA-1 to ERA-5 is required");
+const chosen = (opt("--era") || "").split(",");
+if (!chosen.every((e) => /^ERA-\d$/.test(e))) fail("--era ERA-1 to ERA-5 is required");
 
 const layers = (f) => stateDir("layers", f);
 if (!fs.existsSync(layers("facts.jsonl"))) fail("no facts: run layers.mjs build first");
@@ -54,7 +92,8 @@ const load = (f) => {
   return JSON.parse(raw);
 };
 const skillList = load("skills.json");
-const skills = compileSkills(skillList);
+sha.update(JSON.stringify(decisions.map(({ at: _, ...d }) => d)));
+const skills = compileSkills(skillList, decisions);
 const thingList = load("things.json");
 const things = compileThings(thingList);
 
@@ -104,17 +143,18 @@ const withConcepts = moments
     )
   }));
 
-const mine = cards.filter((c) => c.era === era);
-const relations = buildRelations({
-  cards: mine,
-  facts: facts.filter((f) => f.era === era),
-  skills,
-  concepts,
-  things,
-  moments: withConcepts,
-  commits,
-  ours: (f) => /prime.?silo|space.?agent/i.test(f.project || "")
-});
+const relations = {};
+for (const era of chosen)
+  relations[era] = buildRelations({
+    cards: cards.filter((c) => c.era === era),
+    facts: facts.filter((f) => f.era === era),
+    skills,
+    concepts,
+    things,
+    moments: withConcepts,
+    commits,
+    ours: (f) => /prime.?silo|space.?agent/i.test(f.project || "")
+  });
 const lines = new Map(skills.map((s) => [s.id, []]));
 for (const c of cards.filter((x) => x.date))
   for (const k of new Set(skillLines(c.card).flatMap((l) => skillsOf(l, skills))))
@@ -124,31 +164,50 @@ const names = {
   audience,
   input_sha256: sha.digest("hex"),
   groups: skillList.groups,
-  skills: skillList.skills.map(({ id, name, in: group }) => ({
-    name,
-    group,
-    ...skillLine(id, lines.get(id))
-  })),
+  // a skill the owner added later shows only where it was practised: public never lists a private one
+  skills: skills
+    .filter((s) => !s.added || lines.get(s.id).length)
+    .map(({ id, name, in: group }) => ({ name, group, ...skillLine(id, lines.get(id)) })),
   concepts: concepts.terms,
   systems: thingList.systems.map(({ id, name }) => ({ id, name })),
   tools: thingList.tools.map(({ id, name }) => ({ id, name }))
 };
 const all = cards.flatMap((c) => skillLines(c.card));
-const count = (k) => relations.reduce((m, x) => ((m[x[k]] = (m[x[k]] || 0) + 1), m), {});
+const found = suggestSkills(
+  cards.map((c) => ({ sid: c.sid, lines: skillLines(c.card) })),
+  skills,
+  decisions
+);
+// the public cards are copies of private ones, so only the private set asks
+if (audience === "public") found.suggestions = [];
+const review = reviewSkills(names.skills, {
+  sessions: cards.filter((c) => skillLines(c.card).length).length,
+  today: cards
+    .map((c) => c.date)
+    .filter(Boolean)
+    .sort()
+    .at(-1)
+});
+const count = (list, k) => list.reduce((m, x) => ((m[x[k]] = (m[x[k]] || 0) + 1), m), {});
 console.log(
   JSON.stringify(
     {
       workspace: config.WORKSPACE,
-      era,
-      sessions: mine.length,
+      cards: cards.length,
       skills: names.skills.filter((s) => s.sessions).length,
       skill_lines: all.length,
-      skill_lines_named: all.filter((l) => skillsOf(l, skills).length).length,
+      skill_lines_named: all.length - found.unnamed,
       concepts: names.concepts.length,
-      relations: relations.length,
-      by_kind: count("rel"),
-      by_strength: count("strength"),
-      failures: facts.filter((f) => f.era === era && f.kind === "failure").length
+      suggestions: found.suggestions.length,
+      quiet: review.quiet.length,
+      wide: review.wide.length,
+      relations: Object.values(relations).reduce((a, x) => a + x.length, 0),
+      eras: Object.fromEntries(
+        Object.entries(relations).map(([e, x]) => [
+          e,
+          { relations: x.length, by_kind: count(x, "rel"), by_strength: count(x, "strength") }
+        ])
+      )
     },
     null,
     1
@@ -160,5 +219,7 @@ if (!args.includes("--dry-run")) {
     fs.renameSync(`${layers(f)}.tmp`, layers(f));
   };
   put("names.json", JSON.stringify(names, null, 1) + "\n");
-  put(`relations-${era}.jsonl`, relations.map((x) => JSON.stringify(x)).join("\n") + "\n");
+  put("skill-suggestions.json", JSON.stringify({ ...found, ...review }, null, 1) + "\n");
+  for (const [era, x] of Object.entries(relations))
+    put(`relations-${era}.jsonl`, x.map((y) => JSON.stringify(y) + "\n").join(""));
 }

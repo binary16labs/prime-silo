@@ -8,6 +8,7 @@
 //   time        two things lie close in time; never a cause
 export const STRENGTHS = ["confirmed", "recorded", "time"];
 const DAY = 86400e3;
+const one = (w) => (w.length > 3 && /[^sui]s$/.test(w) ? w.slice(0, -1) : w);
 
 /** Rules for our systems and the outside tools: the first that fits names the thing. */
 export const compileThings = (list) =>
@@ -36,9 +37,22 @@ export const skillLines = (card) =>
     .map((x) => x.trim())
     .filter(Boolean);
 
-export function compileSkills(list) {
+/**
+ * The fixed list plus what the owner decided since (T-098): a phrase that joins a skill, or a skill of
+ * its own. decisions: [{ key, answer: "no" | "join" | "new", to, name, in }].
+ */
+export function compileSkills(list, decisions = []) {
   const ids = new Set();
-  return list.skills.map((s) => {
+  const added = decisions
+    .filter((d) => d.answer === "new")
+    .map((d) => ({ id: d.to, name: d.name, in: d.in, rule: "(?!)", added: true, keys: [d.key] }));
+  const all = [...list.skills.map((s) => ({ ...s, keys: [] })), ...added];
+  for (const d of decisions.filter((x) => x.answer === "join")) {
+    const s = all.find((x) => x.id === d.to);
+    if (!s) throw new Error(`"${d.key}" joins ${d.to}, which is not in the list`);
+    s.keys.push(d.key);
+  }
+  return all.map((s) => {
     if (ids.has(s.id)) throw new Error(`skill ${s.id} is in the list twice`);
     if (!list.groups[s.in]) throw new Error(`skill ${s.id}: no group ${s.in}`);
     ids.add(s.id);
@@ -46,16 +60,71 @@ export function compileSkills(list) {
   });
 }
 
+const FILLER = new Set(
+  "a an and any are as at be been before after between both but by can each for from had has have how if in into is it its more most must no not of on only or other over own rather should so than that the their them then there these they this those through to under until up used using via was were what when where which while who why with within without new existing multiple different specific complex actual correct real given based across against own one two several system systems file files code task tasks data step steps reading writing identifying understanding using creating adding updating implementing ensuring applying handling making running checking finding following working".split(
+    " "
+  )
+);
+/** The pairs of neighbouring words in a line that say something, in one spelling. */
+export const phrases = (line) => {
+  const w = (
+    plainWords(line)
+      .toLowerCase()
+      .match(/[a-z][a-z0-9-]{2,}/g) || []
+  ).map((x) => (FILLER.has(x) ? null : one(x)));
+  return [
+    ...new Set(w.slice(1).flatMap((x, i) => (x && w[i] && x !== w[i] ? [`${w[i]} ${x}`] : [])))
+  ];
+};
+
+/**
+ * Skills that are not in the list yet: a phrase that lines without a name share in `min` sessions or
+ * more. One phrase takes its lines out before the next is counted, so one skill is suggested once.
+ * What the owner has answered is never asked again. items: [{ sid, lines: [text] }].
+ */
+export function suggestSkills(items, skills, decisions = [], { min = 5 } = {}) {
+  const asked = new Set(decisions.map((d) => d.key));
+  let open = items.flatMap(({ sid, lines }) =>
+    lines
+      .filter((l) => !skillsOf(l, skills).length)
+      .map((l) => ({ sid, l, p: phrases(l).filter((k) => !asked.has(k)) }))
+  );
+  const unnamed = open.length;
+  const out = [];
+  for (;;) {
+    const by = new Map();
+    for (const x of open)
+      for (const k of x.p) (by.get(k) || by.set(k, new Set()).get(k)).add(x.sid);
+    const top = [...by].sort((a, b) => b[1].size - a[1].size || (a[0] < b[0] ? -1 : 1))[0];
+    if (!top || top[1].size < min) break;
+    const mine = open.filter((x) => x.p.includes(top[0]));
+    out.push({ key: top[0], sessions: top[1].size, examples: mine.slice(0, 3).map((x) => x.l) });
+    open = open.filter((x) => !x.p.includes(top[0]));
+  }
+  return { unnamed, suggestions: out };
+}
+
+/** What the list itself shows: a skill nobody practised lately, or one so wide that it says little. */
+export function reviewSkills(lines, { sessions, today, quiet = 90, wide = 1 / 3 }) {
+  const used = lines.filter((s) => s.sessions);
+  return {
+    quiet: used
+      .filter((s) => Date.parse(today) - Date.parse(s.last) > quiet * DAY)
+      .map((s) => s.id),
+    wide: used.filter((s) => s.sessions > sessions * wide).map((s) => s.id)
+  };
+}
+
 /** The skills one line shows, two at most; the list runs from special to general. */
 export function skillsOf(line, skills, max = 2) {
   const t = plainWords(line);
+  const pairs = skills.some((s) => s.keys.length) ? new Set(phrases(line)) : null;
   return skills
-    .filter((s) => s.re.test(t) && !s.no?.test(t))
+    .filter((s) => (s.re.test(t) && !s.no?.test(t)) || s.keys.some((k) => pairs.has(k)))
     .slice(0, max)
     .map((s) => s.id);
 }
 
-const one = (w) => (w.length > 3 && /[^sui]s$/.test(w) ? w.slice(0, -1) : w);
 /** The same term however it is written: case, hyphens, brackets and plural do not count. */
 export const termKey = (s) =>
   String(s)
