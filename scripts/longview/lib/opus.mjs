@@ -377,7 +377,10 @@ function planFactBook(outline) {
 
 /** T-095: write one section from its facts. Returns what the section loop records. */
 async function writeFromFacts({ part, ch, s, outline, prevTitle, written }) {
-  const lines = sectionLines(s, layers());
+  const elsewhere = new Set(
+    allSections(outline).flatMap((x) => (x.s === s ? [] : x.s.facts || []))
+  );
+  const lines = sectionLines(s, { ...layers(), elsewhere });
   if (!lines.length) throw new Error("its facts are gone: rebuild the layers and plan again");
   const tokens = { prompt: 0, completion: 0 };
   const allowed = new Set(lines.map((l) => l.sid.slice(0, 8).toLowerCase()));

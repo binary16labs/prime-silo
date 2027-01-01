@@ -278,7 +278,12 @@ const spoken = (d) => {
  */
 export function sectionLines(
   group,
-  { factById, factsOf, max = (group.kind || group.type) === "session" ? PLAN.scene : PLAN.details }
+  {
+    factById,
+    factsOf,
+    elsewhere = new Set(), // facts that are another section's own: told once in the book
+    max = (group.kind || group.type) === "session" ? PLAN.scene : PLAN.details
+  }
 ) {
   const main = group.facts.map((id) => factById.get(id)).filter(Boolean);
   const about = words(main.map((f) => f.text).join(" "));
@@ -290,7 +295,11 @@ export function sectionLines(
     .flatMap((sid) => factsOf.get(sid) || [])
     // only what happened: a plan ("next", "open") was told as done in the first trial section
     .filter(
-      (f) => STORY.has(f.kind) && !group.facts.includes(f.id) && f.text.split(" ").length >= 5
+      (f) =>
+        STORY.has(f.kind) &&
+        !elsewhere.has(f.id) &&
+        !group.facts.includes(f.id) &&
+        f.text.split(" ").length >= 5
     )
     .map((f) => ({ f, w: words(f.text) }))
     .map((x) => ({

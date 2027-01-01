@@ -218,6 +218,14 @@ await check("the model sees numbered facts, near background, and never a session
     lines.map((l) => l.main),
     [true, true, true, false]
   );
+  const once = sectionLines(
+    { facts: ["a", "b", "c"], sessions: ["aaaa1111xx", "bbbb2222xx"] },
+    { ...ctx, elsewhere: new Set(["d"]) }
+  );
+  assert.deepEqual(
+    once.map((l) => l.id),
+    ["a", "b", "c"]
+  ); // d is another section's own fact
   const r = sectionRequest({
     book: "B",
     part: "P",
