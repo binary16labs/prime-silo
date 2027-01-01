@@ -1,7 +1,7 @@
 {
   "schema": "longview.skill_names/1",
-  "status": "proposal",
-  "about": "The fixed list of skill names (T-097). A line of a card belongs to a skill when its rule fits; earlier skills in the list win, a line gets two at most. The owner approves the list; a model never adds to it.",
+  "status": "approved 2027-01-01 (names); rules by claude",
+  "about": "The fixed list of skill names (T-097), approved by the owner. A line of a card gets one name at most: the first skill whose rule fits its main phrase and whose 'acts' allow what the line says was done. A model never adds to it.",
   "groups": {
     "CRAFT-A": "Checking",
     "CRAFT-B": "Finding faults",
@@ -21,7 +21,8 @@
       "id": "SK-mutation",
       "name": "Breaking code on purpose to test the tests",
       "in": "CRAFT-A",
-      "rule": "\\bmutat(?:ion|ions|ing|e|es|ed|ional)\\b(?!.{0,12}state)|negative control|apply.{0,3}run.{0,3}(?:restore|revert)|deliberate(?:ly)? br(?:eak|oken)"
+      "rule": "\\bmutat(?:ion|ions|ing|e|es|ed|ional)\\b(?!.{0,12}state)|negative control|apply.{0,3}run.{0,3}(?:restore|revert)|deliberate(?:ly)? br(?:eak|oken)",
+      "acts": ["make", "change", "read", "fault", "check", "none"]
     },
     {
       "id": "SK-local-models",
@@ -39,7 +40,8 @@
       "id": "SK-prompting",
       "name": "Steering models with prompts",
       "in": "CH-03",
-      "rule": "\\bprompt(?:s|ing)?\\b(?! reading)|\\bllm (?:call|output|response|behaviou?r)|token (?:budget|usage|count)|context window|hallucinat"
+      "rule": "\\bprompt(?:s|ing)?\\b(?! reading)|\\bllm (?:call|output|response|behaviou?r)|token (?:budget|usage|count)|context window|hallucinat",
+      "acts": ["make", "change", "none"]
     },
     {
       "id": "SK-graph",
@@ -57,7 +59,8 @@
       "id": "SK-lineage",
       "name": "Keeping a record of origin",
       "in": "CH-02",
-      "rule": "lineage|provenance|traceab|\\bledger|audit (?:trail|log)|hash.?chain|\\breceipts?\\b|event (?:log|sourcing)"
+      "rule": "lineage|provenance|traceab|\\bledger|audit (?:trail|log)|hash.?chain|\\breceipts?\\b|event (?:log|sourcing)",
+      "acts": ["make", "change", "none"]
     },
     {
       "id": "SK-distil",
@@ -111,80 +114,97 @@
       "id": "SK-browser",
       "name": "Testing in a real browser",
       "in": "CRAFT-A",
-      "rule": "browser (?:automat|test|subagent|based|verif|preview|inspect|devtools)|playwright|puppeteer|screenshot|headless|\\bdom\\b"
+      "rule": "browser (?:automat|test|subagent|based|verif|preview|inspect|devtools)|playwright|puppeteer|screenshot|headless",
+      "acts": ["check", "none"]
     },
     {
       "id": "SK-independent",
       "name": "Checking someone else's work",
       "in": "CRAFT-A",
-      "rule": "independent(?:ly)? (?:verif|check|re-?|review|inspect|test|audit|artifact|reproduc|confirm|valid)|clean (?:checkout|clone|worktree)|(?:isolated|detached) (?:worktree|checkout|clone|verif)|\\bverifier\\b|blind (?:check|review|test)|re-?deriv|adversarial|peer review|code review|second.brain review"
+      "rule": "independent(?:ly)? (?:verif|check|re-?|review|inspect|test|audit|artifact|reproduc|confirm|valid)|\\bverifier\\b|blind (?:check|review|test)|re-?deriv|adversarial|peer review|code review|second.brain review",
+      "acts": ["check", "read", "none"],
+      "not": "^understanding|failure mode"
     },
     {
       "id": "SK-tests",
       "name": "Writing tests",
       "in": "CRAFT-A",
       "not": "^(?:reading|understanding|running|executing|interpreting|analy[sz]ing)\\b",
-      "rule": "\\b(?:unit|regression|acceptance|integration|e2e|end.to.end|contract|smoke|stability|negative|edge.case|multi.run) test|tests? (?:suite|case|harness|scaffold|writing|fixture|design|driven|isolation|creation|development|coverage|boundar|method|strateg|infrastructure|automation|engineering|doubles?)|(?:writ|author|creat|design|add|build|develop|implement)(?:ing|e) [^;.]{0,45}\\btests?\\b|pytest|\\btdd\\b|test.driven|executable (?:probe|test|spec)|\\bfixtures?\\b|\\bmock"
+      "rule": "\\b(?:unit|regression|acceptance|integration|e2e|end.to.end|contract|smoke|stability|negative|edge.case|multi.run) test|tests? (?:suite|case|harness|scaffold|writing|fixture|design|driven|isolation|creation|development|coverage|boundar|method|strateg|infrastructure|automation|engineering|doubles?)|(?:writ|author|creat|design|add|build|develop|implement)(?:ing|e) [^;.]{0,45}\\btests?\\b|pytest|\\btdd\\b|test.driven|executable (?:probe|test|spec)|\\bfixtures?\\b|\\bmock",
+      "acts": ["make", "change", "none"]
     },
     {
       "id": "SK-gates",
       "name": "Building automatic gates",
       "in": "CRAFT-A",
-      "rule": "\\bgat(?:e|es|ing)\\b|fail.closed|\\blint(?:er|ing)?\\b|\\bguard(?:s|rail|rails)?\\b|quality (?:control|check)|pre.?flight|(?:schema|input|output|data|pdf|config\\w*|syntax) validation|validation (?:script|rule|logic|check|pipeline|workflow)"
+      "rule": "\\bgat(?:e|es|ing)\\b|fail.closed|\\blint(?:er|ing)?\\b|\\bguard(?:s|rail|rails)?\\b|quality (?:control|check)|pre.?flight|(?:schema|input|output|data|pdf|config\\w*|syntax) validation|validation (?:script|rule|logic|check|pipeline|workflow)",
+      "acts": ["make", "change", "none"],
+      "not": "verif|check loop|\\brun(?:ning)?\\b|fix"
     },
     {
       "id": "SK-root-cause",
       "name": "Finding the root cause",
       "in": "CRAFT-B",
-      "rule": "root.?cause|diagnos|failure (?:analysis|mode|class|investigat)|post.?mortem|causal|isolat(?:e|ing) (?:the )?(?:fault|failure|bug|cause|issue|defect|problem)|incident"
+      "rule": "root.?cause|diagnos|failure (?:analysis|mode|class|investigat)|post.?mortem|causal|isolat(?:e|ing) (?:the )?(?:fault|failure|bug|cause|issue|defect|problem)|incident",
+      "acts": ["fault", "read", "none"],
+      "not": "^(?:deep )?understanding"
     },
     {
       "id": "SK-reproduce",
       "name": "Reproducing a fault",
       "in": "CRAFT-B",
-      "rule": "\\breproduc|\\brepros?\\b"
+      "rule": "\\brepro(?:duc\\w*|s)?\\b(?=.*\\b(?:fail\\w*|faults?|bugs?|errors?|defects?|issues?|problems?|crash\\w*|attack|flak\\w*|hang\\w*|leak\\w*|br(?:eak|ok)\\w*|regression|symptoms?|wedge|race|verdict)\\b)|bug reproduction|failure reproduction",
+      "acts": ["fault", "none"]
     },
     {
       "id": "SK-debug",
       "name": "Debugging",
       "in": "CRAFT-B",
-      "rule": "\\bdebug|troubleshoot|bug (?:fix|hunt|isol|track)|fixing (?:bugs?|syntax|errors?|test)|error (?:resolution|analysis|track)|stack trace|\\bstderr\\b"
+      "rule": "\\bdebug|troubleshoot|bug (?:fix|hunt|isol|track)|fixing (?:bugs?|syntax|errors?|test)|error (?:resolution|analysis|track)|stack trace|\\bstderr\\b|\\bfix(?:es|ing)?\\b",
+      "acts": ["fault", "change", "none"]
     },
     {
       "id": "SK-logs",
       "name": "Reading logs and run records",
       "in": "CRAFT-B",
-      "rule": "\\blogs?\\b|log.?(?:file|pars|analy)|execution (?:report|trace|record|output)|telemetry|observab|monitoring|\\bmetrics\\b"
+      "rule": "\\blogs?\\b|log.?(?:file|pars|analy)|execution (?:report|trace|record|output)|telemetry|observab|\\bmetrics\\b",
+      "acts": ["read", "none"],
+      "not": "criteria|contract"
     },
     {
       "id": "SK-measure",
       "name": "Proving claims by measuring",
       "in": "CRAFT-A",
-      "rule": "\\bmeasur|\\bprov(?:e|ing) |empiric|evidence.based|evidence (?:gather|collect|record)|(?:gather|collect)\\w* evidence|benchmark|rather than (?:assert|trust|assum|rel)|against (?:live|real|actual) |live (?:data|state|api|payload|system)|ground.?truth|fact.?check"
+      "rule": "\\bmeasur|\\bprov(?:e|ing) |empiric|evidence.based|evidence (?:gather|collect|record)|(?:gather|collect)\\w* evidence|benchmark|rather than (?:assert|trust|assum|rel)|against (?:live|real|actual) |live (?:data|state|api|payload|system)|ground.?truth|fact.?check",
+      "acts": ["check", "none"],
+      "not": "^re-?read"
     },
     {
       "id": "SK-agents",
       "name": "Leading several AI agents",
       "in": "CRAFT-E",
-      "rule": "multi.?agent|\\bagents? (?:coord|hand.?off|orchestr|workflow|design|manag|collab|deleg|system)|dual.?brain|sync (?:protocol|log|state|ledger|partition)|delegat|sub.?agent|hand.?offs?\\b|agentic|coordinat|parallel (?:work|agent|stream)"
+      "rule": "multi.?agent|\\bagents? (?:coord|hand.?off|orchestr|workflow|design|manag|collab|deleg|system)|dual.?brain|sync (?:protocol|log|state|ledger|partition)|delegat|sub.?agent|hand.?offs?\\b|agentic|(?:agent|session|team|brain)\\w* coordinat|coordinating|parallel (?:work|agent|stream)"
     },
     {
       "id": "SK-tickets",
       "name": "Running a work board",
       "in": "CRAFT-E",
-      "rule": "\\btickets?\\b|\\bbacklog|(?:delivery|task|kanban|project|story) board|\\bboard (?:state|updat|manag|disciplin)|task (?:track|manag|status|regist|lifecycle|decompos|break|priorit|queue)|progress track|status (?:track|updat|report|synchron)|project manag|epic"
+      "rule": "\\btickets?\\b|\\bbacklog|(?:delivery|task|kanban|project|story) board|\\bboard (?:state|updat|manag|disciplin)|task (?:track|manag|status|regist|lifecycle|decompos|break|priorit|queue)|progress track|status (?:track|updat|report|synchron)|project manag|epic",
+      "acts": ["make", "change", "read", "fault", "check", "none"]
     },
     {
       "id": "SK-rules",
       "name": "Working inside strict limits",
       "in": "CRAFT-E",
-      "rule": "\\badher|(?:strict|hard|budget|operational|within|under|explicit) [^;.]{0,20}constraints?|constraint (?:adher|aware|based|satisf)|read.only (?:verif|rule|disciplin|constraint|protocol|review|mode|boundar|audit)|no.write|strict (?:operational|protocol|rule|scope|budget)|(?:following|respect\\w*|obey\\w*) [^;.]{0,30}(?:rule|protocol|instruction|polic|convention)|scope (?:control|limit|disciplin|manag|restrict)|disciplined|governance|compliance|regulat"
+      "rule": "\\badher|(?:strict|hard|budget|operational|within|under|explicit) [^;.]{0,20}constraints?|constraint (?:adher|aware|based|satisf)|read.only (?:verif|rule|disciplin|constraint|protocol|review|mode|boundar|audit)|no.write|strict (?:operational|protocol|rule|scope|budget)|(?:following|respect\\w*|obey\\w*) [^;.]{0,30}(?:rule|protocol|instruction|polic|convention)|scope (?:control|limit|disciplin|manag|restrict)|disciplined|compliance with",
+      "acts": ["make", "change", "read", "fault", "check", "none"]
     },
     {
       "id": "SK-audit",
       "name": "Auditing the state of a system",
       "in": "CRAFT-A",
-      "rule": "state (?:audit|verif|check|inspect|reconcil|track|analys|valid|assess)|\\baudit|reconcil|\\bdrift|desync|discrepan|conflict (?:detect|resol)|gap (?:analys|identif|detect)|system (?:state|health|check|inspect)"
+      "rule": "state (?:audit|verif|check|inspect|reconcil|track|analys|valid|assess)|\\baudit|reconcil|\\bdrift|desync|discrepan|gap (?:analys|identif|detect)|system (?:state|health|check|inspect)",
+      "acts": ["check", "read", "none"]
     },
     {
       "id": "SK-release",
@@ -197,13 +217,14 @@
       "id": "SK-git",
       "name": "Handling versions with git",
       "in": "CRAFT-D",
-      "rule": "\\bgit\\b|\\bbranch(?:es|ing)?\\b|worktree (?:manag|isol|clean|creat|handl|usage|workflow|setup|based)|(?:git|detached|isolated|dedicated) worktree|\\bmerg(?:e|ing)\\b|\\bcommits?\\b|rebas|version control|pull request|\\bdiffs?\\b|patch(?:ing|es)?\\b"
+      "rule": "\\bgit\\b|\\bbranch(?:es|ing)?\\b|worktree (?:manag|isol|clean|creat|handl|usage|workflow|setup|based)|(?:git|detached|isolated|dedicated) worktree|\\bmerg(?:e|ing)\\b|\\bcommits?\\b|rebas|version control|pull request|\\bdiff(?:s|ing)?$|patch(?:ing|es)?\\b"
     },
     {
       "id": "SK-windows",
       "name": "Making it work on Windows and elsewhere",
       "in": "CRAFT-D",
-      "rule": "windows|cross.?platform|encoding|\\bcrlf\\b|line.ending|path (?:separator|handling|issue|resol|normali|convention|regex|manip)|path/|\\bos conv|os.specific|platform.specific"
+      "rule": "windows|cross.?platform|encoding|\\bcrlf\\b|line.ending|path (?:separator|handling|issue|resol|normali|convention|regex|manip)|path/|\\bos conv|os.specific|platform.specific",
+      "not": "code reading"
     },
     {
       "id": "SK-processes",
@@ -233,7 +254,8 @@
       "id": "SK-api",
       "name": "Building services and APIs",
       "in": "CH-05",
-      "rule": "\\bapis?\\b|endpoint|\\bhttp\\b|\\brest(?:ful)?\\b api|\\bsse\\b|websocket|back.?end|(?:web|api|node|dev|backend|local|http) server|microservice|\\bmcp\\b|\\brpc\\b|full.?stack|event bus|\\bipc\\b"
+      "rule": "\\bapis?\\b|endpoint|\\bhttp\\b|\\brest(?:ful)?\\b api|\\bsse\\b|websocket|back.?end|(?:web|api|node|dev|backend|local|http) server|microservice|\\bmcp\\b|\\brpc\\b|full.?stack|event bus|\\bipc\\b",
+      "not": "^using\\b"
     },
     {
       "id": "SK-workflow",
@@ -245,7 +267,8 @@
       "id": "SK-architecture",
       "name": "System architecture",
       "in": "CRAFT-C",
-      "rule": "architect|system (?:design|integration|analysis|model|think)|design pattern|\\bseams?\\b|modular|api boundar|interface design|domain.driven|\\btogaf\\b|\\bsad\\b|separation of concern|plug.?in|design (?:review|decision|rationale|document|think)|extensib|integration (?:design|pattern|plan)"
+      "rule": "architect|system (?:design|integration|analysis|model|think)|design pattern|\\bseams?\\b|modular|api boundar|interface design|domain.driven|\\btogaf\\b|\\bsad\\b|separation of concern|plug.?in|design (?:review|decision|rationale|document|think)|extensib|integration (?:design|pattern|plan)",
+      "acts": ["make", "change", "read", "none"]
     },
     {
       "id": "SK-data-model",
@@ -257,7 +280,7 @@
       "id": "SK-refactor",
       "name": "Refactoring",
       "in": "CRAFT-C",
-      "rule": "refactor|clean.?up|simplif|consolidat|dead code|rewrit|reus(?:e|ing|able)|technical debt|tech debt|redundan|code (?:quality|organi|maint|moderni)|existing (?:pattern|code|infra|seam|archit)"
+      "rule": "refactor|clean.?up|simplif|consolidat|dead code|rewrit|reus(?:e|ing|able)|technical debt|tech debt|redundan|code (?:quality|organi|maint|moderni)|existing (?:pattern|code|infra|seam|archit)|(?:search|find) (?:and|&) replace|search.and.replace"
     },
     {
       "id": "SK-planning",
@@ -269,31 +292,36 @@
       "id": "SK-docs",
       "name": "Writing it down",
       "in": "CRAFT-C",
-      "rule": "document(?:ation|ing)|(?:writing|updating|creating|producing|structured|technical|comprehensive) [^;.]{0,30}(?:report|document|doc|guide|readme|runbook|note|writing|entry|entries)|report (?:writ|generat|creat)|markdown|readme|technical (?:writ|comm)|runbook|changelog|communication"
+      "rule": "document(?:ation|ing)|(?:writing|updating|creating|producing|structured|technical|comprehensive) [^;.]{0,30}(?:report|document|doc|guide|readme|runbook|notes?|writing|log entr(?:y|ies))|report (?:writ|generat|creat)|markdown|readme|technical (?:writ|comm)|runbook|changelog|communication"
     },
     {
       "id": "SK-code-reading",
       "name": "Reading unknown code",
       "in": "CRAFT-C",
-      "rule": "code (?:search|pattern|analy|read|navig|explor|inspect|comprehen|understand|trac|audit)|codebase|(?:reading|analy[sz]ing|understanding(?! of how to)|tracing|inspecting|searching|navigating) [^;.]{0,30}\\b(?:code|scripts?|modules?|source|functions?|implementations?|imports?|class(?:es)?)\\b|static analysis|import graph|dependency (?:analy|graph|map|trac)|source (?:code|inspect)|\\bast\\b|reverse engineer|pattern (?:match|recogn|identif|search)|regex"
+      "rule": "code (?:search|pattern|analy|read|navig|explor|inspect|comprehen|understand|trac|audit)|codebase|(?:reading|analy[sz]ing|understanding(?! of how to)|tracing|inspecting|searching|navigating) [^;.]{0,30}\\b(?:code|scripts?|modules?|source|functions?|implementations?|imports?|class(?:es)?)\\b|static analysis|import graph|dependency (?:analy|graph|map|trac)|source (?:code|inspect)|\\bast\\b|reverse engineer|pattern (?:match|recogn|identif|search)|regex|(?:reading|understanding|tracing|inspecting|analy[sz]ing|parsing|navigating) [^;.]{0,40}\\b(?:routes?|schemas?|components?|handlers?|hooks?|manifests?|configs?|internals|repos?(?:itory)?)\\b",
+      "acts": ["read", "none"],
+      "not": "replac"
     },
     {
       "id": "SK-compare",
       "name": "Comparing sources against each other",
       "in": "CRAFT-B",
-      "rule": "cross.?referenc|cross.?check|\\bcompar|multiple (?:overlapping |source|document|file|log)|(?:multiple|competing|conflicting|two) [^;.]{0,20}sources? of truth|triangulat|correlating"
+      "rule": "cross.?referenc|cross.?check|\\bcompar|multiple (?:overlapping |source|document|file|log)|(?:multiple|competing|conflicting|two) [^;.]{0,20}sources? of truth|triangulat|correlating",
+      "acts": ["check", "read", "none"]
     },
     {
       "id": "SK-scripting",
       "name": "Automating with scripts",
       "in": "CRAFT-D",
-      "rule": "scripting|shell|\\bbash\\b|powershell|\\bcli\\b|command.?line|automation|automating|(?:writing|creating|building|developing) [^;.]{0,35}(?:scripts?|tools?|utilit\\w+)\\b|node\\.?js|python (?:script|develop|program|cod)|tool (?:creation|build|develop)"
+      "rule": "scripting|shell|\\bbash\\b|powershell|\\bcli\\b|command.?line|automation|automating|(?:writing|creating|building|developing) [^;.]{0,35}(?:scripts?|tools?|utilit\\w+)\\b|node\\.?js|python (?:script|develop|program|cod)|tool (?:creation|build|develop)",
+      "not": "^(?:executing|running|interpreting)"
     },
     {
       "id": "SK-verify",
       "name": "Verifying before calling it done",
       "in": "CRAFT-A",
-      "rule": "verif|sanity.check|double.check|\\bvalidat|confirming (?:that )?"
+      "rule": "verif|sanity.check|double.check|\\bvalidat|confirming (?:that )?",
+      "acts": ["check", "none"]
     }
   ]
 }

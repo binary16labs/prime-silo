@@ -5,11 +5,13 @@ import {
   anchorsOf,
   answeredBy,
   buildRelations,
+  doing,
   compileSkills,
   compileThings,
   confirmedBy,
   plainWords,
   reviewSkills,
+  saysChanged,
   sharedTerms,
   skillLine,
   skillLines,
@@ -54,7 +56,54 @@ await check("different wordings of one skill get one name", () => {
     assert.ok(skillsOf(line, skills).includes(id), `${line}: ${skillsOf(line, skills)}`);
   assert.ok(!skillsOf("Reading test suites to learn the flow", skills).includes("SK-tests"));
   assert.deepEqual(skillsOf("Being curious", skills), []);
-  assert.ok(skillsOf("Debugging git merge tests on windows with docker logs", skills).length === 2);
+});
+
+await check("what was done decides the name, not a word in passing", () => {
+  for (const [line, id] of [
+    ["Debugging a stuck worker (stopping it without stopping Neo4j)", "SK-debug"],
+    ["Reading the server API code for naming mistakes", "SK-code-reading"],
+    ["Reading existing routes and schemas to add a field", "SK-code-reading"],
+    ["Reproducing a broken gate in a clean worktree", "SK-reproduce"],
+    ["Code search and replace with a tool", "SK-refactor"],
+    ["Tuning agent system prompts for short answers", "SK-prompting"],
+    ["Building a knowledge graph from cards", "SK-graph"],
+    ["Verification of the packaged installer", "SK-verify"],
+    ["Git worktree handling", "SK-git"]
+  ])
+    assert.deepEqual(skillsOf(line, skills), [id], line);
+  // these do not show the skill whose word they hold, and nothing else either
+  for (const [line, not] of [
+    ["Reproducing a virtual environment inside a build", "SK-reproduce"],
+    ["Load-bearing concurrency testing", "SK-processes"],
+    ["Understanding the failure modes of a target", "SK-root-cause"],
+    ["Building a helper for the knowledge graph", "SK-graph"],
+    ["Executing Node.js scripts", "SK-scripting"],
+    ["Creating an entry point for the user", "SK-docs"]
+  ])
+    assert.ok(!skillsOf(line, skills).includes(not), line);
+  assert.equal(doing("state machine testing").act, "check");
+  assert.equal(doing("Verification of the schema design").act, "check");
+  assert.equal(doing("Careful reading of logs").act, "read");
+});
+
+await check("a file is changed only when the text says so", () => {
+  for (const t of [
+    "Added a timer to lock.mjs",
+    "Created a.mjs and updated lib/lock.mjs with a timer",
+    "lock.mjs updated to hold a timer"
+  ])
+    assert.ok(saysChanged(t, "lock.mjs"), t);
+  for (const t of [
+    "Read lock.mjs through; the gate is green",
+    "Use the existing timer (lock.mjs) instead of building one",
+    "Added a test that reads lock.mjs",
+    "Created a plan with proposed changes for lock.mjs",
+    "Do not change lock.mjs",
+    "Added a long and careful note on timers, clocks, holders and the order in which they start, lock.mjs",
+    "The gate lock.mjs remains green",
+    "Added a tag to the lock.css link in index.html"
+  ])
+    assert.ok(!saysChanged(t, t.includes("lock.css") ? "lock.css" : "lock.mjs"), t);
 });
 
 await check("words inside code and file names name no skill", () => {
@@ -131,44 +180,32 @@ const fact = (id, sid, kind, date, text, project = "prime-silo") => ({
 await check("a failure is answered only by something that names the same rare thing, later", () => {
   const fail = fact("f", "s1", "failure", "2026-06-10", "The importer died in lock.mjs");
   const ids = (...more) => answeredBy([fail, ...more]).map((x) => x.to);
-  assert.deepEqual(ids(fact("o", "s2", "outcome", "2026-06-12", "Rebuilt lock.mjs with a timer")), [
+  assert.deepEqual(ids(fact("o", "s2", "outcome", "2026-06-12", "Fixed lock.mjs with a timer")), [
     "o"
   ]);
   assert.deepEqual(
-    ids(fact("o", "s2", "outcome", "2026-06-02", "Rebuilt lock.mjs with a timer")),
+    ids(fact("o", "s2", "outcome", "2026-06-02", "Fixed lock.mjs with a timer")),
     []
   );
   assert.deepEqual(
-    ids(fact("o", "s2", "outcome", "2026-09-12", "Rebuilt lock.mjs with a timer")),
+    ids(fact("o", "s2", "outcome", "2026-09-12", "Fixed lock.mjs with a timer")),
     []
   );
-  assert.deepEqual(ids(fact("o", "s2", "next", "2026-06-12", "Rebuild lock.mjs with a timer")), []);
-  assert.deepEqual(
-    ids(fact("o", "s2", "outcome", "2026-06-12", "Rebuilt lock.mjs", "memo-ray")),
-    []
-  );
+  assert.deepEqual(ids(fact("o", "s2", "next", "2026-06-12", "Fix lock.mjs with a timer")), []);
+  assert.deepEqual(ids(fact("o", "s2", "outcome", "2026-06-12", "Fixed lock.mjs", "memo-ray")), []);
   assert.deepEqual(ids(fact("o", "s2", "outcome", "2026-06-12", "The importer runs again")), []);
   const common = Array.from({ length: 9 }, (_, i) =>
     fact(`c${i}`, `c${i}`, "intent", "2026-06-11", "Look at lock.mjs")
   );
   assert.deepEqual(
-    ids(...common, fact("o", "s2", "outcome", "2026-06-12", "Rebuilt lock.mjs with a timer")),
+    ids(...common, fact("o", "s2", "outcome", "2026-06-12", "Fixed lock.mjs with a timer")),
     []
   );
-  const words = fact(
-    "w",
-    "s1",
-    "failure",
-    "2026-06-10",
-    "ffmpeg stitching of narrated chapters broke"
-  );
-  const two = fact("o", "s2", "outcome", "2026-06-11", "Use wave for stitching chapters");
-  const three = fact("p", "s2", "outcome", "2026-06-12", "ffmpeg stitching for chapters works");
-  assert.equal(answeredBy([words, two]).length, 0); // two shared words are too few
-  assert.deepEqual(
-    answeredBy([words, two, three]).map((x) => [x.to, x.strength]),
-    [["p", "recorded"]]
-  );
+  const weak = (text) => ids(fact("o", "s2", "outcome", "2026-06-12", text));
+  assert.deepEqual(weak("Confirmed that lock.mjs holds a timer"), [], "a mention is no answer");
+  assert.deepEqual(weak("Added a comment to lock.mjs"), [], "a change that fixes nothing neither");
+  assert.deepEqual(weak("Created lock.mjs and fixed the style"), []);
+  assert.deepEqual(weak("Fixed the clock; read lock.mjs"), [], "something else was fixed");
   assert.deepEqual(anchorsOf("see T-093 in lock.mjs and camelCaseName, plain words"), [
     "lock.mjs",
     "T-093",
@@ -179,7 +216,7 @@ await check("a failure is answered only by something that names the same rare th
 await check(
   "only a commit on that day or two later confirms, and it proves a change, no more",
   () => {
-    const f = fact("o", "s", "outcome", "2026-06-10", "Rebuilt lock.mjs");
+    const f = fact("o", "s", "outcome", "2026-06-10", "Updated lock.mjs");
     const go = (day, x = f, ours = () => true) =>
       confirmedBy([x], new Map([["lock.mjs", [day]]]), ours);
     assert.equal(go("2026-06-12")[0].strength, "confirmed");
@@ -188,6 +225,7 @@ await check(
     assert.equal(go("2026-06-13").length, 0);
     assert.equal(go("2026-06-10", { ...f, kind: "next" }).length, 0);
     assert.equal(go("2026-06-10", f, () => false).length, 0);
+    assert.equal(go("2026-06-10", { ...f, text: "Read lock.mjs through" }).length, 0);
   }
 );
 
@@ -247,10 +285,8 @@ await check(
     const seen = r.filter((x) => x.rel === "watched_before");
     assert.deepEqual(
       seen.map((x) => [x.to, x.strength]),
-      [
-        ["s1", "time"],
-        ["s2", "time"]
-      ]
+      [["s2", "time"]],
+      "a shared tool is a subject, one broad skill in common (s1) is not"
     );
     assert.ok(seen.every((x) => /not a cause/.test(x.proof)));
     assert.ok(r.every((x) => x.proof && ["confirmed", "recorded", "time"].includes(x.strength)));
@@ -284,6 +320,8 @@ await check(
       lines: ["Colour palette harmony"]
     }));
     assert.equal(ask(long).length, 1, "two phrases of one line are one suggestion");
+    const known = items.map(({ sid }) => ({ sid, lines: ["Colour palette choices for neo4j"] }));
+    assert.deepEqual(ask(known), [], "a line on a known subject is no new skill");
   }
 );
 
