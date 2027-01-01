@@ -12,12 +12,15 @@ import {
   readTrial,
   renderSection,
   repairRequest,
+  toRepair,
   repeatRate,
   sectionLines,
   sectionRequest,
   sectionsPerEra,
   selectTissueForBook,
   smallGroups,
+  storyValue,
+  tellable,
   wornPhrases,
   writeFactSection
 } from "../scripts/longview/lib/fact_book.mjs";
@@ -53,12 +56,20 @@ await check("an era gets what its facts can carry; the big eras share the rest",
   });
   assert.deepEqual(per, {
     "ERA-1": 3,
-    "ERA-2": 1,
+    "ERA-2": 0,
     "ERA-3": 9,
-    "ERA-4": 80,
-    "ERA-5": 27,
+    "ERA-4": 87,
+    "ERA-5": 29,
     "ERA-6": 0
   });
+});
+
+await check("a counter from a watch log is not a fact to tell", () => {
+  assert.equal(
+    tellable({ text: "1 item(s), 2026-02-08 to 2026-02-08. ★ = followed by a session." }),
+    false
+  );
+  assert.equal(tellable({ text: "12 items were moved to the archive by the script." }), true);
 });
 
 await check("a thin era tells every story fact once, by date", () => {
@@ -99,6 +110,28 @@ await check("each chapter is led by a thread; no group twice; same matter waits"
   assert.deepEqual(ch, selectTissueForBook(groups, 12)); // the same facts give the same plan
   const must = selectTissueForBook(groups, 4, { musts: [(g) => g.id === "t3"] });
   assert.equal(must[0][0].id, "t3");
+});
+
+await check("a story is worth more than a list of files that share words", () => {
+  const files = {
+    hold: 0.7,
+    kinds: ["outcome"],
+    projects: ["a", "b"],
+    from: day(0),
+    to: day(90),
+    about: ["index.js", "export"]
+  };
+  const tale = {
+    hold: 0.58,
+    kinds: ["intent", "failure", "outcome"],
+    projects: ["a"],
+    from: day(0),
+    to: day(9),
+    about: ["lock"]
+  };
+  assert.ok(storyValue(tale) > storyValue(files) + 2);
+  const scene = { ...tale, type: "session" };
+  assert.ok(storyValue({ ...scene, rich: 20 }) > storyValue({ ...scene, rich: 6 }) + 1);
 });
 
 await check("few or no threads: the stories by date fill the era", () => {
@@ -220,39 +253,48 @@ await check("a fact told without its number gets it; a number that adds nothing 
   assert.ok(t.marks.includes(3));
 });
 
-await check("a worn phrase is sent back once, a broken sentence is mended or left out", () => {
-  const md = [
-    "CHAPTER: **Stale Locks**",
-    "### The Lock That Stayed",
-    "",
-    "The importer stopped at 512 files because the lock file was stale. [1] It was the quiet hunger of the machine that won. The team wept for 40 days.",
-    "",
-    "It finished all 2143 files in one run with lock.mjs [3]."
-  ].join("\n");
-  const worn = ["quiet hunger of the"];
-  const d = readDraft(md, lines, { worn });
-  assert.deepEqual([d.title, d.chapter], ["The Lock That Stayed", "Stale Locks"]);
-  const bad = badSentences(d);
-  assert.equal(bad.length, 2);
-  assert.match(
-    repairRequest(bad, lines),
-    /1\. Sentence: It was the quiet[\s\S]*2\. Sentence: The team wept/
-  );
-  const r = applyRepair(
-    d,
-    bad,
-    "1: Something had eaten the night.\n2: The team wept for 41 days.",
-    lines,
-    worn
-  );
-  assert.deepEqual([r.fixed, r.left_out], [1, 1]);
-  const out = renderSection(r.draft, lines);
-  assert.ok(out.startsWith("### The Lock That Stayed\n\n"));
-  assert.ok(out.includes("the lock file was stale (sid: aaaa1111)."));
-  assert.ok(out.includes("Something had eaten the night.") && !out.includes("wept"));
-  assert.ok(!/\[\d\]|CHAPTER/.test(out));
-  assert.equal(applyRepair(d, bad, "", lines).left_out, 2); // no answer: both go
-});
+await check(
+  "a worn phrase goes, a broken sentence is told again from its fact, no fact is told twice",
+  () => {
+    const md = [
+      "CHAPTER: **Stale Locks**",
+      "### The Lock That Stayed",
+      "",
+      "The importer stopped at 512 files because the lock file was stale. [1] It was the quiet hunger of the machine that won. The team wept for 40 days [2]. All were sad for 12 weeks [1].",
+      "",
+      "It finished all 2143 files in one run with lock.mjs [3]."
+    ].join("\n");
+    const worn = ["quiet hunger of the"];
+    const d = readDraft(md, lines, { worn });
+    assert.deepEqual([d.title, d.chapter], ["The Lock That Stayed", "Stale Locks"]);
+    assert.equal(badSentences(d).length, 3);
+    const list = toRepair(d); // not the worn sentence (no fact), not fact 1 (already told)
+    assert.deepEqual(
+      list.map((x) => x.n),
+      [2]
+    );
+    assert.equal(
+      repairRequest(list, lines),
+      "1 fact(s), so 1 sentence(s):\n1: Decided to delete the lock file when its process is gone."
+    );
+    assert.equal(applyRepair(d, list, "1: The team wept for 41 days.", lines, worn).left_out, 3);
+    assert.equal(applyRepair(d, list, "", lines).left_out, 3); // no answer: all go
+    const r = applyRepair(
+      d,
+      list,
+      "1: An agent decided to delete the lock file when its process is gone.",
+      lines,
+      worn
+    );
+    assert.deepEqual([r.fixed, r.left_out], [1, 2]);
+    const out = renderSection(r.draft, lines);
+    assert.ok(out.startsWith("### The Lock That Stayed\n\n"));
+    assert.ok(out.includes("the lock file was stale (sid: aaaa1111)."));
+    assert.ok(out.includes("delete the lock file when its process is gone (sid: bbbb2222)."));
+    assert.ok(!/wept|hunger|sad/.test(out));
+    assert.ok(!/\[\d\]|CHAPTER/.test(out));
+  }
+);
 
 await check("one draft when the gate is happy, a second one only when it is not", async () => {
   const draft = "### T\n\nThe importer stopped at 512 files because the lock file was stale [1].";
@@ -283,6 +325,24 @@ await check("one draft when the gate is happy, a second one only when it is not"
   assert.equal(twice.r.title, "U");
   const kept = await run([["a"], ["a", "b"]], [draft, draft.replace("### T", "### U")]);
   assert.equal(kept.r.title, "T"); // the better one is kept, not the last one
+});
+
+await check("a section without a title gets one; a sermon is not a title", async () => {
+  const run = (title) =>
+    writeFactSection({
+      lines,
+      request: "R",
+      fallback: "lock, file",
+      gate: () => ({ errs: [] }),
+      ask: async (kind) =>
+        kind === "title"
+          ? title
+          : "The importer stopped at 512 files because the lock file was stale [1]."
+    });
+  const named = await run('Title: "The Lock That Stayed."');
+  assert.equal(named.title, "The Lock That Stayed");
+  assert.ok(named.md.startsWith("### The Lock That Stayed\n"));
+  assert.equal((await run("a ".repeat(20))).title, "lock, file");
 });
 
 await check("worn phrases and the repeat rate are counted over sections", () => {

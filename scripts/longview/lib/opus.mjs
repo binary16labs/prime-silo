@@ -17,6 +17,7 @@ import {
   readTrial,
   sectionLines,
   sectionRequest,
+  tellable,
   wornPhrases,
   writeFactSection
 } from "./fact_book.mjs";
@@ -386,7 +387,7 @@ async function writeFromFacts({ part, ch, s, outline, prevTitle, written }) {
     worn,
     fallback: s.title,
     request: sectionRequest({
-      book: `${outline.title}. ${outline.metaphor || ""}`.slice(0, 600),
+      book: outline.title,
       part: `${part.title} (${part.date_span || part.era})`,
       chapter: s.lead ? "" : ch.title,
       lines,
@@ -398,9 +399,12 @@ async function writeFromFacts({ part, ch, s, outline, prevTitle, written }) {
     gate: (md) => sectionGate(md, [], allowed),
     ask: async (kind, user, attempt) => {
       const res = await chat({
-        system: prompt(kind === "draft" ? "vampire_facts" : "vampire_facts_repair"),
+        system:
+          kind === "title"
+            ? "Give this section of a book a short, concrete title: 3 to 8 words that name what happens in it. Answer with the title only."
+            : prompt(kind === "draft" ? "vampire_facts" : "vampire_facts_repair"),
         user,
-        maxTokens: kind === "draft" ? 1700 : 1100,
+        maxTokens: { draft: 2000, repair: 1100, title: 40 }[kind],
         temperature: kind === "draft" ? (attempt ? 0.5 : 0.7) : 0.2
       });
       tokens.prompt += res.prompt_tokens || 0;
@@ -639,7 +643,7 @@ const layers = () => {
     .split("\n")
     .filter(Boolean)
     .map((l) => JSON.parse(l))
-    .filter((f) => known.has(f.sid.slice(0, 8).toLowerCase()));
+    .filter((f) => tellable(f) && known.has(f.sid.slice(0, 8).toLowerCase()));
   const factById = new Map(facts.map((f) => [f.id, f]));
   const factsOf = new Map();
   for (const f of facts) (factsOf.get(f.sid) || factsOf.set(f.sid, []).get(f.sid)).push(f);
@@ -1107,6 +1111,7 @@ export async function runOpus({ interrupted = () => false } = {}) {
               cited_sids: cited,
               allowed_sids: r.allowed.size,
               checks: r.stats,
+              ...(TRIAL ? { raw: r.raw } : {}),
               tokens: r.tokens,
               gate: r.gate,
               model: config.LONGVIEW_MODEL,
