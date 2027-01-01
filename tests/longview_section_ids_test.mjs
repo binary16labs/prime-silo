@@ -90,6 +90,22 @@ await check("a book with a repeated id is not finished, so it is never a seed", 
   fs.rmSync(dir, { recursive: true });
 });
 
+await check("a part that holds only its recap, or a section without an id, is not finished", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "t093-"));
+  fs.mkdirSync(path.join(dir, "sections"));
+  fs.writeFileSync(path.join(dir, "sections", "a.md"), "x");
+  const recap = { n: "R1", recap: true, sections: [sec("a")] };
+  fs.writeFileSync(
+    path.join(dir, "outline.json"),
+    JSON.stringify({ parts: [{ n: 1, chapters: [recap] }] })
+  );
+  assert.equal(hasUnwrittenSections(dir), true);
+  fs.rmSync(dir, { recursive: true });
+  const o = book([sec("p1c1s1"), { title: "no id" }]);
+  repairSectionIds(o);
+  assert.deepEqual(ids(o), ["p1c1s1", "p1c1s2"]);
+});
+
 const part = (n, chapters) => ({ n, title: `P${n}`, era: `ERA-${n}`, chapters });
 const quiet = () => {};
 await check(
@@ -112,6 +128,18 @@ await check(
     ]);
   }
 );
+
+await check("a model call that breaks costs one try, not the run", async () => {
+  const o = { parts: [part(1)] };
+  await planPartChapters(o, {
+    log: quiet,
+    plan: async (p, next, attempt) => {
+      if (!attempt) throw new Error("connection lost");
+      return { chapters: [{ title: "A" }] };
+    }
+  });
+  assert.equal(o.parts[0].chapters[0].title, "A");
+});
 
 await check("a part planned on a later run never takes a used chapter number", async () => {
   const o = {

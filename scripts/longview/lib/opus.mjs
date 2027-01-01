@@ -248,7 +248,7 @@ async function buildOutline(interrupted) {
               ]
             : []),
           `## Chapter numbering starts at ${nextChapter}`,
-          `## Evidence available\n${foundationDigest().slice(0, 2500 - attempt * 800)}`
+          `## Evidence available\n${foundationDigest().slice(0, Math.max(400, 2500 - attempt * 800))}`
         ].join("\n\n"),
         1300,
         "chapters",
@@ -352,7 +352,7 @@ export function repeatedSections(outline) {
   const seen = new Set();
   return allSections(outline).filter(({ s }) => {
     const id = String(s.id).toLowerCase(); // Windows: P1C1S1.md and p1c1s1.md are one file
-    if (seen.has(id)) return true;
+    if (!s.id || seen.has(id)) return true; // no id = no file name
     seen.add(id);
     return false;
   });
@@ -410,7 +410,11 @@ export async function planPartChapters(
     for (let attempt = 0; attempt < attempts && !spec?.chapters?.length; attempt++) {
       if (attempt && interrupted()) return false;
       if (attempt) log(`[opus] chapters for part ${part.n}: try ${attempt + 1} of ${attempts}`);
-      spec = await plan(part, nextChapter, attempt);
+      try {
+        spec = await plan(part, nextChapter, attempt);
+      } catch (e) {
+        log(`[opus] WARN chapters for part ${part.n} failed: ${e.message}`); // T-093: a try, not the run
+      }
     }
     if (spec?.chapters?.length) {
       part.chapters = [
@@ -735,7 +739,8 @@ export function hasUnwrittenSections(dir = opusDir()) {
   try {
     const outline = JSON.parse(fs.readFileSync(path.join(dir, "outline.json"), "utf8"));
     const chapters = outline.parts.flatMap((p) => p.chapters || []);
-    if (!chapters.length || chapters.some((ch) => !ch.sections?.length)) return true;
+    // T-093: a part that holds only its fixed recap has no plan either, so ask unplannedChapters.
+    if (!chapters.length || unplannedChapters(outline).length) return true;
     // T-090: two sections on one file: one of them is in no book. Not finished, so never a seed.
     if (repeatedSections(outline).length) return true;
     return allSections(outline).some(

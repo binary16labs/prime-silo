@@ -85,7 +85,7 @@ for (const era of (opt("--tissue") || "").split(",").filter(Boolean)) {
   weights ||= wordWeights(facts, concepts);
   const t = buildTissue(
     facts.filter((f) => f.era === era),
-    { weights }
+    { weights, concepts }
   );
   files[`tissue-${era}.json`] = JSON.stringify(t, null, 1);
   const hold = t.groups.map((g) => g.hold).sort((a, b) => a - b);

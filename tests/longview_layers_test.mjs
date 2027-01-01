@@ -66,6 +66,14 @@ check("the lines of a card are unchanged, and each now knows its field", () => {
   );
 });
 
+check("a line found in two fields of a card is one fact, from the better field", () => {
+  const same = "Keep the old copies until the new ones are checked";
+  const lines = cardLines(card({ outcomes: [same], decisions: [same] })).filter(
+    (l) => l.text === same
+  );
+  assert.deepEqual(lines, [{ text: same, field: "outcomes" }]);
+});
+
 check("a fact knows its session, date, era, machine, project and that it is only recorded", () => {
   const f = build().find((x) => x.sid === "aaaaaaaa-1" && x.kind === "decision");
   assert.equal(f.date, "2026-04-10");
@@ -100,6 +108,7 @@ check("nothing floats: on the spine once, or on the list with the reason", () =>
   const why = (sid) => facts.find((f) => f.sid === sid).unplaced;
   assert.deepEqual(why("cccccccc-1"), ["no date"]);
   assert.deepEqual(why("bbbbbbbb-1"), ["no project"]);
+  assert.equal(facts.find((f) => f.sid === "bbbbbbbb-1").project, null, '"unknown" is no project');
   assert.deepEqual(
     spine.map((e) => e.era),
     ["ERA-3", "between"]
@@ -143,21 +152,36 @@ const filler = Array.from({ length: 400 }, (_, i) =>
   fact(`x${i}`, `implement the existing feature and update plan number${i} thing${i} part${i}`)
 );
 const junction = [
-  fact("s1", "Create a junction from the worktree to node_modules", "decision", "2026-06-02"),
-  fact("s1", "The junction to node_modules took no time at all", "outcome", "2026-06-02"),
+  fact(
+    "s1",
+    "Create a junction from the worktree to node_modules because copying packages over OneDrive is slow",
+    "decision",
+    "2026-06-02"
+  ),
+  fact(
+    "s1",
+    "The junction to node_modules was ready at once and saved four minutes",
+    "outcome",
+    "2026-06-02"
+  ),
   fact(
     "s2",
-    "Removing the worktree followed the junction and emptied node_modules",
+    "Removing the worktree followed the junction and emptied the shared node_modules folder",
     "failure",
     "2026-07-02"
   ),
   fact(
     "s3",
-    "Delete the junction before the worktree so node_modules stays",
+    "Delete the junction first, so cleaning a worktree leaves node_modules alone",
     "decision",
     "2026-07-09"
   ),
-  fact("s4", "The gate runs in a worktree with a junction to node_modules", "outcome", "2026-08-02")
+  fact(
+    "s4",
+    "The independent gate booted a server from its worktree through a junction to node_modules",
+    "outcome",
+    "2026-08-02"
+  )
 ];
 const all = [...filler, ...junction];
 const tissue = (facts, o = {}) => buildTissue(facts, { weights: wordWeights(facts), ...o });
@@ -203,6 +227,33 @@ check("one session with a whole story is a group of its own; each fact is in one
   assert.equal(s[0].facts.length, 5);
   const ids = t.groups.flatMap((g) => g.facts);
   assert.equal(new Set(ids).size, ids.length);
+});
+
+check("the same decision in other words does not fill a group", () => {
+  const again = [1, 2, 3].map((i) =>
+    fact(
+      `r${i}`,
+      `Create a junction from the worktree to node_modules because copying packages is slow again${i}`,
+      "decision",
+      `2026-06-1${i}`
+    )
+  );
+  const t = tissue([...all, ...again]).groups.find((g) => g.type === "thread");
+  const repeats = t.facts.filter((id) => again.some((f) => f.id === id) || id === junction[0].id);
+  assert.equal(repeats.length, 1);
+});
+
+check("words of the work itself tie nothing, also when a card calls them a concept", () => {
+  const vague = Array.from({ length: 8 }, (_, i) =>
+    fact(
+      `v${i}`,
+      `verification attempt${"abcdefgh"[i]} pending for matter${i}a of item${i}b and spawn`
+    )
+  );
+  const facts = [...filler, ...vague];
+  const concepts = ["verification pending", "spawn"];
+  const run = (o) => buildTissue(facts, { weights: wordWeights(facts, concepts), concepts, ...o });
+  assert.equal(run({ plain: 9 }).groups.length, 0);
 });
 
 check("plans and abilities are not events: they are never in a group", () => {

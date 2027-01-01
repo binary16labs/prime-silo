@@ -41,10 +41,11 @@ export function buildFacts({ cards, inventory, eras, quarantined = new Set(), au
     if (quarantined.has(sid)) continue;
     const e = inv.get(sid) || {};
     const ts = Number(e.timestamp) || null;
-    const project = String(card.project || e.project || "").trim();
+    const named = String(card.project || e.project || "").trim();
+    const project = /^unknown$/i.test(named) ? "" : named; // "unknown" is not a project
     const unplaced = [];
     if (!ts) unplaced.push("no date");
-    if (!project || /^unknown$/i.test(project)) unplaced.push("no project");
+    if (!project) unplaced.push("no project");
     cardLines(card).forEach(({ text, field }, n) =>
       facts.push({
         id: factId(sid, text),
@@ -123,12 +124,20 @@ export const TISSUE = Object.freeze({
   sessions: 2, // a thread joins at least this many different sessions
   perSession: 3, // and takes at most this many facts from one of them
   near: 0.2, // how close a fact must be to the whole group
-  shared: 2, // and how many of the group's own words it must use
-  same: 0.8 // a line with this share of its words in another one says the same thing again
+  shared: 2, // and how many of the group's own words it must use, one of them telling
+  plain: 3, // or this many when none of them is telling
+  same: 0.6 // a line with this share of its words in another one says the same thing again
 });
 
 /** "Work on prime-silo: …" opens hundreds of intents and says nothing about what was done. */
 const said = (f) => f.text.replace(/^work(ed|ing)? on [^:]{1,60}:\s*/i, "");
+
+// Words of the work itself, whatever it is about: 2 of 10 threads in the T-091 check hung on them.
+const WORKFLOW = words(
+  "spawn process pending revision verify verification attempt initial session task agent test check run review update status step plan report"
+);
+/** A file name, an identifier, a ticket or a port; or a word the cards list as a concept. */
+const telling = (w, named) => /[_./\d-]/.test(w) || (named.has(w) && !WORKFLOW.has(w));
 
 /**
  * How much each word ties facts together, learned from ALL facts of the workspace (an era alone is
@@ -142,8 +151,7 @@ export function wordWeights(facts, concepts = []) {
   const out = new Map();
   for (const [w, n] of df) {
     if (n < 2 || n > facts.length * 0.02) continue;
-    const special = /[_./\d-]/.test(w) || named.has(w);
-    out.set(w, Math.log(facts.length / n) * (special ? 2 : 1));
+    out.set(w, Math.log(facts.length / n) * (telling(w, named) ? 2 : 1));
   }
   return out;
 }
@@ -158,6 +166,8 @@ export function wordWeights(facts, concepts = []) {
 export function buildTissue(facts, opts = {}) {
   const o = { ...TISSUE, ...opts };
   const weight = o.weights || wordWeights(facts);
+  const named = new Set((o.concepts || []).flatMap((c) => [...words(c)]));
+  const anchors = new Set([...weight.keys()].filter((w) => telling(w, named)));
   const pool = facts.filter((f) => STORY_KINDS.has(f.kind) && f.ts && f.project);
   const vec = pool.map((f) =>
     unit(new Map([...words(said(f))].filter((w) => weight.has(w)).map((w) => [w, weight.get(w)])))
@@ -228,7 +238,7 @@ export function buildTissue(facts, opts = {}) {
         const own = [...vec[j].keys()].filter(
           (w) => (uses.get(w) || 0) >= Math.min(2, group.length)
         );
-        if (own.length < o.shared) continue;
+        if (own.length < (own.some((w) => anchors.has(w)) ? o.shared : o.plain)) continue;
         const s = dot(centre, vec[j]) + (pool[j].project === pool[seed].project ? 0.05 : 0);
         if (!best || s > best.s || (s === best.s && j < best.j)) best = { j, s };
       }
