@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import {
   anchorsOf,
-  answeredBy,
   buildRelations,
   doing,
   compileSkills,
@@ -177,40 +176,37 @@ const fact = (id, sid, kind, date, text, project = "prime-silo") => ({
   project
 });
 
-await check("a failure is answered only by something that names the same rare thing, later", () => {
-  const fail = fact("f", "s1", "failure", "2026-06-10", "The importer died in lock.mjs");
-  const ids = (...more) => answeredBy([fail, ...more]).map((x) => x.to);
-  assert.deepEqual(ids(fact("o", "s2", "outcome", "2026-06-12", "Fixed lock.mjs with a timer")), [
-    "o"
-  ]);
-  assert.deepEqual(
-    ids(fact("o", "s2", "outcome", "2026-06-02", "Fixed lock.mjs with a timer")),
-    []
-  );
-  assert.deepEqual(
-    ids(fact("o", "s2", "outcome", "2026-09-12", "Fixed lock.mjs with a timer")),
-    []
-  );
-  assert.deepEqual(ids(fact("o", "s2", "next", "2026-06-12", "Fix lock.mjs with a timer")), []);
-  assert.deepEqual(ids(fact("o", "s2", "outcome", "2026-06-12", "Fixed lock.mjs", "memo-ray")), []);
-  assert.deepEqual(ids(fact("o", "s2", "outcome", "2026-06-12", "The importer runs again")), []);
-  const common = Array.from({ length: 9 }, (_, i) =>
-    fact(`c${i}`, `c${i}`, "intent", "2026-06-11", "Look at lock.mjs")
-  );
-  assert.deepEqual(
-    ids(...common, fact("o", "s2", "outcome", "2026-06-12", "Fixed lock.mjs with a timer")),
-    []
-  );
-  const weak = (text) => ids(fact("o", "s2", "outcome", "2026-06-12", text));
-  assert.deepEqual(weak("Confirmed that lock.mjs holds a timer"), [], "a mention is no answer");
-  assert.deepEqual(weak("Added a comment to lock.mjs"), [], "a change that fixes nothing neither");
-  assert.deepEqual(weak("Created lock.mjs and fixed the style"), []);
-  assert.deepEqual(weak("Fixed the clock; read lock.mjs"), [], "something else was fixed");
+await check("names in a fact: files, tickets and long identifiers", () => {
   assert.deepEqual(anchorsOf("see T-093 in lock.mjs and camelCaseName, plain words"), [
     "lock.mjs",
     "T-093",
     "camelCaseName"
   ]);
+});
+
+await check("a broad word alone gives no name (second blind check)", () => {
+  const not = [
+    ["reproducible gate execution", "SK-gates"],
+    ["Synthesizing design migration strategy", "SK-distil"],
+    ["Writing reusable utility modules for core components", "SK-refactor"],
+    ["Adversarial testing of system invariants", "SK-independent"],
+    ["Incremental refactoring of a live dispatch block", "SK-git"],
+    ["careful handling of URL encoding in dynamic inputs", "SK-windows"],
+    ["Executing headless HTTP server with multiple fold inputs", "SK-browser"],
+    ["Dependency resolution via ticket state", "SK-environment"],
+    ["network client writing (http.request)", "SK-network"],
+    ["Reading multiple ticket files for state checks", "SK-tickets"]
+  ];
+  for (const [line, id] of not) assert.ok(!skillsOf(line, skills).includes(id), line);
+  const yes = [
+    ["Knowledge synthesis from multiple sources", "SK-distil"],
+    ["Refining existing guard scripts to cover more edge cases", "SK-gates"],
+    ["Independent verification of a closed contract", "SK-independent"],
+    ["Using network discovery techniques", "SK-network"],
+    ["Modularizing code for reusability", "SK-refactor"],
+    ["Dependency installation into a venv", "SK-environment"]
+  ];
+  for (const [line, id] of yes) assert.deepEqual(skillsOf(line, skills), [id], line);
 });
 
 await check(
@@ -246,7 +242,7 @@ await check("a skill over time is dates, with the moments it came back", () => {
 await check(
   "relations: every one has a strength and a proof; a video is close in time, never a cause",
   () => {
-    const cards = Array.from({ length: 8 }, (_, i) => ({
+    const cards = Array.from({ length: 24 }, (_, i) => ({
       sid: `s${i}`,
       date: "2026-06-10",
       card: {
@@ -275,6 +271,7 @@ await check(
       commits: new Map(),
       ours: () => true,
       moments: [
+        video("s0", "drift detection"),
         video("s1", "building a knowledge graph"),
         video("s2", "what is neo4j"),
         video("s3", "debugging tricks"), // everybody debugs: says nothing
@@ -285,8 +282,8 @@ await check(
     const seen = r.filter((x) => x.rel === "watched_before");
     assert.deepEqual(
       seen.map((x) => [x.to, x.strength]),
-      [["s2", "time"]],
-      "a shared tool is a subject, one broad skill in common (s1) is not"
+      [["s0", "time"]],
+      "a shared concept is a subject; one skill (s1) or one tool (s2) in common is not"
     );
     assert.ok(seen.every((x) => /not a cause/.test(x.proof)));
     assert.ok(r.every((x) => x.proof && ["confirmed", "recorded", "time"].includes(x.strength)));

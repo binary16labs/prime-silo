@@ -247,53 +247,10 @@ export function anchorsOf(text) {
   ];
 }
 
-/**
- * A failure is answered when an outcome or decision of the same project, in the same session or up to
- * `days` later, names the same rare thing and says that it was fixed. Anything less stays open.
- */
-export function answeredBy(facts, { rare = 8, days = 45 } = {}) {
-  const byName = new Map();
-  for (const f of facts)
-    for (const a of anchorsOf(f.text)) (byName.get(a) || byName.set(a, []).get(a)).push(f);
-  const out = [];
-  for (const f of facts) {
-    if (f.kind !== "failure" || !f.ts) continue;
-    const fits = (x, a) =>
-      ["outcome", "decision"].includes(x.kind) &&
-      x.project === f.project &&
-      x.ts &&
-      (x.sid === f.sid || x.ts > f.ts) &&
-      x.ts - f.ts <= days * DAY &&
-      FIXES.test(x.text) &&
-      !/^(?:creat|writ|re-?run)/i.test(x.text) &&
-      saysChanged(x.text, a);
-    const found = new Map();
-    for (const a of anchorsOf(f.text))
-      if (byName.get(a).length <= rare)
-        for (const x of byName.get(a))
-          if (fits(x, a)) (found.get(x) || found.set(x, []).get(x)).push(a);
-    const best = [...found].sort(
-      ([p, a], [q, b]) => b.length - a.length || p.ts - q.ts || p.n - q.n
-    )[0];
-    if (best)
-      out.push({
-        from: f.id,
-        rel: "answered_by",
-        to: best[0].id,
-        strength: "recorded",
-        proof: `both name ${best[1].sort().join(", ")}, and the second says it was fixed`,
-        date: best[0].date
-      });
-  }
-  return out;
-}
-
 const MAKES =
   /\b(?:add|append|author|creat|rewr|wr(?:ite|ote|itten|iting)|updat|fix|correct|chang|edit|modif|extend|replac|refactor|reformat|implement|remov|delet|patch|renam|introduc|import|insert|repoint|wir(?:e|ed)\b|mov(?:e|ed|ing)\b|buil[dt])\w*/gi;
 const LEAVES =
   /\b(?:reads?|reading|reus\w*|us(?:e|es|ed|ing)|existing|confirm\w*|verif\w*|identif\w*|pass(?:es|ed)?|remains?|green|already|instead|without|rather|never|unchanged|untouched|not|no|ran|runs?|execut\w*|mutat\w*|treat|see|per|against|from|tests? for|calls?|propos\w*)\b/i;
-const FIXES =
-  /\b(?:fix\w*|correct(?:ed|s|ing)?|resolv\w*|repair\w*|replac\w*|import\w*|mov(?:e|ed|ing)|now)\b/i;
 /**
  * Does the text say that this file was made or changed? A word of change must stand before the name in
  * the same clause, and between the two nothing that says it was only read, used or checked.
@@ -412,8 +369,8 @@ export function buildRelations({
       ...skillsOf(t, skills)
     ]);
     const both = [...new Set(ideas)].filter((k) => k && mine.has(k) && !broad(k)).sort();
-    // one broad skill in common is no shared subject: a concept or a tool is, or two skills
-    if (both.some((k) => !k.startsWith("SK-")) || both.length > 1)
+    // one skill or one tool in common ("Gemini") is no shared subject: a concept is, or two names
+    if (both.some((k) => k.startsWith("CO-")) || both.length > 1)
       add(
         `V-${m.video_id}`,
         "watched_before",
@@ -423,5 +380,5 @@ export function buildRelations({
         String(m.watched_at).slice(0, 10)
       );
   }
-  return [...out, ...answeredBy(facts), ...confirmedBy(facts, commits, ours)];
+  return [...out, ...confirmedBy(facts, commits, ours)];
 }
