@@ -188,6 +188,41 @@ function backupFile(transcript, agent) {
   };
 }
 
+/**
+ * The time of the newest dated entry in a transcript, or null when that cannot be known for sure: a line
+ * that does not parse, or no dated entry at all. Null is never read as "captured".
+ */
+export function newestEntry(text) {
+  let newest = null;
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    let o;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      return null;
+    }
+    if (!o?.timestamp) continue; // titles and the last prompt carry no date; they are no conversation
+    const t = Date.parse(o.timestamp);
+    if (!Number.isFinite(t)) return null;
+    if (newest === null || t > newest) newest = t;
+  }
+  return newest;
+}
+
+/**
+ * Does the stored copy (made at `copiedAt`) hold the whole session? Yes when the file has not changed since.
+ * A later file date alone proves nothing (T-101, 2027-01-01: a session of August got a new file date on
+ * 23 December, memo-ray rightly skipped it, and the check held C7 for an hour): then the entries decide.
+ */
+export function heldCopy({ copiedAt, mtime, read }) {
+  if (copiedAt + 1000 >= mtime) return { captured: true };
+  const newest = newestEntry(read());
+  return newest !== null && newest <= copiedAt
+    ? { captured: true, by: "entries" }
+    : { captured: false };
+}
+
 // `mtime`/`size` are measured BEFORE the memo-ray sync: the question is "did the sync
 // capture everything written up to the moment close-out began?" A live session keeps
 // writing; comparing against a post-sync stat would always fail it.
@@ -221,7 +256,13 @@ async function closeOne({ agent, transcript, mtime, size }, { synced }) {
       const lm = Number(e.metadata?.lastModifiedAt) || 0;
       const fallback = !lm && !e.metadata?.timestampSource ? Number(e.timestamp) || 0 : 0;
       const last = lm || fallback;
-      r.captured = last + 1000 >= st.mtimeMs;
+      const held = heldCopy({
+        copiedAt: last,
+        mtime: st.mtimeMs,
+        read: () => fs.readFileSync(transcript, "utf8")
+      });
+      r.captured = held.captured;
+      if (held.by) r.captured_by = held.by;
       r.memoray_last = last;
       if (fallback) r.memoray_last_from = "session_timestamp (older memo-ray)";
       if (!r.captured) r.notes.push("memo-ray copy is older than the transcript");
