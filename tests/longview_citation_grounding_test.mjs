@@ -12,6 +12,7 @@ process.env.BENNY_API_KEY = "test-key";
 process.env.LONGVIEW_OPUS_DIR = "iterations/v34";
 process.env.LONGVIEW_BOOK_SEED_DIR = "iterations/v33";
 process.env.LONGVIEW_EDITION_ROLE = "challenger";
+process.env.LONGVIEW_BOOK_METHOD = "ai_vampire_v3_4"; // T-095: V3.5 is the challenger now
 process.env.HOME_CODE_DIR = path.join(tmp, "home_code");
 process.env.LONGVIEW_LLM_RETRIES = "1";
 

@@ -11,6 +11,7 @@ process.env.BENNY_HOME = tmp;
 process.env.LONGVIEW_WORKSPACE = "t080";
 process.env.BENNY_API_KEY = "test-key";
 process.env.LONGVIEW_OPUS_DIR = "iterations/t080";
+process.env.LONGVIEW_BOOK_METHOD = "ai_vampire_v3_3"; // T-095: the last method that drafts from search
 process.env.HOME_CODE_DIR = path.join(tmp, "home_code");
 
 const R = await import("../scripts/longview/lib/retrieve.mjs");

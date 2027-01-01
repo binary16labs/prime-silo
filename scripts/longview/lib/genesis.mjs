@@ -16,7 +16,11 @@ import { BOOK_ERA_METHOD } from "./eras.mjs";
 export const BOOK_GENESIS_METHOD = "ai_vampire_v3_2";
 // T-058: V3.3 = V3.2 + era recaps + interludes (media.mjs owns that change).
 // T-070: V3.4 = V3.3 + citation grounding, so it keeps the eras, the genesis and the media parts.
-export const MEDIA_BOOK_METHODS = new Set(["ai_vampire_v3_3", "ai_vampire_v3_4"]);
+export const MEDIA_BOOK_METHODS = new Set([
+  "ai_vampire_v3_3",
+  "ai_vampire_v3_4",
+  "ai_vampire_v3_5"
+]);
 export const GENESIS_BOOK_METHODS = new Set([BOOK_GENESIS_METHOD, ...MEDIA_BOOK_METHODS]);
 export const ERA_BOOK_METHODS = new Set([BOOK_ERA_METHOD, ...GENESIS_BOOK_METHODS]);
 

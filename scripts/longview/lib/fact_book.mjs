@@ -1,0 +1,510 @@
+// T-095: book method V3.5. Code chooses the facts first, the model writes around them, code checks.
+//
+// Until V3.4 a section was written from search results and its citations were repaired afterwards, so
+// facts were dropped into paragraphs that were about something else. Here a section IS a group of facts
+// that belong together (T-093): the model sees numbered facts and never a session id, every sentence
+// that tells a fact carries its number, and a sentence that says more than its fact is rewritten once
+// or left out. Everything in this file is pure; the model is a function that is handed in.
+import { covered, rewriteProblem, sentences, specifics, words } from "./citation_grounding.mjs";
+
+export const BOOK_FACTS_METHOD = "ai_vampire_v3_5";
+export const PLAN = Object.freeze({
+  sections: 120, // written from facts; the prologue, recaps and interludes come on top
+  thin: 30, // an era with fewer story facts than this has no groups: it goes by date
+  small: 10, // most sections for an era whose groups are few
+  perChapter: 4,
+  sameMatter: 3, // two threads sharing this many of their six main words tell the same matter
+  details: 8 // further lines of the same sessions, as background
+});
+const STORY = new Set(["outcome", "decision", "failure", "intent"]);
+const overlap = (a, b) => a.filter((x) => b.includes(x)).length;
+const byDate = (a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : a.id < b.id ? -1 : 1);
+
+/** How many sections an era gets: what its facts can carry. `eras`: { id: { facts, groups, sessions } }. */
+export function sectionsPerEra(eras, o = PLAN) {
+  const out = {};
+  const big = [];
+  for (const [id, { facts, groups, sessions }] of Object.entries(eras)) {
+    if (!facts) out[id] = 0;
+    else if (facts < o.thin) out[id] = Math.min(3, Math.ceil(facts / 4));
+    else if (groups <= 2 * o.small) out[id] = Math.min(o.small, groups);
+    else big.push([id, groups, sessions]);
+  }
+  const left = o.sections - Object.values(out).reduce((a, n) => a + n, 0);
+  const total = big.reduce((a, [, , n]) => a + n, 0);
+  for (const [id, groups, n] of big) out[id] = Math.min(groups, Math.round((left * n) / total));
+  return out;
+}
+
+/** An era with a handful of facts: every story fact once, in order of time, one to four to a section. */
+export function smallGroups(facts, n) {
+  const list = facts
+    .filter((f) => STORY.has(f.kind))
+    .sort((a, b) =>
+      (a.date || "") < (b.date || "") ? -1 : (a.date || "") > (b.date || "") ? 1 : a.n - b.n
+    );
+  const size = Math.min(4, Math.ceil(list.length / Math.max(1, n)));
+  const out = [];
+  for (let i = 0; i < list.length && out.length < n; i += size) {
+    const part = list.slice(i, i + size);
+    out.push({
+      id: `small-${out.length + 1}`,
+      type: "small",
+      facts: part.map((f) => f.id),
+      sessions: [...new Set(part.map((f) => f.sid))],
+      projects: [...new Set(part.map((f) => f.project).filter(Boolean))],
+      from: part[0].date || "",
+      to: part[part.length - 1].date || "",
+      about: []
+    });
+  }
+  return out;
+}
+
+/**
+ * Which groups an era's sections are written from: [[lead thread, story, thread, story], …].
+ * The era is cut into equal stretches of time, one chapter each. Leads are chosen for holding together
+ * and for sessions the book has not used; a second thread on the same matter waits until nothing else
+ * is left. `musts` are tests a group must pass somewhere in the era (the two-brains story, for one).
+ */
+export function selectTissueForBook(groups, n, { musts = [], used = new Set(), ...opts } = {}) {
+  const o = { ...PLAN, ...opts };
+  const threads = groups.filter((g) => g.type === "thread").sort(byDate);
+  const stories = groups.filter((g) => g.type !== "thread").sort(byDate);
+  const taken = new Set();
+  const leads = [];
+  const fresh = (g) => g.sessions.filter((s) => !used.has(s)).length;
+  const same = (g, list) => list.some((x) => overlap(g.about, x.about) >= o.sameMatter);
+  const take = (g) => {
+    taken.add(g.id);
+    for (const s of g.sessions) used.add(s);
+    return g;
+  };
+  const best = (list, score) => {
+    let top = null;
+    for (const g of list) {
+      if (taken.has(g.id)) continue;
+      const v = score(g);
+      if (!top || v > top.v) top = { g, v };
+    }
+    return top && take(top.g);
+  };
+  const worth = (g) => (g.hold || 0) + 0.3 * fresh(g) - (same(g, leads) ? 2 : 0);
+  const count = Math.max(1, Math.ceil(n / o.perChapter));
+  // too few threads to lead every chapter: all of them, and stories spread over the time between
+  if (threads.length < count) {
+    const pick = threads.slice(0, n).map(take);
+    const room = Math.min(n - pick.length, stories.length);
+    for (let i = 0; i < room; i++)
+      pick.push(take(stories[Math.floor((i * stories.length) / room)]));
+    pick.sort(byDate);
+    const out = [];
+    for (let i = 0; i < pick.length; i += o.perChapter) out.push(pick.slice(i, i + o.perChapter));
+    return out;
+  }
+  const stretch = (i) =>
+    threads.slice(
+      Math.floor((i * threads.length) / count),
+      Math.floor(((i + 1) * threads.length) / count)
+    );
+  const wanted = musts.filter((m) => !threads.concat(stories).every((g) => !m(g)));
+  const chapters = [];
+  for (let i = 0; i < count; i++) {
+    const here = stretch(i);
+    const must = wanted.findIndex((m) => here.some((g) => !taken.has(g.id) && m(g)));
+    const list = must >= 0 ? here.filter(wanted[must]) : here;
+    const lead = best(list, worth) || best(threads, worth);
+    if (!lead) break;
+    if (must >= 0) wanted.splice(must, 1);
+    leads.push(lead);
+    chapters.push([lead]);
+  }
+  const near = (lead) => (g) =>
+    overlap(g.about, lead.about) +
+    0.5 * (overlap(g.projects, lead.projects) > 0) +
+    0.3 * Math.min(3, fresh(g)) -
+    (g.to < lead.from || g.from > lead.to ? 3 : 0);
+  let left = n - chapters.length;
+  // scene, second thread, scene: one round over all chapters at a time, so none is starved
+  for (const kind of ["story", "thread", "story"])
+    for (const c of chapters) {
+      if (left <= 0) break;
+      const lead = c[0];
+      const score = kind === "story" ? near(lead) : (g) => near(lead)(g) - (same(g, leads) ? 4 : 0);
+      const g =
+        best(kind === "story" ? stories : threads, score) ||
+        best([...stories, ...threads], near(lead));
+      if (!g) continue;
+      if (g.type === "thread") leads.push(g);
+      c.push(g);
+      left--;
+    }
+  return chapters;
+}
+
+/** LONGVIEW_BOOK_TRIAL="ERA-4:28,ERA-2:3" → only these eras, with this many sections. Null = the whole book. */
+export function readTrial(text) {
+  const out = {};
+  for (const x of String(text || "")
+    .split(",")
+    .filter((y) => y.trim())) {
+    const m = /^\s*(ERA-\d+)\s*:\s*(\d+)\s*$/.exec(x);
+    if (!m || !+m[2]) throw new Error(`LONGVIEW_BOOK_TRIAL: cannot read "${x.trim()}"`);
+    out[m[1]] = +m[2];
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/**
+ * The plan of the book: the outline's own parts, with every chapter the model used to plan replaced by
+ * groups of facts. Fixed chapters (prologue, recaps, interludes) stay. Same facts, same plan.
+ * layers: { facts: [...], tissue: { "ERA-4": [groups] } }; musts: { "ERA-5": [(text, group) → bool] }.
+ */
+export function factOutline(
+  outline,
+  layers,
+  { trial = null, musts = {}, isFixed = () => false, withIds, ...o } = {}
+) {
+  const factById = new Map(layers.facts.map((f) => [f.id, f]));
+  const of = (era) => layers.facts.filter((f) => f.era === era);
+  const textOf = (g) => g.facts.map((id) => factById.get(id)?.text || "").join(" ");
+  const eras = {};
+  for (const p of outline.parts.filter((x) => x.era)) {
+    const facts = of(p.era);
+    eras[p.era] = {
+      facts: facts.filter((f) => STORY.has(f.kind)).length,
+      groups: (layers.tissue[p.era] || []).length,
+      sessions: new Set(facts.map((f) => f.sid)).size
+    };
+  }
+  const per = trial || sectionsPerEra(eras, { ...PLAN, ...o });
+  const used = new Set();
+  let n = 1;
+  const parts = [];
+  for (const p of outline.parts) {
+    if (!p.era) {
+      if (!trial) parts.push(p);
+      continue;
+    }
+    if (trial && !trial[p.era]) continue;
+    const thin = eras[p.era].facts < (o.thin || PLAN.thin);
+    const groups = thin
+      ? [smallGroups(of(p.era), per[p.era])].filter((c) => c.length)
+      : selectTissueForBook(layers.tissue[p.era] || [], per[p.era], {
+          ...o,
+          used,
+          musts: (musts[p.era] || []).map((m) => (g) => m(textOf(g), g))
+        });
+    const fixed = trial ? [] : (p.chapters || []).filter(isFixed);
+    const chapters = groups.map((c) => {
+      const ch = {
+        n: n++,
+        title: c[0].about.slice(0, 3).join(", ") || p.title,
+        brief: "",
+        from_facts: true
+      };
+      ch.sections = withIds(
+        c.map((g, i) => ({
+          title: g.about.slice(0, 3).join(", ") || p.title,
+          brief: "",
+          kind: g.type,
+          lead: i === 0,
+          group: g.id,
+          facts: g.facts,
+          sessions: g.sessions
+        })),
+        p,
+        ch
+      );
+      return ch;
+    });
+    parts.push({ ...p, forced_chapters: undefined, chapters: [...fixed, ...chapters] });
+  }
+  return { ...outline, parts, method: BOOK_FACTS_METHOD };
+}
+
+const MONTHS =
+  "January February March April May June July August September October November December".split(
+    " "
+  );
+const spoken = (d) => {
+  const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(d || "");
+  return m ? `${+m[3]} ${MONTHS[+m[2] - 1]} ${m[1]}` : "";
+};
+
+/**
+ * The numbered lines a section is written from: the group's facts, then a few more lines of the same
+ * sessions, those nearest to the group. { n, text, sid, head, main }
+ */
+export function sectionLines(group, { factById, factsOf, max = PLAN.details }) {
+  const main = group.facts.map((id) => factById.get(id)).filter(Boolean);
+  const about = words(main.map((f) => f.text).join(" "));
+  const seen = main.map((f) => words(f.text));
+  const repeats = (w) =>
+    seen.some((s) => [...w].filter((x) => s.has(x)).length > 0.6 * Math.min(w.size, s.size));
+  const extra = [];
+  for (const f of group.sessions
+    .flatMap((sid) => factsOf.get(sid) || [])
+    .filter((f) => !group.facts.includes(f.id) && f.text.split(" ").length >= 5)
+    .map((f) => ({ f, w: words(f.text) }))
+    .map((x) => ({
+      ...x,
+      v: [...x.w].filter((y) => about.has(y)).length / Math.sqrt(x.w.size || 1)
+    }))
+    .sort((a, b) => b.v - a.v || a.f.n - b.f.n)) {
+    if (extra.length >= max) break;
+    if (!f.v || repeats(f.w)) continue;
+    seen.push(f.w);
+    extra.push(f.f);
+  }
+  return [...main, ...extra].map((f, i) => ({
+    n: i + 1,
+    sid: f.sid,
+    id: f.id,
+    main: i < main.length,
+    text: f.text.replace(/\s+/g, " ").trim(),
+    head: [spoken(f.date), f.machine, f.project, f.kind].filter(Boolean).join(" · ")
+  }));
+}
+
+/** The request for one section. */
+export function sectionRequest({ book, chapter, part, lines, kind, lead, before, worn = [] }) {
+  const show = (l) => `[${l.n}] ${l.head}: ${l.text}`;
+  const main = lines.filter((l) => l.main);
+  const rest = lines.filter((l) => !l.main);
+  return [
+    `## Book\n${book}`,
+    `## Part\n${part}`,
+    chapter && `## Chapter\n${chapter}`,
+    `## Kind of section\n${
+      kind === "thread"
+        ? "One matter followed over several sessions. Show how it moved from the first fact to the last."
+        : kind === "small"
+          ? "A very early time of which little is recorded. Tell the little there is, and say that it is little."
+          : "One working session told as a scene: what was wanted, what went wrong, what was decided, what came out."
+    }`,
+    `## Facts (tell most of these, and at least one from every session: ${new Set(main.map((l) => l.sid)).size} session(s))\n${main.map(show).join("\n")}`,
+    rest.length &&
+      `## More from the same sessions (use where it helps)\n${rest.map(show).join("\n")}`,
+    before && `## The section before this one was called\n${before}`,
+    worn.length &&
+      `## Phrases this book has used too often (do not use them)\n${worn.map((w) => `- ${w}`).join("\n")}`,
+    lead &&
+      "This section opens the chapter: give the chapter a name too, on a first line `CHAPTER: <name>`."
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+const MARK = /\s*\[(\d+(?:\s*,\s*\d+)*)\]/g;
+const marksIn = (s) => [
+  ...new Set([...s.matchAll(MARK)].flatMap((m) => m[1].split(",").map(Number)))
+];
+const bare = (s) => s.replace(MARK, "").replace(/\s+/g, " ").trim();
+/** A mark after the full stop belongs to the sentence before it. */
+const pullMarks = (p) =>
+  p.replace(
+    /([.!?])((?:\s*\[\d+(?:\s*,\s*\d+)*\])+)(?=\s|$)/g,
+    (_, end, m) => ` ${m.trim()}${end}`
+  );
+const withMarks = (text, marks) =>
+  text.replace(
+    /([.!?]["”)]?)?\s*$/,
+    (_, end) => ` ${marks.map((n) => `[${n}]`).join("")}${end || "."}`
+  );
+const source = (ls) => ls.map((l) => `${l.head} ${l.text}`).join(" ");
+
+/** What is wrong with one sentence, and the numbers it may keep. */
+export function checkSentence(raw, lines, worn = []) {
+  const text = bare(raw);
+  const marks = marksIn(raw);
+  const cited = marks.map((n) => lines.find((l) => l.n === n)).filter(Boolean);
+  const low = text.toLowerCase();
+  const old = worn.find((w) => low.includes(w));
+  if (!marks.length) {
+    // a fact told without its number: give it the number of the line it comes from
+    const fits = lines
+      .map((l) => ({ l, v: covered(text, source([l])) }))
+      .sort((a, b) => b.v - a.v)[0];
+    if (fits && fits.v >= 0.5 && !rewriteProblem(text, source([fits.l]), null))
+      return { text, marks: [fits.l.n] };
+    if (specifics(text).length)
+      return { text, marks: [], why: "a number or file name, and no fact is named" };
+    if (old) return { text, marks: [], why: `uses a worn phrase: "${old}"` };
+    return { text, marks: [] };
+  }
+  if (!cited.length) return { text, marks: [], why: "names a fact that does not exist" };
+  // a number that adds nothing to the sentence is a citation that will not hold
+  const own = cited.filter((l) => cited.length === 1 || covered(text, source([l])) >= 0.15);
+  const use = own.length ? own : cited;
+  const why = rewriteProblem(text, source(use), null);
+  return { text, marks: use.map((l) => l.n), ...(why ? { why } : {}) };
+}
+
+/** Split a draft in title, paragraphs and sentences, each sentence checked. */
+export function readDraft(md, lines, { worn = [], fallback = "" } = {}) {
+  const chapter =
+    /^\s*\**CHAPTER:\**\s*(.+)$/im
+      .exec(md)?.[1]
+      .replace(/[*#"`]/g, "")
+      .trim() || null;
+  const body = md.replace(/^\s*\**CHAPTER:.*$/im, "").trim();
+  const title = (/^#{1,4}\s+(.+)$/m.exec(body)?.[1] || fallback)
+    .replace(/[*"`]|\[\d+\]/g, "")
+    .trim();
+  const paragraphs = body
+    .replace(/^#{1,6}\s.*$/gm, "")
+    .split(/\n\s*\n/)
+    .map((p) => p.replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, "").trim())
+    .filter((p) => p && !/^(```|---|\|)/.test(p))
+    .map((p) => sentences(pullMarks(p)).map((s) => checkSentence(s, lines, worn)));
+  return { title, chapter, paragraphs };
+}
+
+export const badSentences = (draft) => draft.paragraphs.flat().filter((s) => s.why);
+
+/** One request for every sentence that does not hold. */
+export function repairRequest(bad, lines) {
+  return bad
+    .map((s, i) => {
+      const from = s.marks.map((n) => lines.find((l) => l.n === n)).filter(Boolean);
+      return [
+        `${i + 1}. Sentence: ${s.text}`,
+        `   Problem: ${s.why}`,
+        from.length
+          ? `   Fact: ${from.map((l) => `${l.head}: ${l.text}`).join(" / ")}`
+          : "   Fact: none"
+      ].join("\n");
+    })
+    .join("\n\n");
+}
+
+/** Put the answers in place. A sentence that still does not hold is left out. */
+export function applyRepair(draft, bad, answer, lines, worn = []) {
+  const said = new Map();
+  for (const m of String(answer || "").matchAll(/^\s*(\d+)[.:)]\s*(?:Sentence:\s*)?(.+)$/gm))
+    if (!said.has(+m[1])) said.set(+m[1], bare(m[2]).replace(/^"(.*)"$/, "$1"));
+  let fixed = 0;
+  const done = new Map();
+  bad.forEach((s, i) => {
+    const t = said.get(i + 1);
+    if (!t || /^drop\b/i.test(t)) return;
+    const c = checkSentence(s.marks.length ? withMarks(t, s.marks) : t, lines, worn);
+    if (c.why) return;
+    done.set(s, c);
+    fixed++;
+  });
+  const paragraphs = draft.paragraphs
+    .map((p) => p.map((s) => (s.why ? done.get(s) : s)).filter(Boolean))
+    .filter((p) => p.length);
+  return { draft: { ...draft, paragraphs }, fixed, left_out: bad.length - fixed };
+}
+
+/** The finished section: fact numbers become session ids, in the one form the gate reads. */
+export function renderSection(draft, lines) {
+  const sidOf = (n) => lines.find((l) => l.n === n).sid.slice(0, 8);
+  const body = draft.paragraphs.map((p) =>
+    p
+      .map((s) => {
+        const sids = [...new Set(s.marks.map(sidOf))];
+        if (!sids.length) return s.text;
+        return s.text.replace(
+          /([.!?]["”)]?)?\s*$/,
+          (_, end) => ` ${sids.map((x) => `(sid: ${x})`).join(" ")}${end || "."}`
+        );
+      })
+      .join(" ")
+  );
+  return `### ${draft.title}\n\n${body.join("\n\n")}\n`;
+}
+
+const grams = (text, n) => {
+  const w =
+    text
+      .replace(/^#.*$/gm, " ")
+      .replace(/\((?:sid|concept|doc):[^)]*\)/g, " ")
+      .toLowerCase()
+      .match(/[a-z0-9][a-z0-9'’-]*|[.!?]/g) || [];
+  const out = [];
+  for (let i = 0; i + n <= w.length; i++) {
+    const g = w.slice(i, i + n);
+    if (!g.some((x) => /[.!?]/.test(x))) out.push(g.join(" "));
+  }
+  return { out, words: w.filter((x) => !/[.!?]/.test(x)).length };
+};
+
+/** Phrases of four words found in at least `min` sections, the most used first. */
+export function wornPhrases(texts, { n = 4, min = 3, max = 14 } = {}) {
+  const inSections = new Map();
+  for (const t of texts)
+    for (const g of new Set(grams(t, n).out)) inSections.set(g, (inSections.get(g) || 0) + 1);
+  const out = [];
+  for (const [g, c] of [...inSections]
+    .filter(([, c]) => c >= min)
+    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))) {
+    if (out.length >= max) break;
+    if (words(g).size < 1) continue; // "at the end of": ordinary language
+    if (!out.some((x) => overlap(x.split(" "), g.split(" ")) >= n - 1)) out.push(g);
+  }
+  return out;
+}
+
+/** Repeated phrases per 10,000 words: five words in a row that stand in three or more sections. */
+export function repeatRate(texts, { n = 5, min = 3 } = {}) {
+  const count = new Map();
+  let total = 0;
+  const all = texts.map((t) => grams(t, n));
+  for (const { out, words: w } of all) {
+    total += w;
+    for (const g of new Set(out)) count.set(g, (count.get(g) || 0) + 1);
+  }
+  let hits = 0;
+  for (const { out } of all) for (const g of out) if (count.get(g) >= min) hits++;
+  return { hits, words: total, per_10k: total ? +((hits / total) * 1e4).toFixed(1) : 0 };
+}
+
+/**
+ * Write one section: draft, one repair, and a second draft only when the gate fails.
+ * ask(kind, user, attempt) → text. gate(md) → { errs, cites, words }.
+ */
+export async function writeFactSection({ lines, request, gate, ask, worn = [], fallback }) {
+  let best = null;
+  const stats = { drafts: 0, repairs: 0, fixed: 0, left_out: 0 };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const fix = best
+      ? `\n\n## Your previous draft\n${best.raw}\n\n## Write it again with these problems solved\n- ${best.gate.errs.join("\n- ")}`
+      : "";
+    const raw = String(await ask("draft", request + fix, attempt)).trim();
+    stats.drafts++;
+    let draft = readDraft(raw, lines, { worn, fallback });
+    const bad = badSentences(draft);
+    let r = { fixed: 0, left_out: 0 };
+    if (bad.length) {
+      stats.repairs++;
+      r = applyRepair(
+        draft,
+        bad,
+        await ask("repair", repairRequest(bad, lines), attempt),
+        lines,
+        worn
+      );
+      draft = r.draft;
+    }
+    const md = renderSection(draft, lines);
+    const g = gate(md);
+    if (!best || g.errs.length < best.gate.errs.length) best = { raw, md, gate: g, draft, r };
+    if (!g.errs.length) break;
+  }
+  stats.fixed = best.r.fixed;
+  stats.left_out = best.r.left_out;
+  return {
+    md: best.md,
+    gate: best.gate,
+    title: best.draft.title,
+    chapter: best.draft.chapter,
+    facts: [...new Set(best.draft.paragraphs.flat().flatMap((s) => s.marks))].map(
+      (n) => lines.find((l) => l.n === n).id
+    ),
+    stats
+  };
+}

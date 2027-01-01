@@ -22,8 +22,8 @@ export const METHODS = {
     label: "TOGAF EPIC V8.1 SAD (V7 base + eras, machines, section gate repair)"
   },
   book: {
-    id: "ai_vampire_v3_3",
-    label: "The AI Vampire — V3.3 genesis, era records, recaps + interludes"
+    id: "ai_vampire_v3_4",
+    label: "The AI Vampire — V3.4 every citation backed by its session card"
   }
 };
 // Methods a promotion retired: kept so old editions still resolve and a rollback is one line.
@@ -43,6 +43,12 @@ export const RETIRED_METHODS = {
       label: "The AI Vampire — V3 by era",
       retired: "2026-12-27",
       by: "C4 promotion"
+    },
+    {
+      id: "ai_vampire_v3_3",
+      label: "The AI Vampire — V3.3 genesis, era records, recaps + interludes",
+      retired: "2026-12-31",
+      by: "C6 promotion"
     }
   ]
 };
@@ -67,10 +73,13 @@ export const RETIRED_METHODS = {
 // (every cited sentence is backed by a line of the cited card). It starts from the champion's finished
 // sections of the same cycle (LONGVIEW_BOOK_SEED_DIR). There is no SAD challenger: the SAD cites no
 // sessions, so this change has nothing to act on there.
+// T-095 (2027-01-01): V3.4 was promoted with C6. It can only repair a finished V3.3 book, so the C7
+// champion book is the promoted C6 edition itself, not a new run. The C7 challenger is V3.5: the facts
+// are chosen first and each section is written around them, in one pass.
 export const CHALLENGER_METHODS = {
   book: {
-    id: "ai_vampire_v3_4",
-    label: "The AI Vampire — V3.4 every citation backed by its session card (challenger)"
+    id: "ai_vampire_v3_5",
+    label: "The AI Vampire — V3.5 written from groups of facts (challenger)"
   }
 };
 export const ROLES = ["champion", "challenger"];
@@ -147,10 +156,24 @@ export function sadForLookup(role = process.env.LONGVIEW_EDITION_ROLE || "champi
   return sadGenerator(role === "challenger" && !CHALLENGER_METHODS.sad ? "champion" : role);
 }
 
+/**
+ * T-095: LONGVIEW_BOOK_METHOD=<id> runs one book method by name, whatever the role, so an older one can
+ * still be built (V3.4 repairs a V3.3 book, and a rollback needs both). The edition records that id.
+ */
+export function namedBookMethod(id = process.env.LONGVIEW_BOOK_METHOD) {
+  if (!id) return null;
+  const all = [METHODS.book, CHALLENGER_METHODS.book, ...RETIRED_METHODS.book].filter(Boolean);
+  const m = all.find((x) => x.id === id);
+  if (!m) throw new Error(`LONGVIEW_BOOK_METHOD: no book method called ${id}`);
+  return { id: m.id, label: m.label };
+}
+
 export function methodFor(kind, role = "champion") {
   if (!ROLES.includes(role))
     throw new Error(`edition role must be champion|challenger, got ${role}`);
-  const m = role === "challenger" ? CHALLENGER_METHODS[kind] : METHODS[kind];
+  const m =
+    (kind === "book" && namedBookMethod()) ||
+    (role === "challenger" ? CHALLENGER_METHODS[kind] : METHODS[kind]);
   if (!m) throw new Error(`no ${role} method for ${kind}`);
   return m;
 }

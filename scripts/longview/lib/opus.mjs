@@ -11,9 +11,18 @@ import { config, workspaceDir, stateDir } from "./config.mjs";
 import { chat, lastBalancedJson, repairTruncatedJson } from "./llm.mjs";
 import { appendLedger, writeStatus } from "./ledger.mjs";
 import { BOOK_GROUNDED_METHOD, groundSection } from "./citation_grounding.mjs";
+import {
+  BOOK_FACTS_METHOD,
+  factOutline,
+  readTrial,
+  sectionLines,
+  sectionRequest,
+  wornPhrases,
+  writeFactSection
+} from "./fact_book.mjs";
 import { SearchUnavailable, assertSearchWorks, evidenceForWithSources } from "./retrieve.mjs";
 import { buildArcs, arcsForChapter, arcBriefs } from "./arcs.mjs";
-import { CHALLENGER_METHODS, METHODS } from "./edition.mjs";
+import { CHALLENGER_METHODS, METHODS, namedBookMethod } from "./edition.mjs";
 import {
   knownSids,
   shownSids,
@@ -159,7 +168,7 @@ async function buildOutline(interrupted) {
       ? o.parts.filter((p) => p && typeof p === "object" && typeof p.title === "string")
       : [];
   let outline = null;
-  if (GENESIS_MODE && !GROUND_MODE && process.env.LONGVIEW_BOOK_SEED_DIR) {
+  if (GENESIS_MODE && !GROUND_MODE && !FACTS_MODE && process.env.LONGVIEW_BOOK_SEED_DIR) {
     const seeded = seedFromEdition(
       workspaceDir("data_out", ...process.env.LONGVIEW_BOOK_SEED_DIR.split("/")),
       opusDir()
@@ -174,7 +183,9 @@ async function buildOutline(interrupted) {
     // A previous run may have persisted a degenerate outline (stray scalars in
     // parts, or a single salvaged part) — rebuild rather than resume garbage.
     const parts = realParts(outline);
-    if (parts.length >= 3) outline.parts = parts;
+    // (a V3.5 plan is made by code; a trial of one era has one part)
+    if (parts.length >= 3 || (outline.method === BOOK_FACTS_METHOD && parts.length))
+      outline.parts = parts;
     else outline = null;
   } catch {
     /* build it */
@@ -185,14 +196,16 @@ async function buildOutline(interrupted) {
     console.log(`[opus] V3 outline: ${outline.parts.length} era parts (${outline.arc})`);
     fs.writeFileSync(outlinePath, JSON.stringify(outline, null, 2));
   }
-  if (outline && GENESIS_MODE && !outline.parts.some((p) => p.genesis)) {
+  // T-095: a V3.5 plan is complete; adding the prologue or recaps again on a restart would plan anew.
+  const ready = FACTS_MODE && outline?.method === BOOK_FACTS_METHOD;
+  if (outline && !ready && GENESIS_MODE && !outline.parts.some((p) => p.genesis)) {
     outline = withGenesis(outline, estateRec());
     console.log(
       `[opus] V3.2 outline: prologue + ${outline.parts.length - 1} era parts (${outline.arc})`
     );
     fs.writeFileSync(outlinePath, JSON.stringify(outline, null, 2));
   }
-  if (outline && MEDIA_MODE && outline.method !== BOOK_MEDIA_METHOD) {
+  if (outline && !ready && MEDIA_MODE && outline.method !== BOOK_MEDIA_METHOD) {
     outline = withMedia(outline, mediaRec());
     console.log(
       `[opus] V3.3 outline: ${outline.parts.filter((p) => p.era).length} era recaps + ${outline.parts.filter((p) => p.interlude).length} interludes`
@@ -219,6 +232,11 @@ async function buildOutline(interrupted) {
     outline.parts.forEach((p, i) => {
       if (typeof p.n !== "number") p.n = i + 1;
     });
+    fs.writeFileSync(outlinePath, JSON.stringify(outline, null, 2));
+  }
+
+  if (FACTS_MODE && outline.method !== BOOK_FACTS_METHOD) {
+    outline = planFactBook(outline);
     fs.writeFileSync(outlinePath, JSON.stringify(outline, null, 2));
   }
 
@@ -307,6 +325,90 @@ async function buildOutline(interrupted) {
       `[opus] WARN ${still.length} chapter(s) have no sections after ${retries} retr${retries === 1 ? "y" : "ies"}: ${still.map(({ part, ch }) => (ch ? `p${part.n}c${ch.n}` : `p${part.n}`)).join(", ")} — the opus gate will fail`
     );
   return outline;
+}
+
+/**
+ * T-095: the V3.5 plan. With LONGVIEW_BOOK_SEED_DIR the prologue, recaps and interludes of that finished
+ * edition are taken over as they are (they are written from records); without it they are written anew.
+ */
+function planFactBook(outline) {
+  const seedName = process.env.LONGVIEW_BOOK_SEED_DIR;
+  let base = outline;
+  if (seedName && !TRIAL) {
+    const seed = workspaceDir("data_out", ...seedName.split("/"));
+    if (path.resolve(seed).toLowerCase() === path.resolve(opusDir()).toLowerCase())
+      throw new Error("V3.5 must not write into the edition it takes its fixed chapters from");
+    if (hasUnwrittenSections(seed)) throw new Error(`the seed edition ${seedName} is not finished`);
+    base = JSON.parse(fs.readFileSync(path.join(seed, "outline.json"), "utf8"));
+    fs.mkdirSync(opusDir("sections"), { recursive: true });
+    for (const p of base.parts)
+      for (const c of (p.chapters || []).filter((x) => p.genesis || isFixedChapter(x)))
+        for (const s of c.sections || [])
+          for (const ext of [".md", ".meta.json"])
+            if (fs.existsSync(path.join(seed, "sections", s.id + ext)))
+              fs.copyFileSync(
+                path.join(seed, "sections", s.id + ext),
+                opusDir("sections", s.id + ext)
+              );
+  }
+  const plan = factOutline(base, layers(), {
+    trial: TRIAL,
+    isFixed: isFixedChapter,
+    withIds: withSectionIds,
+    // the book must tell of the two agents that share one home (C0 did not)
+    musts: { "ERA-5": [(t) => /dual[- ]?brain/i.test(t), (t) => /home_code/i.test(t)] }
+  });
+  const list = allSections(plan).filter((x) => x.s.facts);
+  appendLedger({
+    phase: "opus",
+    artifact: "fact_plan",
+    ok: list.length > 0,
+    trial: TRIAL,
+    sections: list.length,
+    chapters: new Set(list.map((x) => x.ch.n)).size,
+    sessions: new Set(list.flatMap((x) => x.s.sessions)).size
+  });
+  console.log(
+    `[opus] V3.5 plan: ${list.length} sections from facts${TRIAL ? " (trial)" : ""}, ${new Set(list.flatMap((x) => x.s.sessions)).size} sessions`
+  );
+  return plan;
+}
+
+/** T-095: write one section from its facts. Returns what the section loop records. */
+async function writeFromFacts({ part, ch, s, outline, prevTitle, written }) {
+  const lines = sectionLines(s, layers());
+  if (!lines.length) throw new Error("its facts are gone: rebuild the layers and plan again");
+  const tokens = { prompt: 0, completion: 0 };
+  const allowed = new Set(lines.map((l) => l.sid.slice(0, 8).toLowerCase()));
+  const worn = wornPhrases(written);
+  const out = await writeFactSection({
+    lines,
+    worn,
+    fallback: s.title,
+    request: sectionRequest({
+      book: `${outline.title}. ${outline.metaphor || ""}`.slice(0, 600),
+      part: `${part.title} (${part.date_span || part.era})`,
+      chapter: s.lead ? "" : ch.title,
+      lines,
+      kind: s.kind,
+      lead: s.lead,
+      before: prevTitle,
+      worn
+    }),
+    gate: (md) => sectionGate(md, [], allowed),
+    ask: async (kind, user, attempt) => {
+      const res = await chat({
+        system: prompt(kind === "draft" ? "vampire_facts" : "vampire_facts_repair"),
+        user,
+        maxTokens: kind === "draft" ? 1700 : 1100,
+        temperature: kind === "draft" ? (attempt ? 0.5 : 0.7) : 0.2
+      });
+      tokens.prompt += res.prompt_tokens || 0;
+      tokens.completion += res.completion_tokens || 0;
+      return repairMarkdown(String(res.content || "").trim()).md;
+    }
+  });
+  return { ...out, lines, tokens, allowed };
 }
 
 /**
@@ -514,7 +616,7 @@ const BOOK_ROLE = process.env.LONGVIEW_EDITION_ROLE || "champion";
 export function bookMethodFor(role, methods = METHODS, challengers = CHALLENGER_METHODS) {
   return (role === "challenger" ? challengers.book : methods.book) || null;
 }
-const BOOK_METHOD = bookMethodFor(BOOK_ROLE);
+const BOOK_METHOD = namedBookMethod() || bookMethodFor(BOOK_ROLE);
 const ERA_MODE = ERA_BOOK_METHODS.has((BOOK_METHOD || {}).id);
 // T-056: V3.2 = V3 + genesis prologue + era records (read from the V8.1 SAD's estate record).
 const GENESIS_MODE = GENESIS_BOOK_METHODS.has((BOOK_METHOD || {}).id);
@@ -522,6 +624,33 @@ const GENESIS_MODE = GENESIS_BOOK_METHODS.has((BOOK_METHOD || {}).id);
 const MEDIA_MODE = MEDIA_BOOK_METHODS.has((BOOK_METHOD || {}).id);
 // T-070: V3.4 rewrites the citations of a finished V3.3 book; it never drafts a section itself.
 const GROUND_MODE = (BOOK_METHOD || {}).id === BOOK_GROUNDED_METHOD;
+// T-095: V3.5 writes every section from facts that code chose; only the fixed chapters are as before.
+const FACTS_MODE = (BOOK_METHOD || {}).id === BOOK_FACTS_METHOD;
+const TRIAL = readTrial(process.env.LONGVIEW_BOOK_TRIAL);
+let LAYERS = null;
+const layers = () => {
+  if (LAYERS) return LAYERS;
+  const at = (f) => stateDir("layers", f);
+  if (!fs.existsSync(at("facts.jsonl")))
+    throw new Error("V3.5 book needs the fact layers: run scripts/longview/layers.mjs build first");
+  const known = knownSessionIds(); // a fact of a quarantined session is never told
+  const facts = fs
+    .readFileSync(at("facts.jsonl"), "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => JSON.parse(l))
+    .filter((f) => known.has(f.sid.slice(0, 8).toLowerCase()));
+  const factById = new Map(facts.map((f) => [f.id, f]));
+  const factsOf = new Map();
+  for (const f of facts) (factsOf.get(f.sid) || factsOf.set(f.sid, []).get(f.sid)).push(f);
+  const tissue = {};
+  for (const { era_id: id } of era().eras)
+    if (fs.existsSync(at(`tissue-${id}.json`)))
+      tissue[id] = JSON.parse(fs.readFileSync(at(`tissue-${id}.json`), "utf8")).groups.filter((g) =>
+        g.facts.every((x) => factById.has(x))
+      );
+  return (LAYERS = { facts, factById, factsOf, tissue });
+};
 let MEDIA_REC = null;
 const mediaRec = () => {
   if (MEDIA_REC) return MEDIA_REC;
@@ -734,6 +863,8 @@ function allSections(outline) {
   return list;
 }
 
+const sectionOnDisk = (id) => fs.existsSync(opusDir("sections", `${id}.md`));
+
 /** True unless a complete outline exists and every section in it is already on disk. */
 export function hasUnwrittenSections(dir = opusDir()) {
   try {
@@ -906,11 +1037,15 @@ export async function runOpus({ interrupted = () => false } = {}) {
   if (MEDIA_MODE) mediaRec(); // V3.3 needs the media record: refuse before any GPU call
   if (GROUND_MODE) {
     if (!(await groundBook(interrupted))) return;
-  } else if (hasUnwrittenSections()) await assertSearchWorks(); // T-080: never write blind
+  } else if (FACTS_MODE)
+    layers(); // V3.5 needs the facts: refuse before any GPU call
+  else if (hasUnwrittenSections()) await assertSearchWorks(); // T-080: never write blind
   fs.mkdirSync(opusDir("sections"), { recursive: true });
   const outline = await buildOutline(interrupted);
+  if (FACTS_MODE && allSections(outline).some((x) => !x.s.facts && !sectionOnDisk(x.s.id)))
+    await assertSearchWorks(); // a fixed chapter that was not taken over is still written from search
   // Timeline-walked arcs: the cross-project through-lines every chapter draws on.
-  const arcData = await buildArcs({ interrupted });
+  const arcData = FACTS_MODE ? { arcs: [] } : await buildArcs({ interrupted });
   const chapterArcs = new Map(); // ch.n → arcs[]
   for (const part of outline.parts || [])
     for (const ch of part.chapters || [])
@@ -939,6 +1074,86 @@ export async function runOpus({ interrupted = () => false } = {}) {
     }
     if (interrupted()) break;
     const started = Date.now();
+    if (s.facts) {
+      try {
+        const at = sections.findIndex((x) => x.s.id === s.id);
+        const r = await writeFromFacts({
+          part,
+          ch,
+          s,
+          outline,
+          prevTitle: at > 0 && sections[at - 1].part === part ? sections[at - 1].s.title : "",
+          written: sections
+            .filter((x) => x.s.facts)
+            .map((x) => readIf(opusDir("sections", `${x.s.id}.md`), 20000))
+            .filter(Boolean)
+        });
+        s.title = r.title;
+        if (s.lead) ch.title = r.chapter || r.title;
+        const cited = checkCitations(r.md, r.allowed).valid;
+        const ok = r.gate.errs.length === 0;
+        // the record first: a text on disk counts as done, so it must never stand without its record
+        fs.writeFileSync(
+          opusDir("sections", `${s.id}.meta.json`),
+          JSON.stringify(
+            {
+              id: s.id,
+              method: BOOK_FACTS_METHOD,
+              title: s.title,
+              chapter: s.lead ? ch.title : undefined,
+              group: s.group,
+              evidence_sources: r.lines.map((l) => ({ source: l.sid, fact: l.id, main: l.main })),
+              facts_told: r.facts,
+              cited_sids: cited,
+              allowed_sids: r.allowed.size,
+              checks: r.stats,
+              tokens: r.tokens,
+              gate: r.gate,
+              model: config.LONGVIEW_MODEL,
+              ts: new Date().toISOString()
+            },
+            null,
+            2
+          )
+        );
+        fs.writeFileSync(file, r.md);
+        fs.writeFileSync(opusDir("outline.json"), JSON.stringify(outline, null, 2));
+        if (ok) done++;
+        else failed++;
+        appendLedger({
+          phase: "opus",
+          artifact: `section:${s.id}`,
+          ms: Date.now() - started,
+          prompt_tokens: r.tokens.prompt,
+          completion_tokens: r.tokens.completion,
+          words: r.gate.words,
+          citations: r.gate.cites,
+          checks: r.stats,
+          ok,
+          ...(ok ? {} : { gate_errors: r.gate.errs })
+        });
+        console.log(
+          `[opus] ${s.id} ${ok ? "ok" : "GATE-FAIL (kept best draft)"} (${done}/${sections.length}, ${((Date.now() - started) / 1000).toFixed(0)}s, ${r.gate.words} words, ${r.gate.cites} cites of ${cited.length} sessions, ${r.stats.fixed} sentences fixed, ${r.stats.left_out} left out)`
+        );
+      } catch (e) {
+        failed++;
+        appendLedger({
+          phase: "opus",
+          artifact: `section:${s.id}`,
+          ok: false,
+          error: String(e.message)
+        });
+        console.log(`[opus] ${s.id} FAILED — ${e.message} (rerun resumes here)`);
+      }
+      writeStatus({
+        phase: "opus",
+        opus_sections_done: done,
+        opus_sections_total: sections.length,
+        opus_failed: failed,
+        current_section: s.id
+      });
+      continue;
+    }
     const arcList = chapterArcs.get(ch.n) || [];
     const arcSids = [...new Set(arcList.flatMap((a) => a.sids || []))];
     try {
