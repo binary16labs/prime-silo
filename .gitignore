@@ -75,3 +75,6 @@ scratch/
 # longview transient spawn files (memory gate / graph mover)
 scripts/longview/.gate_*.json
 scripts/longview/.mover_*.json
+
+# T-092: session transcripts collected from other machines. Private; they were public until 2027-01-01.
+coordination/estate/staging/

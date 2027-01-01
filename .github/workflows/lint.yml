@@ -32,6 +32,8 @@ jobs:
         run: npx prettier --check .
       - name: Proxy / scope unit tests
         run: npm run test:proxy
+      - name: No session transcripts in the repository
+        run: node tests/no_transcripts_tracked_test.mjs
 
   python:
     name: Python (Ruff + Black)
