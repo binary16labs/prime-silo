@@ -381,6 +381,8 @@ const withMarks = (text, marks) =>
   );
 const source = (ls) => ls.map((l) => `${l.head} ${l.text}`).join(" ");
 
+const WE = /\b(?:[Ww]e|[Oo]urs?|us|[Mm]y)\b|\bI (?=[a-z])/;
+
 /** What is wrong with one sentence, and the numbers it may keep. */
 export function checkSentence(raw, lines, worn = []) {
   const text = bare(raw);
@@ -388,6 +390,9 @@ export function checkSentence(raw, lines, worn = []) {
   const cited = marks.map((n) => lines.find((l) => l.n === n)).filter(Boolean);
   const low = text.toLowerCase();
   const old = worn.find((w) => low.includes(w));
+  // some cards were written by an agent that says "we"; the book is told from outside
+  if (WE.test(text.replace(/`[^`]*`|"[^"]*"|“[^”]*”/g, "")))
+    return { text, marks: cited.map((l) => l.n), why: 'says "we" or "I"' };
   if (!marks.length) {
     // a fact told without its number: give it the number of the line it comes from
     const fits = lines
@@ -538,13 +543,55 @@ export function repeatRate(texts, { n = 5, min = 3 } = {}) {
   return { hits, words: total, per_10k: total ? +((hits / total) * 1e4).toFixed(1) : 0 };
 }
 
+const SHORT_WORDS = 560; // the gate refuses below 400; the aim is 650
+
+/** Paragraphs the model wrote to be put in, each under a line "AFTER n:". Checked like all others. */
+export function readInserts(answer, lines, worn = []) {
+  const parts = String(answer || "").split(/^\W*AFTER\s+(\d+)\W*$/im);
+  const out = [];
+  for (let i = 1; i < parts.length; i += 2) {
+    const { paragraphs } = readDraft(parts[i + 1], lines, { worn });
+    for (const p of paragraphs) out.push({ after: +parts[i], p });
+  }
+  return out;
+}
+
+const numbered = (draft) =>
+  draft.paragraphs.map((p, i) => `(${i + 1}) ${p.map((s) => s.text).join(" ")}`).join("\n\n");
+const untold = (draft, lines) => {
+  const told = new Set(draft.paragraphs.flat().flatMap((s) => s.marks));
+  return lines.filter((l) => !told.has(l.n));
+};
+
+/** What the model gets to add to a section that is there but short, or that lacks the book's picture. */
+export function addRequest(draft, lines, kind) {
+  const facts = kind === "more" ? untold(draft, lines) : [];
+  return [
+    `## The section: ${draft.title}\n${numbered(draft)}`,
+    facts.length && `## Facts not told yet\n${facts.map((l) => `[${l.n}] ${l.text}`).join("\n")}`
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** Put the new paragraphs in, in their own order; one without a proven fact only fills, and stays out. */
+export function insertParagraphs(draft, inserts) {
+  const n = draft.paragraphs.length;
+  const paragraphs = [];
+  for (let i = 0; i <= n; i++) {
+    if (i) paragraphs.push(draft.paragraphs[i - 1]);
+    for (const x of inserts) if (Math.min(Math.max(x.after, 1), n) === i) paragraphs.push(x.p);
+  }
+  return { ...draft, paragraphs };
+}
+
 /**
  * Write one section: draft, one repair, and a second draft only when the gate fails.
  * ask(kind, user, attempt) → text. gate(md) → { errs, cites, words }.
  */
 export async function writeFactSection({ lines, request, gate, ask, worn = [], fallback }) {
   let best = null;
-  const stats = { drafts: 0, repairs: 0, fixed: 0, left_out: 0 };
+  const stats = { drafts: 0, repairs: 0, added: 0, fixed: 0, left_out: 0 };
   for (let attempt = 0; attempt < 2; attempt++) {
     const fix = best
       ? `\n\n## Your previous draft\n${best.raw}\n\n## Write it again with these problems solved\n- ${best.gate.errs.join("\n- ")}`
@@ -560,8 +607,51 @@ export async function writeFactSection({ lines, request, gate, ask, worn = [], f
     }
     const r = applyRepair(draft, list, answer, lines, worn);
     draft = r.draft;
-    const md = renderSection(draft, lines);
-    const g = gate(md);
+    let md = renderSection(draft, lines);
+    let g = gate(md);
+    // The checks take sentences out, so a good draft can end up short. Writing it all again gave the
+    // same length (12 of 21 sections of the first trial); what helps is telling the facts it left out.
+    if (g.words < SHORT_WORDS && draft.paragraphs.length && untold(draft, lines).length > 1) {
+      const more = readInserts(
+        await ask("more", addRequest(draft, lines, "more"), attempt),
+        lines,
+        worn
+      );
+      const told = new Set(draft.paragraphs.flat().flatMap((s) => s.marks));
+      for (const x of more) {
+        x.p = x.p.filter((s) => s.why || !s.marks.length || s.marks.some((m) => !told.has(m)));
+        x.p.forEach((s) => s.why || s.marks.forEach((m) => told.add(m)));
+      }
+      const extra = { ...draft, paragraphs: more.map((x) => x.p) };
+      // a fact the section tells already needs no second sentence
+      const fix = toRepair(extra).filter((x) => !told.has(x.n));
+      const said = fix.length ? await ask("repair", repairRequest(fix, lines), attempt) : "";
+      const ok = more
+        .map((x) => ({
+          after: x.after,
+          ...applyRepair({ ...extra, paragraphs: [x.p] }, fix, said, lines, worn)
+        }))
+        .filter((x) => x.draft.paragraphs[0]?.some((s) => s.marks.length))
+        .map((x) => ({ after: x.after, p: x.draft.paragraphs[0] }));
+      stats.added += ok.length;
+      draft = insertParagraphs(draft, ok);
+      md = renderSection(draft, lines);
+      g = gate(md);
+    }
+    if (g.errs.some((e) => /vampire/i.test(e)) && draft.paragraphs.length) {
+      const [x] = readInserts(
+        await ask("theme", addRequest(draft, lines, "theme"), attempt),
+        lines,
+        worn
+      );
+      const p = x?.p.filter((s) => !s.why && !s.marks.length) || [];
+      if (p.some((s) => /vampir/i.test(s.text))) {
+        stats.added++;
+        draft = insertParagraphs(draft, [{ after: x.after, p }]);
+        md = renderSection(draft, lines);
+        g = gate(md);
+      }
+    }
     if (!best || g.errs.length < best.gate.errs.length) best = { raw, md, gate: g, draft, r };
     if (!g.errs.length) break;
   }

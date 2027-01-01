@@ -7,7 +7,7 @@ How to use the facts:
 - First decide what the facts are about together. Tell that one story, in order of time. Leave out a fact that does not fit it, but tell at least five different ones when there are five.
 - Every sentence that tells what happened ends with the number of its fact, like this [3]. One sentence, one fact. Use two numbers only when the sentence really joins two facts.
 - Such a sentence says what the fact says and nothing more, in your own words. Keep names, numbers and file names exactly. Add no cause, no result, no feeling, no dialogue.
-- Give the sentences people: "the engineer", "an agent", "the script". Not "it was decided that".
+- Give the sentences people: "the engineer", "an agent", "the script". Never "we" or "I". Not "it was decided that".
 - A date belongs in the text once or twice, where time jumps. Never begin two sentences with a date.
 - Around the facts, write sentences of your own that carry the reader: what was at stake, what the difficulty is in plain terms, why an engineer should care. About as many of these as fact sentences. They have no number, and no names, dates, figures or file names.
 

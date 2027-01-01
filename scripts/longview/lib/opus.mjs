@@ -405,10 +405,10 @@ async function writeFromFacts({ part, ch, s, outline, prevTitle, written }) {
         system:
           kind === "title"
             ? "Give this section of a book a short, concrete title: 3 to 8 words that name what happens in it. Answer with the title only."
-            : prompt(kind === "draft" ? "vampire_facts" : "vampire_facts_repair"),
+            : prompt(kind === "draft" ? "vampire_facts" : `vampire_facts_${kind}`),
         user,
-        maxTokens: { draft: 2000, repair: 1100, title: 40 }[kind],
-        temperature: kind === "draft" ? (attempt ? 0.5 : 0.7) : 0.2
+        maxTokens: { draft: 2000, repair: 1100, more: 900, theme: 220, title: 40 }[kind],
+        temperature: { draft: attempt ? 0.5 : 0.7, more: 0.5, theme: 0.5 }[kind] ?? 0.2
       });
       tokens.prompt += res.prompt_tokens || 0;
       tokens.completion += res.completion_tokens || 0;
@@ -1141,7 +1141,7 @@ export async function runOpus({ interrupted = () => false } = {}) {
           ...(ok ? {} : { gate_errors: r.gate.errs })
         });
         console.log(
-          `[opus] ${s.id} ${ok ? "ok" : "GATE-FAIL (kept best draft)"} (${done}/${sections.length}, ${((Date.now() - started) / 1000).toFixed(0)}s, ${r.gate.words} words, ${r.gate.cites} cites of ${cited.length} sessions, ${r.stats.fixed} sentences fixed, ${r.stats.left_out} left out)`
+          `[opus] ${s.id} ${ok ? "ok" : "GATE-FAIL (kept best draft)"} (${done}/${sections.length}, ${((Date.now() - started) / 1000).toFixed(0)}s, ${r.gate.words} words, ${r.gate.cites} cites of ${cited.length} sessions, ${r.stats.fixed} sentences fixed, ${r.stats.added} added, ${r.stats.left_out} left out)`
         );
       } catch (e) {
         failed++;

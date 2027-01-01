@@ -326,7 +326,7 @@ await check("one draft when the gate is happy, a second one only when it is not"
       lines,
       request: "R",
       fallback: "F",
-      gate: () => ({ errs: gates[i++], cites: 1, words: 9 }),
+      gate: () => ({ errs: gates[i++], cites: 1, words: 600 }),
       ask: async (kind, user) => {
         asked.push([kind, user]);
         return answers.shift();
@@ -346,6 +346,71 @@ await check("one draft when the gate is happy, a second one only when it is not"
   assert.equal(twice.r.title, "U");
   const kept = await run([["a"], ["a", "b"]], [draft, draft.replace("### T", "### U")]);
   assert.equal(kept.r.title, "T"); // the better one is kept, not the last one
+});
+
+await check("a short section gets what it left out, and the picture when it lacks it", async () => {
+  const asked = [];
+  const say = {
+    draft:
+      "### T\n\nThe importer stopped at 512 files because the lock file was stale [1].\n\nA lock is a promise that somebody is still working.",
+    more: [
+      "AFTER 1:",
+      "We cried for 99 days [2]. A rule only helps when it is applied by a machine.",
+      "",
+      "AFTER 9:",
+      "The importer finished all 2143 files in one run with lock.mjs [3].",
+      "",
+      "AFTER 2:",
+      "Every engineer knows this kind of afternoon. It is long.",
+      "",
+      "AFTER 2:",
+      "The importer stopped at 512 files because the lock file was stale [1]."
+    ].join("\n"),
+    repair: "1: An agent decided to delete the lock file when its process is gone.",
+    theme: "AFTER 1:\nThe vampire fed on the hours nobody counted. It drained 77 people."
+  };
+  const r = await writeFactSection({
+    lines,
+    request: "R",
+    fallback: "F",
+    gate: (md) => ({
+      errs: /vampire/.test(md) ? [] : ["tie this episode to the AI Vampire theme"],
+      words: md.split(/\s+/).length
+    }),
+    ask: async (kind, user) => {
+      asked.push([kind, user]);
+      return say[kind];
+    }
+  });
+  assert.deepEqual(
+    asked.map((x) => x[0]),
+    ["draft", "more", "repair", "theme"]
+  ); // no second draft
+  assert.ok(asked[1][1].includes("(2) A lock is a promise") && !asked[1][1].includes("[1]"));
+  assert.ok(!asked[3][1].includes("Facts not told yet"));
+  const p = r.md.trim().split("\n\n").slice(1);
+  assert.deepEqual(
+    p.map((x) => x.split(" ").slice(0, 3).join(" ")),
+    [
+      "The importer stopped",
+      "The vampire fed",
+      "An agent decided",
+      "A lock is",
+      "The importer finished"
+    ]
+  );
+  assert.ok(!/cried|77|afternoon/.test(r.md)); // unproven, or only filling
+  assert.deepEqual([r.facts.sort(), r.stats.added], [["a", "b", "c"], 3]);
+});
+
+await check("the book is told from outside", () => {
+  const why = (s) => checkSentence(s, lines).why;
+  assert.match(
+    why("We found that the importer stopped at 512 files over a stale lock file [1]."),
+    /we/
+  );
+  assert.match(why("Our patience with such a lock is short."), /we/);
+  assert.equal(why('The script printed "we are done" and nobody read it.'), undefined);
 });
 
 await check("a section without a title gets one; a sermon is not a title", async () => {
