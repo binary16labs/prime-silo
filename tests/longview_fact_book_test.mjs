@@ -130,6 +130,8 @@ await check("a story is worth more than a list of files that share words", () =>
     about: ["lock"]
   };
   assert.ok(storyValue(tale) > storyValue(files) + 2);
+  const calm = { ...tale, kinds: ["intent", "decision", "outcome"] }; // as many kinds, nothing went wrong
+  assert.ok(storyValue(tale) > storyValue(calm));
   const scene = { ...tale, type: "session" };
   assert.ok(storyValue({ ...scene, rich: 20 }) > storyValue({ ...scene, rich: 6 }) + 1);
 });
@@ -178,7 +180,7 @@ const facts = [
   {
     id: "d",
     sid: "bbbb2222xx",
-    kind: "capability",
+    kind: "outcome",
     n: 3,
     text: "Checks whether the process behind a lock file is alive.",
     date: "2026-08-16",
@@ -188,7 +190,7 @@ const facts = [
   {
     id: "e",
     sid: "bbbb2222xx",
-    kind: "capability",
+    kind: "outcome",
     n: 4,
     text: "Paints the garden fence green every single spring morning.",
     date: "2026-08-16",
@@ -196,6 +198,13 @@ const facts = [
     project: "silo"
   }
 ];
+facts.push({
+  ...facts[3],
+  id: "plan",
+  kind: "next",
+  n: 5,
+  text: "Add a check that stops the process behind a lock file." // a plan, not an event
+});
 const ctx = { factById: new Map(facts.map((f) => [f.id, f])), factsOf: new Map() };
 for (const f of facts) (ctx.factsOf.get(f.sid) || ctx.factsOf.set(f.sid, []).get(f.sid)).push(f);
 const lines = sectionLines({ facts: ["a", "b", "c"], sessions: ["aaaa1111xx", "bbbb2222xx"] }, ctx);
@@ -229,6 +238,10 @@ await check("a sentence may say only what its fact says", () => {
   );
   assert.deepEqual([ok.why, ok.marks], [undefined, [1]]);
   const why = (s) => checkSentence(s, lines).why;
+  assert.equal(
+    why("On August 14th the importer stopped at 512 files over a stale lock file [1]."),
+    undefined
+  );
   assert.match(why("The importer stopped at 900 files over a stale lock file [1]."), /number/);
   assert.match(
     why("The importer stopped at 512 files and Docker had a stale lock file [1]."),

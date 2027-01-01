@@ -33,7 +33,7 @@ export function sectionsPerEra(eras, o = PLAN) {
   for (const [id, { facts, groups, sessions }] of Object.entries(eras)) {
     if (!facts) out[id] = 0;
     else if (facts < o.thin)
-      out[id] = Math.min(3, Math.floor(facts / 3)); // one or two facts: the recap tells them
+      out[id] = Math.min(3, Math.floor(facts / 4)); // one or two facts: the recap tells them
     else if (groups <= 2 * o.small) out[id] = Math.min(o.small, groups);
     else big.push([id, groups, sessions]);
   }
@@ -80,7 +80,7 @@ export function storyValue(g) {
     4 * (g.hold || 0) +
     0.6 * kinds.size +
     (kinds.has("failure") ? 0.8 : 0) +
-    // a scene has one session to live on: below some 20 facts it gets thin (238 words in the trial)
+    // a scene has one session to live on: with few facts it gets thin (238 words in the trial)
     (g.type === "session" ? Math.min(2, (g.rich || 0) / 10) : 0) -
     0.4 * Math.max(0, (g.projects || []).length - 1) -
     Math.min(1.5, days / 40) -
@@ -196,7 +196,8 @@ export function factOutline(
 ) {
   const factById = new Map(layers.facts.map((f) => [f.id, f]));
   const perSession = new Map();
-  for (const f of layers.facts) perSession.set(f.sid, (perSession.get(f.sid) || 0) + 1);
+  for (const f of layers.facts.filter((x) => STORY.has(x.kind)))
+    perSession.set(f.sid, (perSession.get(f.sid) || 0) + 1);
   const of = (era) => layers.facts.filter((f) => f.era === era);
   const textOf = (g) => g.facts.map((id) => factById.get(id)?.text || "").join(" ");
   const eras = {};
@@ -287,7 +288,10 @@ export function sectionLines(
   const extra = [];
   for (const f of group.sessions
     .flatMap((sid) => factsOf.get(sid) || [])
-    .filter((f) => !group.facts.includes(f.id) && f.text.split(" ").length >= 5)
+    // only what happened: a plan ("next", "open") was told as done in the first trial section
+    .filter(
+      (f) => STORY.has(f.kind) && !group.facts.includes(f.id) && f.text.split(" ").length >= 5
+    )
     .map((f) => ({ f, w: words(f.text) }))
     .map((x) => ({
       ...x,
