@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as _dt
+import hashlib
 import json
 import os
 import re
@@ -492,6 +493,26 @@ def revise_tail(draft: str, words: int, word_floor: int) -> str:
             + draft.strip()[:6000] + "\n\nREVISION RULES:" + grow)
 
 
+# T-094: when set, the evidence behind every written section is saved here, so a blind check can hold
+# a claim against what the model was actually shown. The document itself does not change.
+EVIDENCE_DIR: Path | None = None
+
+
+def save_evidence(ch: dict, leaf: dict, labels: list, shown: str) -> None:
+    if EVIDENCE_DIR is None:
+        return
+    key = f"{ch['id']}::{leaf['title']}"
+    slug = re.sub(r"[^a-z0-9]+", "-", key.lower()).strip("-")[:70]
+    name = f"{slug}-{hashlib.sha256(key.encode('utf-8')).hexdigest()[:8]}.json"
+    try:
+        EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
+        (EVIDENCE_DIR / name).write_text(json.dumps(
+            {"section": key, "at": _dt.datetime.now().isoformat(), "goal": leaf.get("goal"),
+             "labels": labels, "evidence": shown}, indent=1, ensure_ascii=False), encoding="utf-8")
+    except OSError as e:  # the SAD is worth more than its evidence file
+        print(f"[evidence] not saved for {key[:60]}: {e}", flush=True)
+
+
 def write_leaf_v5(ch: dict, leaf: dict, ev: dict, rob: dict, word_floor: int,
                   query_runner=None, strict_labels: bool = False) -> tuple[str, dict, str]:
     """Returns (markdown, gate, diagram_md).
@@ -566,6 +587,7 @@ def write_leaf_v5(ch: dict, leaf: dict, ev: dict, rob: dict, word_floor: int,
         "- Markdown. Start directly with the prose. Do NOT repeat the sub-section title as a heading. "
         "Do NOT write mermaid or code fences — diagrams are added separately."
     )
+    save_evidence(ch, leaf, labels, "\n".join(ev_texts)[:7000])
     txt = v3.llm(prompt, max_tokens=1800)
     txt = _strip_echoed_heading(unwrap_prose(txt), leaf["title"])
 

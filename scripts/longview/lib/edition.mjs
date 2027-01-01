@@ -9,6 +9,7 @@
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
+import { sha12, shortName } from "./sad_short.mjs";
 
 // T-052 (2026-12-23): the owner promoted the book challenger (edition 2026-12-22-vampire-v3.1,
 // method ai_vampire_v3) — record: <ws>/longview/cycles/C2.promotion.json, rollback = ai_vampire_v2.
@@ -263,6 +264,21 @@ export function foldEditionManifest(prev, built, produced) {
 }
 
 /**
+ * T-094: the short SAD goes along only when it was made from THIS full SAD (it names the hash of its
+ * source). An older one is left behind: two SADs of different runs in one edition would disagree.
+ */
+export function copyShortSad(dataOut, editionDir, base) {
+  const full = path.join(dataOut, `${base}.md`);
+  const short = path.join(dataOut, `${shortName(base)}.md`);
+  if (!fs.existsSync(full) || !fs.existsSync(short)) return false;
+  if (!fs.readFileSync(short, "utf8").includes(`\`${sha12(fs.readFileSync(full, "utf8"))}\``))
+    return false;
+  for (const f of [short, short.replace(/\.md$/, ".pdf")])
+    if (fs.existsSync(f)) fs.copyFileSync(f, path.join(editionDir, path.basename(f)));
+  return true;
+}
+
+/**
  * IO: copy this run's SAD into the edition folder (the SAD generator writes a fixed
  * name in data_out and would otherwise be overwritten next run), write MANIFEST.json,
  * and point data_out/LATEST.json at it. Returns the manifest.
@@ -284,6 +300,7 @@ export function writeEdition({
       const src = path.join(dataOut, `${sadGenerator(role).base}.${ext}`);
       if (fs.existsSync(src)) fs.copyFileSync(src, path.join(editionDir, path.basename(src)));
     }
+  if (produced.includes("sad")) copyShortSad(dataOut, editionDir, sadGenerator(role).base);
   const cardMeta = new Map();
   for (const i of inventory) {
     const m = path.join(cardsDir, `${i.id}.meta.json`);

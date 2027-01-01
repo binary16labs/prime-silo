@@ -471,6 +471,7 @@ def main() -> int:
             g["diagrams"] = g["_object_arch"]
 
     state = json.loads(state_path.read_text(encoding="utf-8")) if (args.resume and state_path.exists()) else {"sections": {}}
+    v5.EVIDENCE_DIR = out.parent / "togaf_epic_evidence" / "sections"  # T-094: what each text was written from
     gates, bibliography, chapters_md = [], set(), []
     written = 0
 

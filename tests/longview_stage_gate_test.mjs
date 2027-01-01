@@ -64,7 +64,10 @@ assert.equal(g.verdict, "pass", "this run's ok passes");
 assert.equal(g.contract, "outputs");
 
 // ── 3. SAD contract. ──
-const sadOk = [{ ts: at(100), phase: "sad", flow: "togaf_epic_v7", exit: 0 }];
+const sadOk = [
+  { ts: at(100), phase: "sad", flow: "togaf_epic_v7", exit: 0 },
+  { ts: at(101), phase: "sad", artifact: "short", ok: true } // T-094
+];
 assert.equal(run("sad", sadOk, { "S.md": fresh, "S.pdf": fresh }).verdict, "pass");
 g = run("sad", sadOk, { "S.md": fresh, "S.pdf": stale });
 assert.equal(g.verdict, "fail", "a PDF left over from an earlier run is stale");

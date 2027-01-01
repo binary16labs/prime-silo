@@ -3,6 +3,7 @@
     python runtime/tests/test_togaf_epic_v8_repair.py      (from the repo root)
 """
 
+import json
 import sys
 from pathlib import Path
 
@@ -150,3 +151,29 @@ def test_t061_unwrap_prose_drops_only_the_outer_markdown_wrapper():
     assert unwrap_prose("\n```md\n" + body + "\n```") == body
     assert unwrap_prose(body) == body  # nothing to unwrap
     assert unwrap_prose("```python\nx = 1\n```") == "```python\nx = 1\n```"  # real code stays
+
+
+def test_t094_evidence_of_every_written_section_is_saved(tmp_path, monkeypatch):
+    ch = {"id": "estate", "title": "The Estate", "evidence": []}
+    leaf = {"title": "Machine — t480", "goal": "g", "item": {"machine": "t480", "n": 3}}
+    monkeypatch.setattr(v3, "llm", lambda *a, **k: "The hub [EV-ITEM]. " * 200 + "\nReferences: [EV-ITEM]")
+    monkeypatch.setattr(v5, "EVIDENCE_DIR", None)
+    before = v5.write_leaf_v5(ch, leaf, {}, {}, 260)
+    monkeypatch.setattr(v5, "EVIDENCE_DIR", tmp_path / "sections")
+    assert v5.write_leaf_v5(ch, leaf, {}, {}, 260) == before  # the text is the same with or without
+    files = list((tmp_path / "sections").glob("*.json"))
+    assert len(files) == 1
+    rec = json.loads(files[0].read_text(encoding="utf-8"))
+    assert rec["section"] == "estate::Machine — t480"
+    assert rec["labels"] == ["EV-ITEM"] and '"machine": "t480"' in rec["evidence"]
+    blocked = tmp_path / "file"
+    blocked.write_text("x")
+    monkeypatch.setattr(v5, "EVIDENCE_DIR", blocked)
+    assert v5.write_leaf_v5(ch, leaf, {}, {}, 260) == before  # no place to save: the section still counts
+
+
+def test_t094_the_catalog_is_an_appendix_before_the_gate_table():
+    src = (RUNTIME / "scripts" / "togaf_epic_v8.py").read_text(encoding="utf-8")
+    assert src.count("v6.robustness_catalog_full(rob)") == 1
+    at = [src.index(x) for x in ('"\\n".join(chapters_md)', "v6.robustness_catalog_full(rob)", "## Quality gates (per written section)")]
+    assert at == sorted(at)

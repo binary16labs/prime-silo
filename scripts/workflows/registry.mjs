@@ -138,7 +138,7 @@ function discoverTogaf(ws) {
   const dir = DATA_OUT(ws.root);
   const versions = [];
   for (const f of ls(dir)) {
-    const m = f.match(/^TOGAF_EPIC_V(\d+)_SAD_(.+)\.md$/);
+    const m = f.match(/^TOGAF_EPIC_V(\d+)_SAD_(.+)(?<!_SHORT)\.md$/);
     if (!m) continue;
     const v = fileVersion(path.join(dir, f), { version: `v${m[1]}`, label: `V${m[1]} — ${m[2]}` });
     if (v) {
@@ -154,7 +154,7 @@ function discoverTogaf(ws) {
   for (const name of ls(itDir)) {
     const base = path.join(itDir, name);
     for (const f of ls(base)) {
-      const m = f.match(/^TOGAF_EPIC_V(\d+)_SAD_(.+)\.md$/);
+      const m = f.match(/^TOGAF_EPIC_V(\d+)_SAD_(.+)(?<!_SHORT)\.md$/);
       if (!m) continue;
       const v = fileVersion(path.join(base, f), {
         version: `v${m[1]}`,

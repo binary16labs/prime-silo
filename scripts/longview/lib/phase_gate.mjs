@@ -78,6 +78,15 @@ const CONTRACTS = {
           why: `${rep.fallback.length} diagram(s) printed as source (#${rep.fallback.join(", #")})`
         });
     }
+    // T-094: the full SAD is the judged one, so a short one that failed warns and does not stop the run.
+    const brief = entries.filter((e) => e.artifact === "short").pop();
+    if (!brief?.ok)
+      checks.push({
+        ok: false,
+        soft: true,
+        check: "short SAD",
+        why: brief ? String(brief.error || "failed").slice(0, 300) : "not made by this run"
+      });
     const scan = entries.find((e) => e.artifact === "code_scan");
     if (scan && !scan.ok)
       checks.push({

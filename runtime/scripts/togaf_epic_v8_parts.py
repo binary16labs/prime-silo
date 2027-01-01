@@ -620,6 +620,8 @@ def cycle_diagram() -> str:
 
 
 # --------------------------------------------------------------------------- chapters + leaves
+# Before "Quality gates": the judge reads the gate table from that heading to the end of the file.
+CATALOG_APPENDIX = "Appendix — Robustness catalogs"
 V8_FRONT = [
     {"id": "heritage", "title": "Heritage — the Five Eras of the Estate",
      "intro": "From the December 2025 genesis to the sovereign factory of November 2026. Each era is "

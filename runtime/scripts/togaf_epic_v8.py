@@ -137,6 +137,7 @@ def main() -> int:
     if args.repair:
         due = sum(1 for r in state["sections"].values() if v8r.needs_repair(r))
         base._emit(f"V8.1 repair: {due} stored section(s) below gate will be rewritten; the rest are kept")
+    v5.EVIDENCE_DIR = out.parent / "togaf_epic_evidence" / "sections"  # T-094: what each text was written from
     gates, bibliography, chapters_md = [], set(), []
     written = 0
 
@@ -201,7 +202,8 @@ def main() -> int:
                 parts.append(D[dk])
         if ch["id"] == "application":
             parts.append(v6.robustness_overview(rob))
-            parts.append(v6.robustness_catalog_full(rob))
+            # T-094: 2,149 rows in the middle of the document; the catalog is an appendix now.
+            parts.append(f"*Every classified object ({rob['total']}) is listed in: {v8p.CATALOG_APPENDIX}.*\n")
         if ch["id"] == "data":
             parts.append(v3.sinks_section(rob_compat))
         if ch["id"] == "gap":
@@ -288,6 +290,8 @@ def main() -> int:
         f"{t.get('executions', 0)} executions in the Execution Contract Register.*\n",
         v6.reading_spine(counts),
         "\n".join(chapters_md),
+        f"\n## {v8p.CATALOG_APPENDIX}\n",
+        v6.robustness_catalog_full(rob),
         "\n## Quality gates (per written section)\n",
         "| section | words | citations | refs | rows | diagram | query | status |",
         "|---|---|---|---|---|---|---|---|",

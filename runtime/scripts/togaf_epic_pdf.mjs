@@ -23,7 +23,23 @@ const inline = (s) =>
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
 
+// T-094: the short SAD (name ends in _SHORT) gets a calmer page: a sans face, more air, big numbers.
+const SHORT_CSS = `
+  body{font:12pt/1.7 Verdana,'Segoe UI',Arial,sans-serif;color:#1c2733}
+  h1{font-size:24pt;border-bottom:4px solid #2f6f5e}
+  h2.chapter{font-size:19pt;color:#2f6f5e;border-bottom:2px solid #2f6f5e}
+  h3{font-size:13.5pt;color:#1c2733;margin-top:18pt;page-break-after:avoid}
+  p{margin:0 0 10pt;orphans:3;widows:3}
+  table{margin:10pt 0 14pt}
+  ul{margin:0 0 10pt;padding-left:18pt}
+  blockquote{font-style:normal;font-size:13pt;border-left:5px solid #c8702a;color:#1c2733}
+  table.numbers{margin:10pt 0 16pt;border:none}
+  table.numbers th{font-size:25pt;color:#2f6f5e;background:#eef5f2;border:3px solid #fff;text-align:center;padding:10px 6px 0}
+  table.numbers td{font-size:9.5pt;background:#eef5f2;border:3px solid #fff;text-align:center;padding:0 6px 10px}`;
+
 function mdToHtml(md, title) {
+  const isShort = /_SHORT\.md$/.test(title);
+  let numbers = false; // the next table is a number box
   const lines = md.split(/\r?\n/);
   const out = [];
   let mode = null; // null | 'code' | 'mermaid' | 'table' | 'list'
@@ -57,13 +73,14 @@ function mdToHtml(md, title) {
       }
       continue;
     }
+    if (line.trim() === "<!-- numbers -->") { close(); numbers = true; continue; }
     if (/^\s*\|.*\|\s*$/.test(line)) {
       const cells = line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
       if (cells.every((c) => /^:?-{2,}:?$/.test(c))) continue; // separator row
       if (mode !== "table") {
         close();
-        out.push('<table><thead><tr>' + cells.map((c) => `<th>${inline(c)}</th>`).join("") + "</tr></thead><tbody>");
-        mode = "table";
+        out.push((numbers ? '<table class="numbers">' : '<table>') + '<thead><tr>' + cells.map((c) => `<th>${inline(c)}</th>`).join("") + "</tr></thead><tbody>");
+        mode = "table"; numbers = false;
       } else {
         out.push("<tr>" + cells.map((c) => `<td>${inline(c)}</td>`).join("") + "</tr>");
       }
@@ -73,6 +90,7 @@ function mdToHtml(md, title) {
     if (/^# /.test(line)) { close(); out.push(`<h1>${inline(line.slice(2))}</h1>`); }
     else if (/^## /.test(line)) { close(); out.push(`<h2 class="chapter">${inline(line.slice(3))}</h2>`); }
     else if (/^### /.test(line)) { close(); out.push(`<h3>${inline(line.slice(4))}</h3>`); }
+    else if (/^#{4,6} /.test(line)) { close(); out.push(`<h4>${inline(line.replace(/^#+ /, ""))}</h4>`); }
     else if (/^---+\s*$/.test(line)) { close(); out.push("<hr/>"); }
     else if (/^\s*[-*] /.test(line)) {
       if (mode !== "list") { close(); out.push("<ul>"); mode = "list"; }
@@ -103,7 +121,7 @@ function mdToHtml(md, title) {
   blockquote{border-left:3px solid #9aa7b5;margin:8px 0;padding:2px 12px;color:#4a5a6b;font-style:italic}
   code{background:#f0f3f7;padding:0 3px;border-radius:3px;font:0.9em Consolas,monospace}
   hr{border:none;border-top:1px solid #c8d1dd;margin:14px 0}
-  @page{margin:16mm 14mm}
+  @page{margin:16mm 14mm}${isShort ? SHORT_CSS : ""}
 </style>
 <script>${mermaidSrc}</script>
 </head><body>

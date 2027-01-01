@@ -2197,6 +2197,7 @@ function runSad() {
   const repair = assembled
     ? repairAndPrintSad(mdPath, pdfPath, runtimeDir, r.status ?? null)
     : null;
+  if (repair?.ran ? repair.ok : r.status === 0) runSadShort();
   const finalExit = repair?.ran ? (repair.ok ? 0 : 1) : (r.status ?? null);
   appendLedger({
     phase: "sad",
@@ -2415,6 +2416,42 @@ function repairAndPrintSad(mdPath, pdfPath, runtimeDir, v7Exit) {
     `[sad] PDF gate after repair: ${res.ok ? "PASS" : `FAIL — ${problem}`} (${((res.pdf_bytes || 0) / 1048576).toFixed(1)} MB)`
   );
   return { ran: true, ok: !!res.ok, fixes, fallback, res, problem };
+}
+
+// T-094: the short SAD, made from the full one that was just finished (or `longview sad-short`).
+function runSadShort() {
+  const r = spawnSync(
+    process.execPath,
+    [path.join(projectRoot, "scripts", "longview", "sad_short.mjs")],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 16 * 1024 * 1024 }
+  );
+  let v = null;
+  try {
+    v = JSON.parse(r.stdout.slice(r.stdout.indexOf("\n{") + 1));
+  } catch {
+    /* it stopped before its result line */
+  }
+  const ok = r.status === 0 && !!v?.ok;
+  const error = ok
+    ? null
+    : [...(v?.problems || []), v?.pdf && !v.pdf.ok && "PDF not printed"]
+        .filter(Boolean)
+        .join("; ") || `exit ${r.status}`;
+  appendLedger({
+    phase: "sad",
+    artifact: "short",
+    ok,
+    texts: v?.texts ?? null,
+    written: v?.written ?? null,
+    dropped: v?.dropped ?? null,
+    pages: v?.pdf?.pages ?? null,
+    minutes: v?.minutes ?? null,
+    error
+  });
+  console.log(
+    `[sad] short SAD: ${ok ? `${v.pdf?.pages ?? "?"} pages, ${v.written} texts written, ${v.texts - v.written} reused` : `FAILED — ${error}`}`
+  );
+  return ok;
 }
 
 // `longview sad-pdf`: repair + re-print an already-assembled SAD, no LLM, no v7
@@ -2803,6 +2840,9 @@ async function main() {
       break;
     case "sad":
       runSad();
+      break;
+    case "sad-short":
+      if (!runSadShort()) process.exitCode = 1;
       break;
     case "sad-pdf":
       runSadPdf();
