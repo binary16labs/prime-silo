@@ -56,9 +56,9 @@ export function specifics(text) {
   ].filter((w) => /\d/.test(w) || /[_/]/.test(w) || /[a-z]\.[a-z]/.test(w));
 }
 
-/** The card as separate lines, best evidence first. */
-export function cardFacts(card) {
-  const out = [];
+/** The card's lines with the field each came from, best evidence first; a line twice counts once. */
+export function cardLines(card) {
+  const out = new Map();
   for (const field of FACT_FIELDS) {
     const v = card?.[field];
     for (const x of Array.isArray(v) ? v : v ? [v] : []) {
@@ -66,11 +66,14 @@ export function cardFacts(card) {
         .replace(/\s+/g, " ")
         .trim();
       // "None; every part was built" says there is nothing to tell
-      if (text.split(" ").length >= 5 && !/^none\b/i.test(text)) out.push(text);
+      if (text.split(" ").length >= 5 && !/^none\b/i.test(text) && !out.has(text))
+        out.set(text, field);
     }
   }
-  return [...new Set(out)];
+  return [...out].map(([text, field]) => ({ text, field }));
 }
+/** The card as separate lines, best evidence first. */
+export const cardFacts = (card) => cardLines(card).map((l) => l.text);
 /** The lines worth telling: what was done, decided or failed. Loose notes only when a card has no other. */
 const story = (card) => {
   const strong = { outcomes: 1, decisions: 1, failures: 1, intent: 1 };
