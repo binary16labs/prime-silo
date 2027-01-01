@@ -103,7 +103,7 @@ log(
     again: calls - first,
     titles: all.every((s) => /^Story \d$/.test(s.title) && book.includes(`### ${s.title}`)),
     chapter: outline.parts[0].chapters[0].title,
-    quarantined: (book.match(/3333/g) || []).length,
+    quarantined: (book.match(/worker number 3\d/g) || []).length,
     records: meta.filter(
       (m) => m.cited_sids.length && m.evidence_sources.length && m.gate.errs.length === 0
     ).length
