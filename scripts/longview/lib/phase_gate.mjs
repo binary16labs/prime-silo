@@ -136,6 +136,21 @@ const CONTRACTS = {
           check: "sections have sources",
           why: `${coverage.sections_without_sources} section(s) were written without any search source`
         });
+      // T-090: two planned sections with one id share one file, so one of them is not in the book.
+      // Records from before this check lack the field and are judged as before.
+      if (coverage.sections_repeated_id > 0)
+        checks.push({
+          ok: false,
+          check: "section ids differ",
+          why: `${coverage.sections_repeated_id} planned section(s) share an id with another one and were never written`
+        });
+      if (coverage.sections_near_copies > 0)
+        checks.push({
+          ok: false,
+          soft: true,
+          check: "sections differ",
+          why: `${coverage.sections_near_copies} pair(s) of sections are nearly the same text (see COVERAGE.md)`
+        });
       if (!coverage.ok)
         checks.push({
           ok: false,

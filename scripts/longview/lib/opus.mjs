@@ -222,11 +222,19 @@ async function buildOutline(interrupted) {
     fs.writeFileSync(outlinePath, JSON.stringify(outline, null, 2));
   }
 
+  const renamed = repairSectionIds(outline);
+  if (renamed.length) {
+    console.log(
+      `[opus] ${renamed.length} planned section(s) shared an id with another one; each now has its own and will be written: ${renamed.map((r) => r.to).join(", ")}`
+    );
+    fs.writeFileSync(outlinePath, JSON.stringify(outline, null, 2));
+  }
+
   // Per-part chapter breakdown, resume-safe per part (T-068 V1: planPartChapters).
   const planned = await planPartChapters(outline, {
     interrupted,
     save: () => fs.writeFileSync(outlinePath, JSON.stringify(outline, null, 2)),
-    plan: (part, nextChapter) =>
+    plan: (part, nextChapter, attempt = 0) =>
       jsonCall(
         `chapters:p${part.n}`,
         prompt("vampire_part_chapters"),
@@ -240,7 +248,7 @@ async function buildOutline(interrupted) {
               ]
             : []),
           `## Chapter numbering starts at ${nextChapter}`,
-          `## Evidence available\n${foundationDigest().slice(0, 2500)}`
+          `## Evidence available\n${foundationDigest().slice(0, 2500 - attempt * 800)}`
         ].join("\n\n"),
         1300,
         "chapters",
@@ -289,7 +297,7 @@ async function buildOutline(interrupted) {
     console.log(`[opus] plan retry ${round}/${retries}: ${left.length} chapter(s) still unplanned`);
     for (const { part, ch } of left) {
       if (interrupted()) break;
-      if (!ch) continue; // a part with no chapters is re-planned by the chapter loop on resume
+      if (!ch) continue; // planPartChapters already tried this part three times; the gate fails it
       await planChapterSections(outline, outlinePath, part, ch, Math.max(800, 3000 - round * 1000));
     }
   }
@@ -326,14 +334,54 @@ async function planChapterSections(outline, outlinePath, part, ch, digestChars) 
     console.log(`[opus] WARN sections for p${part.n}c${ch.n} FAILED — ${e.message}`);
   }
   if (!spec?.sections?.length) return false;
-  // Section ids become filenames — never let a missing id collide.
-  ch.sections = spec.sections.map((s, i) => ({
-    ...s,
-    id: s.id || `p${part.n}c${ch.n}s${i + 1}`
-  }));
+  ch.sections = withSectionIds(spec.sections, part, ch);
   fs.writeFileSync(outlinePath, JSON.stringify(outline, null, 2));
   return true;
 }
+
+/**
+ * Pure (T-090): section ids are file names, so the code sets every one. The model used to choose them:
+ * the prompt showed "p1c2s3", and in the C6 private book 11 sections came back with an id another
+ * section already had. Two sections shared one file, so 11 were never written and 11 printed twice.
+ */
+export const withSectionIds = (sections, part, ch) =>
+  sections.map((s, i) => ({ ...s, id: `p${part.n}c${ch.n}s${i + 1}` }));
+
+/** Pure (T-090): every planned section whose id an earlier section already has ({part, ch, s}). */
+export function repeatedSections(outline) {
+  const seen = new Set();
+  return allSections(outline).filter(({ s }) => {
+    const id = String(s.id).toLowerCase(); // Windows: P1C1S1.md and p1c1s1.md are one file
+    if (seen.has(id)) return true;
+    seen.add(id);
+    return false;
+  });
+}
+
+/**
+ * T-090: an outline planned before the fix may repeat ids, and a seeded book inherits them. The first
+ * section keeps the id and its file; each later one gets a free id, so it has no file and is written.
+ * Changes the outline; returns what it renamed.
+ */
+export function repairSectionIds(outline) {
+  const taken = new Set(allSections(outline).map(({ s }) => String(s.id).toLowerCase()));
+  return repeatedSections(outline).map(({ part, ch, s }) => {
+    let i = ch.sections.indexOf(s) + 1;
+    while (taken.has(`p${part.n}c${ch.n}s${i}`.toLowerCase())) i++;
+    const from = s.id;
+    s.id = `p${part.n}c${ch.n}s${i}`;
+    taken.add(s.id.toLowerCase());
+    return { from, to: s.id };
+  });
+}
+
+/**
+ * Pure (T-090): how many of the era's chunks a section needs before it stays inside its era. Two, as
+ * the signed eras.mjs says, unless the era holds a single session: public era 2 does, and its one
+ * session was never used.
+ */
+export const minChunksFor = (eraId, counts) =>
+  Object.values(counts?.[eraId] || {}).reduce((a, n) => a + n, 0) === 1 ? 1 : 2;
 
 /**
  * Plan each part's chapters, resume-safe per part. `plan(part, nextChapter)` returns the
@@ -345,7 +393,7 @@ async function planChapterSections(outline, outlinePath, part, ch, digestChars) 
  */
 export async function planPartChapters(
   outline,
-  { plan, interrupted = () => false, save = () => {}, log = console.log }
+  { plan, interrupted = () => false, save = () => {}, log = console.log, attempts = 3 }
 ) {
   let nextChapter = 1;
   for (const part of outline.parts) {
@@ -355,7 +403,15 @@ export async function planPartChapters(
     }
     if (interrupted()) return false;
     log(`[opus] chapters for part ${part.n}: ${part.title}`);
-    const spec = await plan(part, nextChapter);
+    // T-090: a later part may already have its chapters (a resumed book): never use a number twice.
+    for (const p of outline.parts) nextChapter = nextChapterAfter(p.chapters, nextChapter);
+    // T-090: ask again here, before the next part takes the chapter numbers this one needs.
+    let spec = null;
+    for (let attempt = 0; attempt < attempts && !spec?.chapters?.length; attempt++) {
+      if (attempt && interrupted()) return false;
+      if (attempt) log(`[opus] chapters for part ${part.n}: try ${attempt + 1} of ${attempts}`);
+      spec = await plan(part, nextChapter, attempt);
+    }
     if (spec?.chapters?.length) {
       part.chapters = [
         ...fixedChapters(part),
@@ -680,6 +736,8 @@ export function hasUnwrittenSections(dir = opusDir()) {
     const outline = JSON.parse(fs.readFileSync(path.join(dir, "outline.json"), "utf8"));
     const chapters = outline.parts.flatMap((p) => p.chapters || []);
     if (!chapters.length || chapters.some((ch) => !ch.sections?.length)) return true;
+    // T-090: two sections on one file: one of them is in no book. Not finished, so never a seed.
+    if (repeatedSections(outline).length) return true;
     return allSections(outline).some(
       ({ s }) => !fs.existsSync(path.join(dir, "sections", `${s.id}.md`))
     );
@@ -896,7 +954,13 @@ export async function runOpus({ interrupted = () => false } = {}) {
         // V3: keep the section inside its era's dates (when the era has cards) and tag each
         // source with the machine it came from, so the prose can name t480 / optimus.
         ...(ERA_MODE && part.era
-          ? { scope: (cs) => scopeChunks(cs, part.era, era().index), tag: chunkTag }
+          ? {
+              scope: (cs) =>
+                scopeChunks(cs, part.era, era().index, {
+                  minInEra: minChunksFor(part.era, era().counts)
+                }),
+              tag: chunkTag
+            }
           : {})
       });
       // Lever 2: surface which retrieved sources are NEW to the book (not yet cited)
@@ -1140,6 +1204,34 @@ export async function runOpus({ interrupted = () => false } = {}) {
   });
 }
 
+/**
+ * Pure (T-090): pairs of sections that are nearly the same text: at least `limit` of the shorter
+ * one's five-word phrases are in the other. Recorded, not judged: the limit is a reading aid.
+ */
+export function nearCopies(entries, limit = 0.6) {
+  const sets = [];
+  const seen = new Set();
+  for (const [id, text] of entries) {
+    if (!text || seen.has(id)) continue; // the same file twice is a repeated id, not a copy
+    seen.add(id);
+    const w = text.toLowerCase().match(/[a-z0-9]+/g) || [];
+    const grams = new Set();
+    for (let i = 0; i + 5 <= w.length; i++) grams.add(w.slice(i, i + 5).join(" "));
+    if (grams.size >= 20) sets.push([id, grams]);
+  }
+  const out = [];
+  for (let i = 0; i < sets.length; i++)
+    for (let j = i + 1; j < sets.length; j++) {
+      const [small, big] =
+        sets[i][1].size <= sets[j][1].size ? [sets[i][1], sets[j][1]] : [sets[j][1], sets[i][1]];
+      let both = 0;
+      for (const g of small) if (big.has(g)) both++;
+      if (both / small.size >= limit)
+        out.push({ a: sets[i][0], b: sets[j][0], share: +(both / small.size).toFixed(2) });
+    }
+  return out;
+}
+
 // Deterministic honesty report: how much of the corpus the book actually stands
 // on. Written next to the book; thresholds warn (non-fatal) so a thin book is
 // visible, never silent.
@@ -1199,6 +1291,11 @@ function writeCoverage(outline, sections, words) {
   const min = Number(process.env.LONGVIEW_OPUS_MIN_CITE_COVERAGE || 0.35);
   // F7: holes in the PLAN, which no per-section count can see (V3 p1c2).
   const holes = unplannedChapters(outline);
+  // T-090: two sections on one file used to count as two written sections ("0 missing").
+  const repeated = repeatedSections(outline).map(({ s }) => s.id);
+  const copies = nearCopies(
+    sections.map(({ s }) => [s.id, readIf(opusDir("sections", `${s.id}.md`), 200000)])
+  );
   const md = [
     "# Book coverage report (deterministic)",
     "",
@@ -1206,6 +1303,8 @@ function writeCoverage(outline, sections, words) {
     `- sections: ${pass} pass gate, ${gateFail} gate-fail (kept best draft), ${missing} missing`,
     `- chapters with no planned sections: ${holes.length}${holes.length ? ` (${holes.map(({ part, ch }) => (ch ? `p${part.n}c${ch.n}` : `p${part.n}`)).join(", ")}) — rerun opus to plan them` : ""}`,
     `- sections written without any search source: ${blind.length}${blind.length ? ` (${blind.join(", ")}) — delete them and rerun opus` : ""}`,
+    `- planned sections that share an id with another one: ${repeated.length}${repeated.length ? ` (${repeated.join(", ")}) — rerun opus to write them` : ""}`,
+    `- sections that are nearly the same text: ${copies.length}${copies.length ? ` (${copies.map((c) => `${c.a} ~ ${c.b}`).join(", ")})` : ""}`,
     `- reflection interludes: ${reflections}`,
     `- distinct sessions cited: ${sids.size} of ${totalCards} cards (${(coverage * 100).toFixed(1)}%)`,
     `- dossiers referenced in text: ${dossiersReferenced} of ${dossiers.length}`,
@@ -1222,6 +1321,9 @@ function writeCoverage(outline, sections, words) {
     sections_missing: missing,
     chapters_unplanned: holes.length,
     sections_without_sources: blind.length,
+    sections_planned: sections.length,
+    sections_repeated_id: repeated.length,
+    sections_near_copies: copies.length,
     reflections,
     sessions_cited: sids.size,
     cards_total: totalCards,
