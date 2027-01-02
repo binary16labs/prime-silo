@@ -89,13 +89,62 @@ await check(
       ["scrub-public", "book-public"],
       ["check-public", "scrub-public"],
       ["public-search-clean", "public-slice"],
-      ["sad-public", "public-search-clean"]
+      ["sad-public", "public-search-clean"],
+      ["weave-public", "public-slice"],
+      ["public-slice", "sad-private"],
+      ["scrub-public", "sad-public"]
     ])
       assert.throws(
         () => readWorkflow(moved(id, before)),
         /out of order/,
         `${id} before ${before}`
       );
+    const last = copy();
+    last.steps.push(
+      ...last.steps.splice(
+        last.steps.findIndex((s) => s.id === "weave-public"),
+        1
+      )
+    );
+    assert.throws(() => readWorkflow(last), /out of order/);
+    const late = copy();
+    late.steps.push({ id: "more", audience: "private", run: ["media.mjs", "build"] });
+    assert.throws(() => readWorkflow(late), /out of order/);
+    for (const [id, over] of [
+      ["check-public", { audience: "private" }],
+      ["check-public", { run: ["audience.mjs", "fingerprints"] }],
+      ["scrub-public", { kind: "pipeline", role: "challenger", args: [] }],
+      ["public-search-clean", { kind: undefined, run: ["noop.mjs"] }],
+      ["public-slice", { run: ["media.mjs", "public"] }]
+    ]) {
+      const w = copy();
+      Object.assign(
+        w.steps.find((s) => s.id === id),
+        over
+      );
+      assert.throws(
+        () => readWorkflow(w),
+        new RegExp(`${id} is not the step`),
+        JSON.stringify(over)
+      );
+    }
+    const at = (w, id) => w.steps.findIndex((s) => s.id === id);
+  for (const guard of ["public-slice", "check-public"]) {
+    const w = copy(); // the two change places, the neighbours stay right
+    const [i, j] = [at(w, guard), at(w, "weave-public")];
+    [w.steps[i], w.steps[j]] = [w.steps[j], w.steps[i]];
+    assert.throws(() => readWorkflow(w), /out of order/, guard);
+  }
+  const amid = copy();
+  amid.steps.splice(at(amid, "sad-public"), 0, {
+    id: "more",
+    audience: "private",
+    run: ["media.mjs", "build"]
+  });
+  assert.throws(() => readWorkflow(amid), /out of order/);
+  const noBuild = copy();
+    noBuild.steps = noBuild.steps.filter((s) => s.kind !== "pipeline" && s.id !== "check-public");
+    assert.throws(() => readWorkflow(noBuild), /check-public/);
   }
 );
 await check("names are filled in, an unknown one is an error", () => {

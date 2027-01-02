@@ -103,4 +103,4 @@ check("a dry run counts and writes nothing", () => {
   assert.equal(fs.existsSync(w.privateRoot), false);
   fs.rmSync(w.base, { recursive: true });
 });
-console.log(`longview_public_index_test: ${pass}/6 ok`);
+console.log(`longview_public_index_test: ${pass} ok`);

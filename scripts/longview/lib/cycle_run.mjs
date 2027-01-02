@@ -23,18 +23,33 @@ export function readWorkflow(w) {
     if (s.kind !== "preflight" && !w.workspaces[s.audience]) wrong(`step ${s.id} has no audience`);
   }
   if (!seen.size) wrong("no steps");
-  // the public set is cut from the private one and its search cleaned before the first public build;
-  // names are scrubbed after the last one, and the check has the last word
-  const at = (id) => w.steps.findIndex((s) => s.id === id);
-  const isBuild = (s) => s.kind === "pipeline" && s.audience === "public";
-  const first = w.steps.findIndex(isBuild);
-  if (first >= 0) {
-    const order = ["public-slice", "public-search-clean", null, "scrub-public", "check-public"];
-    const places = order.flatMap((id) => (id ? [at(id)] : [first, w.steps.findLastIndex(isBuild)]));
-    const missing = order.find((id) => id && at(id) < 0);
-    if (missing) wrong(`the public build needs ${missing}`);
-    if (places.some((x, i) => i && x < places[i - 1]))
-      wrong("the public steps are out of order: slice, search-clean, build, scrub, check");
+  // The public set is cut from the finished private one and its search cleaned before anything public is
+  // made; names are scrubbed after all of it, and the check has the last word. Each guard must be the real one.
+  const isPublic = (s) => s.audience === "public";
+  if (w.steps.some(isPublic)) {
+    const guards = {
+      "public-slice": (s) => s.run?.[0] === "audience.mjs" && s.run[1] === "public",
+      "public-search-clean": (s) => s.kind === "stale-check",
+      "scrub-public": (s) => s.run?.[0] === "audience.mjs" && s.run[1] === "scrub",
+      "check-public": (s) => s.run?.[0] === "audience.mjs" && s.run[1] === "check"
+    };
+    for (const [id, real] of Object.entries(guards)) {
+      const s = w.steps.find((s) => s.id === id);
+      if (!s) wrong(`the public build needs ${id}`);
+      if (!isPublic(s) || !real(s) || (s.kind && s.kind !== "stale-check"))
+        wrong(`${id} is not the step it says it is`);
+    }
+    const ids = w.steps.filter((s) => s.kind !== "preflight").map((s) => s.id);
+    const from = w.steps.filter((s) => s.kind !== "preflight").findIndex(isPublic);
+    const pub = ids.slice(from);
+    const inPlace =
+      pub[0] === "public-slice" &&
+      pub[1] === "public-search-clean" &&
+      pub.at(-2) === "scrub-public" &&
+      pub.at(-1) === "check-public" &&
+      w.steps.slice(-pub.length).every(isPublic);
+    if (!inPlace)
+      wrong("the public steps are out of order: slice, search-clean, all the rest, scrub, check");
   }
   return w;
 }

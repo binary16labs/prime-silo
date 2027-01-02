@@ -219,9 +219,12 @@ export function saysNothing(text) {
  * Transcripts only grow; a file rewritten in place to the same length would not be seen.
  */
 export function heldCopy({ copiedAt, mtime, size, sizeThen, tail }) {
-  if (copiedAt > 0 && copiedAt >= mtime) return { captured: true };
   const no = { captured: false };
-  if (!(copiedAt > 0 && sizeThen > 0 && size >= sizeThen)) return no;
+  if (!(copiedAt > 0 && mtime > 0)) return no;
+  // the same moment, but longer than that copy is known to have been: it grew within the tick of the clock
+  const grew = copiedAt === mtime && sizeThen > 0 && size !== sizeThen;
+  if (copiedAt >= mtime && !grew) return { captured: true };
+  if (!(sizeThen > 0 && size >= sizeThen)) return no;
   const held = { captured: true, by: "nothing-said-since" };
   if (size === sizeThen) return held;
   try {
@@ -231,24 +234,27 @@ export function heldCopy({ copiedAt, mtime, size, sizeThen, tail }) {
   }
 }
 
+let receiptsAtStart = null; // read once for a sweep
 /** The file's length when the copy made at `copiedAt` was proved by its date, from the receipts; or null. */
 export function provedSize(receipts, { transcript, copiedAt }) {
-  const r = receipts.findLast(
+  const r = receipts.find(
     (r) =>
       r.transcript === transcript &&
       r.captured === true &&
       r.memoray_last === copiedAt &&
-      r.mtime <= copiedAt
+      r.mtime === copiedAt // measured at the very moment the copy stands for
   );
   return r?.size ?? null;
 }
 
 /** The text of a file from byte `from` up to `to`. */
-function textBetween(file, from, to) {
+export function textBetween(file, from, to) {
   const fd = fs.openSync(file, "r");
   try {
     const b = Buffer.alloc(to - from);
-    return b.toString("utf8", 0, fs.readSync(fd, b, 0, b.length, from));
+    const n = fs.readSync(fd, b, 0, b.length, from);
+    if (n !== b.length) throw new Error(`read ${n} of ${b.length} bytes`); // it shrank: not known
+    return b.toString("utf8");
   } finally {
     fs.closeSync(fd);
   }
@@ -291,8 +297,7 @@ async function closeOne({ agent, transcript, mtime, size }, { synced }) {
         copiedAt: last,
         mtime: st.mtimeMs,
         size: st.size,
-        sizeThen:
-          last >= st.mtimeMs ? null : provedSize(allReceipts(), { transcript, copiedAt: last }),
+        sizeThen: provedSize((receiptsAtStart ??= allReceipts()), { transcript, copiedAt: last }),
         tail: (from) => textBetween(transcript, from, st.size)
       });
       r.captured = held.captured;
