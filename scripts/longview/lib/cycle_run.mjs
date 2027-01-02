@@ -23,13 +23,19 @@ export function readWorkflow(w) {
     if (s.kind !== "preflight" && !w.workspaces[s.audience]) wrong(`step ${s.id} has no audience`);
   }
   if (!seen.size) wrong("no steps");
-  // the public set may only be built after it was cut from the private one, and is checked last
+  // the public set is cut from the private one and its search cleaned before the first public build;
+  // names are scrubbed after the last one, and the check has the last word
   const at = (id) => w.steps.findIndex((s) => s.id === id);
-  const pub = w.steps.findIndex((s) => s.kind === "pipeline" && s.audience === "public");
-  if (pub >= 0 && !(at("public-slice") >= 0 && at("public-slice") < pub))
-    wrong("the public build needs public-slice before it");
-  if (pub >= 0 && !(at("check-public") > pub))
-    wrong("the public build needs check-public after it");
+  const isBuild = (s) => s.kind === "pipeline" && s.audience === "public";
+  const first = w.steps.findIndex(isBuild);
+  if (first >= 0) {
+    const order = ["public-slice", "public-search-clean", null, "scrub-public", "check-public"];
+    const places = order.flatMap((id) => (id ? [at(id)] : [first, w.steps.findLastIndex(isBuild)]));
+    const missing = order.find((id) => id && at(id) < 0);
+    if (missing) wrong(`the public build needs ${missing}`);
+    if (places.some((x, i) => i && x < places[i - 1]))
+      wrong("the public steps are out of order: slice, search-clean, build, scrub, check");
+  }
   return w;
 }
 

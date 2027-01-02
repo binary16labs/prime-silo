@@ -53,7 +53,7 @@ await check("a definition that would let something private out is refused", () =
   }
   const early = copy();
   early.steps.unshift(early.steps.pop());
-  assert.throws(() => readWorkflow(early), /check-public/);
+  assert.throws(() => readWorkflow(early), /out of order/);
   const twice = copy();
   twice.steps.push(twice.steps[0]);
   assert.throws(() => readWorkflow(twice), /used twice/);
@@ -67,6 +67,37 @@ await check("a definition that would let something private out is refused", () =
   delete empty.steps[1].run;
   assert.throws(() => readWorkflow(empty), /nothing to run/);
 });
+
+await check(
+  "the public steps: none may be missing, and every order but the right one is refused",
+  () => {
+    const without = (id) => ({ ...real, steps: real.steps.filter((s) => s.id !== id) });
+    const moved = (id, before) => {
+      const steps = real.steps.filter((s) => s.id !== id);
+      steps.splice(
+        steps.findIndex((s) => s.id === before),
+        0,
+        real.steps.find((s) => s.id === id)
+      );
+      return { ...real, steps };
+    };
+    assert.ok(readWorkflow(real));
+    for (const id of ["public-slice", "public-search-clean", "scrub-public", "check-public"])
+      assert.throws(() => readWorkflow(without(id)), new RegExp(id));
+    for (const [id, before] of [
+      ["check-public", "book-public"], // between the two public builds
+      ["scrub-public", "book-public"],
+      ["check-public", "scrub-public"],
+      ["public-search-clean", "public-slice"],
+      ["sad-public", "public-search-clean"]
+    ])
+      assert.throws(
+        () => readWorkflow(moved(id, before)),
+        /out of order/,
+        `${id} before ${before}`
+      );
+  }
+);
 await check("names are filled in, an unknown one is an error", () => {
   assert.deepEqual(fill(["a", "{x}/{y}"], { x: "1", y: "2" }), ["a", "1/2"]);
   assert.throws(() => fill(["{x}"], { x: null }), /\{x\}/);

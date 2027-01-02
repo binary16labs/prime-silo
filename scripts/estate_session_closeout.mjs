@@ -99,19 +99,23 @@ const exists = (p) => {
   }
 };
 
-function readReceipts() {
-  const last = new Map();
-  if (!exists(RECEIPTS)) return last;
+/** Every receipt, oldest first. */
+function allReceipts() {
+  const all = [];
+  if (!exists(RECEIPTS)) return all;
   for (const line of fs.readFileSync(RECEIPTS, "utf8").split(/\r?\n/)) {
     if (!line.trim()) continue;
     try {
-      const r = JSON.parse(line);
-      last.set(r.transcript, r);
+      all.push(JSON.parse(line));
     } catch {
       /* torn line: ignore */
     }
   }
-  return last;
+  return all;
+}
+
+function readReceipts() {
+  return new Map(allReceipts().map((r) => [r.transcript, r])); // the last one of each
 }
 
 function writeReceipt(r) {
@@ -188,39 +192,66 @@ function backupFile(transcript, agent) {
   };
 }
 
-/**
- * The time of the newest dated entry in a transcript, or null when that cannot be known for sure: a line
- * that does not parse, or no dated entry at all. Null is never read as "captured".
- */
-export function newestEntry(text) {
-  let newest = null;
-  for (const line of text.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    let o;
+// Lines Claude Code adds to a transcript without anything being said. Whatever is not named here counts as
+// conversation: a new kind of line makes the check stricter, never looser.
+const NO_TALK = new Set(["last-prompt", "custom-title", "ai-title", "agent-name", "mode"]);
+
+/** True when `text`, added to a transcript, says nothing: every line is whole and of a kind in NO_TALK. */
+export function saysNothing(text) {
+  return text.split(/\r?\n/).every((line) => {
+    if (!line.trim()) return true;
     try {
-      o = JSON.parse(line);
+      return NO_TALK.has(JSON.parse(line)?.type);
     } catch {
-      return null;
+      return false;
     }
-    if (!o?.timestamp) continue; // titles and the last prompt carry no date; they are no conversation
-    const t = Date.parse(o.timestamp);
-    if (!Number.isFinite(t)) return null;
-    if (newest === null || t > newest) newest = t;
-  }
-  return newest;
+  });
 }
 
 /**
- * Does the stored copy (made at `copiedAt`) hold the whole session? Yes when the file has not changed since.
- * A later file date alone proves nothing (T-101, 2027-01-01: a session of August got a new file date on
- * 23 December, memo-ray rightly skipped it, and the check held C7 for an hour): then the entries decide.
+ * Does the stored copy hold the whole session?
+ *   - yes, when the copy is as new as the file;
+ *   - else only when a receipt proves how long the file was when this very copy was made (`sizeThen`), and
+ *     what was added since says nothing. `tail(from)` gives the text from the last byte of that length on:
+ *     when the copy ended inside a line, what is read does not parse, and the session is not held.
+ * Whatever is not known, or cannot be read, counts as not held. Dates inside the file prove nothing: an
+ * entry can be added late with an old date, or with none (antigravity, T-101, 2027-01-02).
+ * Transcripts only grow; a file rewritten in place to the same length would not be seen.
  */
-export function heldCopy({ copiedAt, mtime, read }) {
-  if (copiedAt + 1000 >= mtime) return { captured: true };
-  const newest = newestEntry(read());
-  return newest !== null && newest <= copiedAt
-    ? { captured: true, by: "entries" }
-    : { captured: false };
+export function heldCopy({ copiedAt, mtime, size, sizeThen, tail }) {
+  if (copiedAt > 0 && copiedAt >= mtime) return { captured: true };
+  const no = { captured: false };
+  if (!(copiedAt > 0 && sizeThen > 0 && size >= sizeThen)) return no;
+  const held = { captured: true, by: "nothing-said-since" };
+  if (size === sizeThen) return held;
+  try {
+    return saysNothing(tail(sizeThen - 1)) ? held : no;
+  } catch {
+    return no;
+  }
+}
+
+/** The file's length when the copy made at `copiedAt` was proved by its date, from the receipts; or null. */
+export function provedSize(receipts, { transcript, copiedAt }) {
+  const r = receipts.findLast(
+    (r) =>
+      r.transcript === transcript &&
+      r.captured === true &&
+      r.memoray_last === copiedAt &&
+      r.mtime <= copiedAt
+  );
+  return r?.size ?? null;
+}
+
+/** The text of a file from byte `from` up to `to`. */
+function textBetween(file, from, to) {
+  const fd = fs.openSync(file, "r");
+  try {
+    const b = Buffer.alloc(to - from);
+    return b.toString("utf8", 0, fs.readSync(fd, b, 0, b.length, from));
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 // `mtime`/`size` are measured BEFORE the memo-ray sync: the question is "did the sync
@@ -259,7 +290,10 @@ async function closeOne({ agent, transcript, mtime, size }, { synced }) {
       const held = heldCopy({
         copiedAt: last,
         mtime: st.mtimeMs,
-        read: () => fs.readFileSync(transcript, "utf8")
+        size: st.size,
+        sizeThen:
+          last >= st.mtimeMs ? null : provedSize(allReceipts(), { transcript, copiedAt: last }),
+        tail: (from) => textBetween(transcript, from, st.size)
       });
       r.captured = held.captured;
       if (held.by) r.captured_by = held.by;
