@@ -129,20 +129,20 @@ await check(
       );
     }
     const at = (w, id) => w.steps.findIndex((s) => s.id === id);
-  for (const guard of ["public-slice", "check-public"]) {
-    const w = copy(); // the two change places, the neighbours stay right
-    const [i, j] = [at(w, guard), at(w, "weave-public")];
-    [w.steps[i], w.steps[j]] = [w.steps[j], w.steps[i]];
-    assert.throws(() => readWorkflow(w), /out of order/, guard);
-  }
-  const amid = copy();
-  amid.steps.splice(at(amid, "sad-public"), 0, {
-    id: "more",
-    audience: "private",
-    run: ["media.mjs", "build"]
-  });
-  assert.throws(() => readWorkflow(amid), /out of order/);
-  const noBuild = copy();
+    for (const guard of ["public-slice", "check-public"]) {
+      const w = copy(); // the two change places, the neighbours stay right
+      const [i, j] = [at(w, guard), at(w, "weave-public")];
+      [w.steps[i], w.steps[j]] = [w.steps[j], w.steps[i]];
+      assert.throws(() => readWorkflow(w), /out of order/, guard);
+    }
+    const amid = copy();
+    amid.steps.splice(at(amid, "sad-public"), 0, {
+      id: "more",
+      audience: "private",
+      run: ["media.mjs", "build"]
+    });
+    assert.throws(() => readWorkflow(amid), /out of order/);
+    const noBuild = copy();
     noBuild.steps = noBuild.steps.filter((s) => s.kind !== "pipeline" && s.id !== "check-public");
     assert.throws(() => readWorkflow(noBuild), /check-public/);
   }
