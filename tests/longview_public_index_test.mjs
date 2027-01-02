@@ -7,7 +7,8 @@ import {
   pruneIndex,
   pruneRollup,
   staleFiles,
-  staleSources
+  staleSources,
+  withdrawnArea
 } from "../scripts/longview/lib/public_index.mjs";
 
 let pass = 0;
@@ -71,6 +72,14 @@ check("a prune moves the card file aside, cleans the rollups and leaves nothing 
   assert.equal(fs.readFileSync(path.join(kept, card(GONE)), "utf8"), "withdrawn card");
   fs.rmSync(w.base, { recursive: true });
 });
+check("withdrawn cards get an area of their cycle, so a card can be withdrawn twice", () => {
+  assert.equal(withdrawnArea("pub", "C7"), "pub_withdrawn_c7");
+  assert.equal(withdrawnArea("pub", "C8"), "pub_withdrawn_c8");
+  for (const none of [undefined, ""]) assert.equal(withdrawnArea("pub", none), "pub_withdrawn");
+  for (const bad of ["7", "C7 x", "../C7", "c7"])
+    assert.throws(() => withdrawnArea("pub", bad), /not a cycle/);
+});
+
 check("when the graph or the vectors fail, files and rollups stay so the check still fails", () => {
   const w = make();
   const { res } = run(w, { index: { ok: false, errors: ["graph down"] } });

@@ -52,6 +52,17 @@ export function staleFiles(root, publicIds) {
 }
 
 /**
+ * The area of the graph and the vectors that withdrawn cards move to. Each cycle has its own: a name may
+ * stand only once in an area, and a card withdrawn before can come back and leave again (C7: 5 of 27).
+ * The same cycle started again finds its own half-done work there.
+ */
+export function withdrawnArea(ws, cycle) {
+  if (!cycle) return `${ws}_withdrawn`;
+  if (!/^C\d+$/.test(cycle)) throw new Error(`not a cycle: ${cycle}`);
+  return `${ws}_withdrawn_${cycle.toLowerCase()}`;
+}
+
+/**
  * Withdraw every session that is not public now. Graph + vectors go first (runIndex): when they fail the
  * files and rollups stay, so `check` keeps failing and the next run finds the work again. Nothing is deleted:
  * card files move to <privateRoot>/longview/withdrawn/<stamp>/, beside the journal of cut links.

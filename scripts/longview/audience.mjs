@@ -19,7 +19,7 @@ import { publicMediaView } from "./lib/media.mjs";
 import { scrubWorkspace } from "./lib/audience_scrub.mjs";
 import { writeAddendum } from "./lib/edition_addendum.mjs";
 import { trustedLibrary, withoutLibrary } from "./lib/vendored.mjs";
-import { pruneIndex, staleFiles } from "./lib/public_index.mjs";
+import { pruneIndex, staleFiles, withdrawnArea } from "./lib/public_index.mjs";
 import { runtimeEnv, runtimePython } from "./lib/runtime_py.mjs";
 import { mdToHtml, htmlToPdf } from "./lib/book_pdf.mjs";
 import { spawnSync } from "child_process";
@@ -60,7 +60,7 @@ const runPublicIndex = ({ ws, ids, journal, dryRun }) => {
   const rp = runtimePython();
   const a = [
     path.join(projectRoot, "scripts", "longview", "public_index.py"),
-    ...["--workspace", ws, "--target", `${ws}_withdrawn`],
+    ...["--workspace", ws, "--target", withdrawnArea(ws, process.env.LONGVIEW_CYCLE)],
     ...["--public-ids", idsFile, "--journal", journal]
   ];
   try {

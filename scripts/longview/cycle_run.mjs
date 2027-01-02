@@ -193,6 +193,7 @@ async function inside() {
   const envOf = (s) => ({
     LONGVIEW_WORKSPACE: w.workspaces[s.audience || "private"],
     LONGVIEW_AUDIENCE: s.audience || "private",
+    LONGVIEW_CYCLE: id, // withdrawn cards get an area of this cycle
     LONGVIEW_CYCLES_DIR: cyclesDir, // the public book tells of the same cycles
     LONGVIEW_WINDOW_PAUSE_MS: "2000",
     LONGVIEW_PREFLIGHT_RECORD: st.preflight || ""
